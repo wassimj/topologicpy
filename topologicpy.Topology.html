@@ -623,6 +623,12 @@
 <tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Topology.Topology.LongestEdges" title="topologicpy.Topology.Topology.LongestEdges"><code class="xref py py-obj docutils literal notranslate"><span class="pre">LongestEdges</span></code></a>(topology[, ...])</p></td>
 <td><p>Returns the list of the longest edges found in the input topology.</p></td>
 </tr>
+<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Topology.Topology.MaximalEdges" title="topologicpy.Topology.Topology.MaximalEdges"><code class="xref py py-obj docutils literal notranslate"><span class="pre">MaximalEdges</span></code></a>(topology[, includeCurves, ...])</p></td>
+<td><p>Return maximal connected edges, retaining merged fragments as contents.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Topology.Topology.MaximalFaces" title="topologicpy.Topology.Topology.MaximalFaces"><code class="xref py py-obj docutils literal notranslate"><span class="pre">MaximalFaces</span></code></a>(topology[, ...])</p></td>
+<td><p>Return maximal connected same-domain faces with fragments as contents.</p></td>
+</tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Topology.Topology.Merge" title="topologicpy.Topology.Topology.Merge"><code class="xref py py-obj docutils literal notranslate"><span class="pre">Merge</span></code></a>(topologyA, topologyB[, tranDict, ...])</p></td>
 <td><p>Merges the input operand topologies.</p></td>
 </tr>
@@ -3812,6 +3818,31 @@ Default is False.</p>
 </dl>
 </dd>
 </dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="topologicpy.Topology.Topology.MaximalEdges">
+<em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">MaximalEdges</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">topology</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">includeCurves</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">transferDictionaries</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">angularTolerance</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.1</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tolerance</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0001</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">silent</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.Topology.Topology.MaximalEdges" title="Permalink to this definition"></a></dt>
+<dd><p>Return maximal connected edges, retaining merged fragments as contents.</p>
+<p>Straight edges are merged when collinear; curved edges are unified on
+coincident curves or concatenated by OCCT where supported. Angular
+tolerance is in degrees, linear tolerance in model units. Unmerged
+edges are returned unchanged. No input geometry or contexts are edited.
+If transferDictionaries is True, fragment dictionaries are also merged
+onto the new edge (later fragments take precedence on conflicting keys).</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="topologicpy.Topology.Topology.MaximalFaces">
+<em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">MaximalFaces</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">topology</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">includeCurvedSurfaces</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">transferDictionaries</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">angularTolerance</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.1</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tolerance</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0001</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">silent</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.Topology.Topology.MaximalFaces" title="Permalink to this definition"></a></dt>
+<dd><p>Return maximal connected same-domain faces with fragments as contents.</p>
+<p>Curved faces are unified only when OCCT can preserve their geometry;
+arbitrary tangent surfaces are not refitted. Angular tolerance is in
+degrees and linear tolerance in model units. Every resulting face,
+including an unmerged face, is independently boundary-unified where
+valid. Original faces are contents of any changed face; unchanged
+singletons are returned directly. Dictionary conflicts use later-fragment
+precedence.</p>
 </dd></dl>
 
 <dl class="py method">
