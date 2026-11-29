@@ -148,6 +148,257 @@ def _is_null_shape(shape: Any) -> bool:
     return False
 
 
+def _maximal_subtopologies(topology, faces, include_curved, transfer_dicts,
+                           angular_tolerance, tolerance, silent):
+    """Pairwise native unification with explicit, lossless fragment lineage."""
+    name = 'MaximalFaces' if faces else 'MaximalEdges'
+    try:
+        tolerance = float(tolerance)
+        angle = math.radians(float(angular_tolerance))
+        if not math.isfinite(tolerance) or tolerance <= 0 or not math.isfinite(angle) or not 0 <= angle < math.pi / 2:
+            raise ValueError('Invalid linear or angular tolerance')
+        # Aggregate wrappers (notably Cluster.ByTopologies) may have no
+        # native root shape. Use the existing instance traversal instead.
+        fragments = []
+        if _topology_type_name(topology) == ('Face' if faces else 'Edge'):
+            fragments.append(topology)
+        else:
+            getattr(topology, 'Faces' if faces else 'Edges')(None, fragments)
+        fragments = _deduplicate_by_identity(fragments)
+        if not fragments:
+            return []
+        from OCC.Core.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+        from OCC.Core.GeomAbs import GeomAbs_Line, GeomAbs_Plane
+        from OCC.Core.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge,
+            BRepBuilderAPI_MakeWire, BRepBuilderAPI_Sewing)
+        from OCC.Core.Bnd import Bnd_Box
+        from OCC.Core.BRepBndLib import brepbndlib
+        kind = TopAbs_FACE if faces else TopAbs_EDGE
+        def extract(shape, typ):
+            if shape.ShapeType() == typ:
+                return [shape]
+            return _iter_occ_subshapes_unique(shape, typ)
+        def measure(shape):
+            p = GProp_GProps()
+            if faces:
+                brepgprop.SurfaceProperties(shape, p)
+            else:
+                brepgprop.LinearProperties(shape, p)
+            return float(p.Mass())
+        def planar_or_linear(shape):
+            return (BRepAdaptor_Surface(topods_Face(shape)).GetType() == GeomAbs_Plane if faces
+                    else BRepAdaptor_Curve(topods_Edge(shape)).GetType() == GeomAbs_Line)
+        def bounds(shape):
+            box = Bnd_Box()
+            brepbndlib.AddOptimal(shape, box, False, False)
+            return box.Get()
+        def near(a, b):
+            return all(a[i] <= b[i+3] + tolerance and b[i] <= a[i+3] + tolerance for i in range(3))
+        def ends(shape):
+            c = BRepAdaptor_Curve(topods_Edge(shape))
+            return c.Value(c.FirstParameter()), c.Value(c.LastParameter())
+        def unify(shape, edges, surfaces):
+            u = ShapeUpgrade_UnifySameDomain(shape, edges, surfaces, include_curved)
+            u.SetSafeInputMode(True)
+            u.SetLinearTolerance(tolerance)
+            u.SetAngularTolerance(angle)
+            u.Build()
+            return u.Shape()
+        def line_merge(a, b, sources):
+            p, q = ends(a)
+            r, s = ends(b)
+            pairs = [(x.Distance(y), x, y, u, v) for x,u in ((p,q),(q,p)) for y,v in ((r,s),(s,r))]
+            gap, x, y, start, end = min(pairs, key=lambda item:item[0])
+            if gap > tolerance or start.Distance(end) <= tolerance:
+                return None
+            d1, d2 = gp_Vec(start,x), gp_Vec(y,end)
+            if d1.Magnitude() <= tolerance or d2.Magnitude() <= tolerance or d1.Angle(d2) > angle:
+                return None
+            axis = gp_Vec(start,end)
+            length = axis.Magnitude()
+            for src in sources:
+                for point in ends(_shape_from_topology(src)):
+                    delta = gp_Vec(start,point)
+                    if delta.Crossed(axis).Magnitude()/length > tolerance:
+                        return None
+                    t = delta.Dot(axis)/length
+                    if t < -tolerance or t > length+tolerance:
+                        return None
+            return BRepBuilderAPI_MakeEdge(start,end).Edge()
+        def merge(a, b, sources):
+            if not include_curved and not (planar_or_linear(a) and planar_or_linear(b)):
+                return None
+            if not faces and planar_or_linear(a) and planar_or_linear(b):
+                candidate = line_merge(a,b,sources)
+            elif not faces:
+                if min(x.Distance(y) for x in ends(a) for y in ends(b)) > tolerance:
+                    return None
+                # Copies protect original tolerances, p-curves and vertices.
+                wire = BRepBuilderAPI_MakeWire()
+                wire.Add(topods_Edge(BRepBuilderAPI_Copy(a).Shape()))
+                wire.Add(topods_Edge(BRepBuilderAPI_Copy(b).Shape()))
+                if not wire.IsDone():
+                    return None
+                w = wire.Wire()
+                if len(extract(w, kind)) != 2:
+                    return None
+                items = extract(unify(w, True, False), kind)
+                candidate = items[0] if len(items) == 1 else None
+            else:
+                sew = BRepBuilderAPI_Sewing(tolerance)
+                sew.Add(BRepBuilderAPI_Copy(a).Shape())
+                sew.Add(BRepBuilderAPI_Copy(b).Shape())
+                sew.Perform()
+                sewn = sew.SewedShape()
+                if _is_null_shape(sewn) or len(extract(sewn, kind)) != 2:
+                    return None
+                # A common edge, rather than contact at a point, is required.
+                f1, f2 = extract(sewn, kind)
+                e1, e2 = extract(f1, TopAbs_EDGE), extract(f2, TopAbs_EDGE)
+                if not any(x.IsSame(y) for x in e1 for y in e2):
+                    return None
+                items = extract(unify(sewn, True, True), kind)
+                candidate = items[0] if len(items) == 1 else None
+            if _is_null_shape(candidate) or not BRepCheck_Analyzer(candidate).IsValid():
+                return None
+            expected = sum(measure(_shape_from_topology(s)) for s in sources)
+            actual = measure(candidate)
+            if not math.isfinite(actual) or actual <= 0:
+                return None
+            # Dimensional error budget: area scales with characteristic length.
+            eps = tolerance * max(math.sqrt(expected), tolerance) if faces else tolerance
+            if abs(actual-expected) > max(eps, expected*1e-9):
+                return None
+            if faces and planar_or_linear(candidate):
+                plane = BRepAdaptor_Surface(topods_Face(candidate)).Plane()
+                from OCC.Core.BRep import BRep_Tool
+                for src in sources:
+                    sh = _shape_from_topology(src)
+                    if not planar_or_linear(sh):
+                        return None
+                    other = BRepAdaptor_Surface(topods_Face(sh)).Plane()
+                    aangle = plane.Axis().Direction().Angle(other.Axis().Direction())
+                    if min(aangle, math.pi-aangle) > angle:
+                        return None
+                    if any(plane.Distance(BRep_Tool.Pnt(topods_Vertex(v))) > tolerance for v in extract(sh, TopAbs_VERTEX)):
+                        return None
+            return candidate
+        entries = []
+        for original in fragments:
+            shape = _shape_from_topology(original)
+            if _is_null_shape(shape) or shape.ShapeType() != kind:
+                raise RuntimeError('An extracted fragment has no valid native shape')
+            entries.append([shape, [original], bounds(shape)])
+        # Deterministic greedy fixed point. Revisit earlier pairs after a merge.
+        i = 0
+        first_failure = None
+        while i < len(entries):
+            a, sa, ba = entries[i]
+            joined = False
+            for j in range(i+1, len(entries)):
+                b, sb, bb = entries[j]
+                if not near(ba,bb):
+                    continue
+                try:
+                    candidate = merge(a,b,sa+sb)
+                    if candidate is None:
+                        continue
+                    box = bounds(candidate)
+                except Exception as exc:
+                    if first_failure is None:
+                        first_failure = exc
+                    continue
+                entries[i] = [candidate, sa+sb, box]
+                del entries[j]
+                joined = True
+                break
+            i = 0 if joined else i+1
+        def simplify_face_boundary(shape):
+            # Work on an isolated face, not its parent shell/solid. Incidence
+            # with neighbouring faces must not protect redundant vertices.
+            edge_count = len(extract(shape, TopAbs_EDGE))
+            if edge_count < 2:
+                return shape, False
+            copied = BRepBuilderAPI_Copy(shape).Shape()
+            # Enable curve concatenation independently of whether curved
+            # *surfaces* are eligible for aggregation.
+            u = ShapeUpgrade_UnifySameDomain(copied, True, False, True)
+            u.SetSafeInputMode(True)
+            u.SetLinearTolerance(tolerance)
+            u.SetAngularTolerance(angle)
+            u.Build()
+            unified = u.Shape()
+            if _is_null_shape(unified):
+                return shape, False
+            items = extract(unified, TopAbs_FACE)
+            if len(items) != 1:
+                return shape, False
+            candidate = items[0]
+            if len(extract(candidate, TopAbs_EDGE)) >= edge_count:
+                return shape, False
+            if not BRepCheck_Analyzer(candidate).IsValid():
+                return shape, False
+            # Keep all boundary loops, including holes and periodic seams.
+            old_wires = extract(shape, TopAbs_WIRE)
+            new_wires = extract(candidate, TopAbs_WIRE)
+            if len(old_wires) != len(new_wires):
+                return shape, False
+            old_area, new_area = measure(shape), measure(candidate)
+            if not all(math.isfinite(x) and x > 0 for x in (old_area, new_area)):
+                return shape, False
+            if abs(new_area-old_area) > max(tolerance*max(math.sqrt(old_area), tolerance), old_area*1e-9):
+                return shape, False
+            def wire_length(wire):
+                props = GProp_GProps()
+                brepgprop.LinearProperties(wire, props)
+                return float(props.Mass())
+            old_lengths = sorted(wire_length(w) for w in old_wires)
+            new_lengths = sorted(wire_length(w) for w in new_wires)
+            if any(not math.isfinite(a) or not math.isfinite(b) or
+                   abs(a-b) > max(tolerance, a*1e-9)
+                   for a, b in zip(old_lengths, new_lengths)):
+                return shape, False
+            return candidate, True
+
+        result = []
+        for shape, sources, _ in entries:
+            boundary_changed = False
+            if faces:
+                try:
+                    shape, boundary_changed = simplify_face_boundary(shape)
+                except Exception as exc:
+                    # A failed boundary pass must not discard an otherwise
+                    # successful surface merge.
+                    if first_failure is None:
+                        first_failure = exc
+            if len(sources) == 1 and not boundary_changed:
+                result.extend(sources)
+                continue
+            try:
+                dictionary = None
+                if transfer_dicts:
+                    dictionary = {}
+                    for src in sources:
+                        dictionary = _merge_backend_dictionaries(dictionary, src.GetDictionary())
+                # Set only the new host's contents; AddContents would also
+                # modify the original fragments' reverse contexts.
+                item = Topology.ByOcctShape(shape, dictionary=dictionary, contents=sources)
+                if item is None:
+                    raise RuntimeError('Cannot wrap unified shape')
+                result.append(item)
+            except Exception as exc:
+                if first_failure is None:
+                    first_failure = exc
+                result.extend(sources)
+        if first_failure is not None and not silent:
+            print(f"Topology.{name} - Warning: Some merge attempts failed; fragments were retained. First failure: {first_failure}")
+        return result
+    except Exception as exc:
+        if not silent:
+            print(f'Topology.{name} - Error: {exc}. Returning None.')
+        return None
+
+
 def _shape_from_topology(topology: Any) -> Any:
     if topology is None:
         return None
@@ -1815,6 +2066,39 @@ class Topology:
 
     def __hash__(self) -> int:
         return hash(self._uuid)
+
+    @staticmethod
+    def MaximalEdges(topology, includeCurves=True, transferDictionaries=False,
+                     angularTolerance=0.1, tolerance=0.0001, silent=False):
+        """Return maximal connected edges, retaining merged fragments as contents.
+
+        Straight edges are merged when collinear; curved edges are unified on
+        coincident curves or concatenated by OCCT where supported. Angular
+        tolerance is in degrees, linear tolerance in model units. Unmerged
+        edges are returned unchanged. No input geometry or contexts are edited.
+        If transferDictionaries is True, fragment dictionaries are also merged
+        onto the new edge (later fragments take precedence on conflicting keys).
+        """
+        return _maximal_subtopologies(topology, False, includeCurves,
+                                      transferDictionaries, angularTolerance,
+                                      tolerance, silent)
+
+    @staticmethod
+    def MaximalFaces(topology, includeCurvedSurfaces=True, transferDictionaries=False,
+                     angularTolerance=0.1, tolerance=0.0001, silent=False):
+        """Return maximal connected same-domain faces with fragments as contents.
+
+        Curved faces are unified only when OCCT can preserve their geometry;
+        arbitrary tangent surfaces are not refitted. Angular tolerance is in
+        degrees and linear tolerance in model units. Every resulting face,
+        including an unmerged face, is independently boundary-unified where
+        valid. Original faces are contents of any changed face; unchanged
+        singletons are returned directly. Dictionary conflicts use later-fragment
+        precedence.
+        """
+        return _maximal_subtopologies(topology, True, includeCurvedSurfaces,
+                                      transferDictionaries, angularTolerance,
+                                      tolerance, silent)
 
     def Type(self) -> Optional[int]:
         """

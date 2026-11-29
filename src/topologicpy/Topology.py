@@ -15989,6 +15989,45 @@ class Topology():
         return max_edges
 
     @staticmethod
+    def MaximalEdges(topology, includeCurves=True, transferDictionaries=False,
+                     angularTolerance=0.1, tolerance=0.0001, silent=False):
+        """Return maximal connected edges, retaining merged fragments as contents.
+
+        Straight edges are merged when collinear; curved edges are unified on
+        coincident curves or concatenated by OCCT where supported. Angular
+        tolerance is in degrees, linear tolerance in model units. Unmerged
+        edges are returned unchanged. No input geometry or contexts are edited.
+        If transferDictionaries is True, fragment dictionaries are also merged
+        onto the new edge (later fragments take precedence on conflicting keys).
+        """
+        if not Topology.IsInstance(topology, "Topology"):
+            if not silent:
+                print("Topology.MaximalEdges - Error: Invalid topology. Returning None.")
+            return None
+        return Core.Topology.MaximalEdges(topology, includeCurves, transferDictionaries,
+                                          angularTolerance, tolerance, silent)
+
+    @staticmethod
+    def MaximalFaces(topology, includeCurvedSurfaces=True, transferDictionaries=False,
+                     angularTolerance=0.1, tolerance=0.0001, silent=False):
+        """Return maximal connected same-domain faces with fragments as contents.
+
+        Curved faces are unified only when OCCT can preserve their geometry;
+        arbitrary tangent surfaces are not refitted. Angular tolerance is in
+        degrees and linear tolerance in model units. Every resulting face,
+        including an unmerged face, is independently boundary-unified where
+        valid. Original faces are contents of any changed face; unchanged
+        singletons are returned directly. Dictionary conflicts use later-fragment
+        precedence.
+        """
+        if not Topology.IsInstance(topology, "Topology"):
+            if not silent:
+                print("Topology.MaximalFaces - Error: Invalid topology. Returning None.")
+            return None
+        return Core.Topology.MaximalFaces(topology, includeCurvedSurfaces, transferDictionaries,
+                                          angularTolerance, tolerance, silent)
+
+    @staticmethod
     def Merge(topologyA, topologyB, tranDict: bool = False, tolerance: float = 0.0001, silent: bool = False, returnProvenance: bool = False):
         """
         Merges the input operand topologies. See https://en.wikipedia.org/wiki/Boolean_operation.

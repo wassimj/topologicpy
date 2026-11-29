@@ -49,9 +49,12 @@ src/topologicpy/Speckle.py
 src/topologicpy/Sun.py
 src/topologicpy/TGraph.py
 src/topologicpy/Topology.py
+src/topologicpy/Topology_01.py
 src/topologicpy/Vector.py
 src/topologicpy/Vertex.py
 src/topologicpy/Wire.py
+src/topologicpy/_OrthogonalFloorNetwork.py
+src/topologicpy/_SimplifiedNetwork.py
 src/topologicpy/__init__.py
 src/topologicpy/version.py
 src/topologicpy.egg-info/PKG-INFO
@@ -129,6 +132,7 @@ src/topologicpy/pythonocc_backend/helpers.py
 src/topologicpy/pythonocc_backend/occ_utils.py
 src/topologicpy/pythonocc_backend/shell.py
 src/topologicpy/pythonocc_backend/topology.py
+src/topologicpy/pythonocc_backend/topology_01.py
 src/topologicpy/pythonocc_backend/vertex.py
 src/topologicpy/pythonocc_backend/wire.py
 tests/test_Aperture.py
@@ -178,9 +182,7 @@ tests/test_Honeybee.py
 tests/test_Honeybee_analytical_validation.py
 tests/test_Honeybee_native_export.py
 tests/test_IFC.py
-tests/test_IFCAnalyticalComponents.py
 tests/test_IFCAnalyticalModel.py
-tests/test_IFCAnalyticalModel_Simplified.py
 tests/test_IFC_geometry_correctness.py
 tests/test_IFC_wall_cuts.py
 tests/test_KnowledgeGraph.py
@@ -255,6 +257,7 @@ tests/test_rhino_mesh_import.py
 tests/test_tgraph_host_constraint.py
 tests/test_tpy_graphs.py
 tests/test_tpy_locator_cache.py
+tests/test_tpy_v3_contents.py
 tests/data/analytical-three-rooms-mm.ifc
 tests/data/analytical-three-rooms.ifc
 tests/data/ifc_analytical_real_models.csv
