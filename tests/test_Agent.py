@@ -145,6 +145,43 @@ def test_invalid_inputs_return_none():
     assert Agent.Position({}, 0.0, silent=True) is None
 
 
+def test_walks_a_3d_path():
+    # 4 m along the floor, then a 5 m stair rising 3 m (9 m in all) at 1 m/s arriving at 100 s:
+    # it leaves at 91 s; at 97 s it is 2 m up the stair, at (4 + 1.6, 0, 1.2).
+    graph = TGraph.ByVerticesEdges([{"id": 0, "x": 0.0, "y": 0.0, "z": 0.0}, {"id": 1, "x": 4.0, "y": 0.0, "z": 0.0},
+                                    {"id": 2, "x": 8.0, "y": 0.0, "z": 3.0}], [{"src": 0, "dst": 1}, {"src": 1, "dst": 2}], silent=True)
+    agent = walker(graph, [0, 0, 0], [8, 0, 3], arrival=100.0, speed=1.0)
+    assert agent["legs"][0]["length"] == pytest.approx(9.0)
+    assert Agent.Position(agent, 97.0) == pytest.approx([5.6, 0.0, 1.2])
+
+
+def test_weighted_route_is_timed_by_its_real_length():
+    # The direct 10 m edge costs 100, the 14.14 m detour through (5, 5) costs 2: with edgeKey "cost" the agent
+    # takes the detour, and its time to leave is set by the detour's 14.14 m, not by the cost.
+    graph = TGraph.ByVerticesEdges([{"id": 0, "x": 0.0, "y": 0.0, "z": 0.0}, {"id": 1, "x": 5.0, "y": 5.0, "z": 0.0},
+                                    {"id": 2, "x": 10.0, "y": 0.0, "z": 0.0}],
+                                   [{"src": 0, "dst": 2, "cost": 100.0}, {"src": 0, "dst": 1, "cost": 1.0}, {"src": 1, "dst": 2, "cost": 1.0}], silent=True)
+    events = [Agent.EventByLocation([0, 0, 0], 0.0), Agent.EventByLocation([10, 0, 0], 100.0)]
+    agent = Agent.ByGraph(graph, Agent.ScheduleByEvents(events), speed=1.0, edgeKey="cost", silent=True)
+    assert agent["legs"][0]["vertices"] == [0, 1, 2]
+    assert agent["legs"][0]["leave"] == pytest.approx(100.0 - 2 * math.sqrt(50.0))
+
+
+def test_agent_survives_json():
+    import json
+    agent = walker(square_graph(), [0, 0, 0], [10, 5, 0], arrival=60.0)
+    again = json.loads(json.dumps(agent))
+    for t in (0.0, 47.5, 50.0, 55.0, 60.0):
+        assert Agent.Position(again, t) == Agent.Position(agent, t)
+
+
+def test_event_at_a_topologic_vertex():
+    pytest.importorskip("OCC")
+    from topologicpy.Vertex import Vertex
+    event = Agent.EventByLocation(Vertex.ByCoordinates(10, 0, 0), 50.0)
+    assert event["location"] == [10.0, 0.0, 0.0]
+
+
 def test_position_as_topologic_vertex():
     pytest.importorskip("OCC")
     from topologicpy.Vertex import Vertex
