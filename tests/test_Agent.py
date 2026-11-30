@@ -1,0 +1,153 @@
+"""Agents moving over a TGraph by a schedule (Agent.py; Jabi, Xue, Woolley and Kaouri 2025, Eq. 1 and 2)."""
+import math
+
+import pytest
+from topologicpy.Agent import Agent
+from topologicpy.TGraph import TGraph
+
+
+def line_graph(length=10.0):
+    """Two vertices `length` metres apart on the x axis."""
+    return TGraph.ByVerticesEdges([{"id": 0, "x": 0.0, "y": 0.0, "z": 0.0}, {"id": 1, "x": length, "y": 0.0, "z": 0.0}],
+                                  [{"src": 0, "dst": 1}], silent=True)
+
+
+def square_graph():
+    """A 10 x 5 m rectangle: 0 (0,0), 1 (10,0), 2 (10,5), 3 (0,5); both ways from 0 to 2 are 15 m."""
+    pts = [(0, 0), (10, 0), (10, 5), (0, 5)]
+    return TGraph.ByVerticesEdges([{"id": i, "x": float(x), "y": float(y), "z": 0.0} for i, (x, y) in enumerate(pts)],
+                                  [{"src": 0, "dst": 1}, {"src": 1, "dst": 2}, {"src": 2, "dst": 3}, {"src": 0, "dst": 3}], silent=True)
+
+
+def walker(graph, a, b, arrival, start=0.0, speed=1.2):
+    events = [Agent.EventByLocation(a, start), Agent.EventByLocation(b, arrival)]
+    return Agent.ByGraph(graph, Agent.ScheduleByEvents(events), speed=speed, silent=True)
+
+
+def test_time_to_leave_is_eq_2():
+    # A = 60 s, L = 12 m, S = 1.2 m/s: T = 60 - 10 = 50 s.
+    assert Agent.TimeToLeave(60, 12, 1.2) == pytest.approx(50.0)
+    assert Agent.TimeToLeave(60, 12, 0) is None
+
+
+def test_position_on_a_path_is_eq_1():
+    # A 10 m path at 1.2 m/s arriving at 100 s leaves at 100 - 10 / 1.2; 5 s later it is 6 m along.
+    agent = walker(line_graph(), [0, 0, 0], [10, 0, 0], arrival=100.0)
+    leave = 100.0 - 10.0 / 1.2
+    assert agent["legs"][0]["leave"] == pytest.approx(leave)
+    assert Agent.Position(agent, leave + 5.0)[0] == pytest.approx(6.0)
+    assert agent["legs"][0]["late"] == 0.0
+
+
+def test_waiting_before_leaving_and_after_arriving():
+    agent = walker(line_graph(), [0, 0, 0], [10, 0, 0], arrival=100.0)
+    assert Agent.Position(agent, 50.0) == [0.0, 0.0, 0.0]          # waits at the first event's vertex
+    assert Agent.Position(agent, -10.0) == [0.0, 0.0, 0.0]         # before the schedule starts
+    assert Agent.Position(agent, 100.0) == [10.0, 0.0, 0.0]        # arrives on time
+    assert Agent.Position(agent, 1000.0) == [10.0, 0.0, 0.0]       # stays at the last event
+
+
+def test_events_snap_to_the_nearest_vertex():
+    agent = walker(line_graph(), [0.4, 0.3, 0], [9.6, -0.2, 0], arrival=100.0)
+    assert agent["start"] == [0.0, 0.0, 0.0]
+    assert Agent.Position(agent, 200.0) == [10.0, 0.0, 0.0]
+
+
+def test_zero_length_path_does_not_divide_by_zero():
+    # Both events nearest the same vertex: the agent stays, with no division by the length.
+    agent = walker(line_graph(), [0, 0, 0], [0.2, 0, 0], arrival=30.0)
+    leg = agent["legs"][0]
+    assert leg["length"] == 0.0 and leg["late"] == 0.0
+    for t in (0.0, 15.0, 30.0, 60.0):
+        assert Agent.Position(agent, t) == [0.0, 0.0, 0.0]
+
+
+def test_infeasible_schedule_arrives_late_without_jumping():
+    # 10 m at 1.2 m/s needs 8.33 s but the gap is 5 s: leave at 0, arrive at 8.33 s, 3.33 s late.
+    agent = walker(line_graph(), [0, 0, 0], [10, 0, 0], arrival=5.0)
+    leg = agent["legs"][0]
+    assert leg["leave"] == pytest.approx(0.0)
+    assert leg["late"] == pytest.approx(10.0 / 1.2 - 5.0)
+    assert Agent.Lateness(agent) == [pytest.approx(10.0 / 1.2 - 5.0)]
+    assert Agent.Position(agent, 5.0)[0] == pytest.approx(6.0)      # partway at the scheduled arrival
+    traj = Agent.Trajectory(agent, 0.0, 12.0, timeStep=0.1)
+    for (t0, *p0), (t1, *p1) in zip(traj, traj[1:]):
+        assert math.dist(p0, p1) <= 1.2 * (t1 - t0) + 1e-6           # never faster than walking
+
+
+def test_a_late_arrival_delays_the_next_leg():
+    # Arrives at event 1 late (8.33 s instead of 5 s), so cannot leave it before 8.33 s.
+    events = [Agent.EventByLocation([0, 0, 0], 0.0), Agent.EventByLocation([10, 0, 0], 5.0), Agent.EventByLocation([0, 0, 0], 6.0)]
+    agent = Agent.ByGraph(line_graph(), Agent.ScheduleByEvents(events), speed=1.2, silent=True)
+    assert agent["legs"][1]["leave"] == pytest.approx(10.0 / 1.2)
+    assert agent["legs"][1]["arrive"] == pytest.approx(20.0 / 1.2)
+
+
+def test_overlapping_schedule_is_refused():
+    a, b = Agent.EventByLocation([0, 0, 0], 10.0), Agent.EventByLocation([1, 0, 0], 10.0)
+    assert Agent.ScheduleByEvents([a, b], silent=True) is None
+    c, d = Agent.EventByLocation([0, 0, 0], 0.0, endTime=20.0), Agent.EventByLocation([1, 0, 0], 10.0)
+    assert Agent.ScheduleByEvents([c, d], silent=True) is None
+    assert Agent.EventByLocation([0, 0, 0], 10.0, endTime=5.0, silent=True) is None
+
+
+def test_schedule_is_sorted_by_start_time():
+    late, early = Agent.EventByLocation([10, 0, 0], 50.0, activity="meeting"), Agent.EventByLocation([0, 0, 0], 0.0, activity="desk")
+    assert [e["activity"] for e in Agent.ScheduleByEvents([late, early])] == ["desk", "meeting"]
+
+
+def test_closed_door_vertex_is_never_on_a_path():
+    # Vertex 3 soft-deleted (a closed door): the agent goes 0 -> 1 -> 2, never through (0, 5).
+    graph = square_graph()
+    graph.RemoveVertex(3, silent=True)
+    agent = walker(graph, [0, 0, 0], [10, 5, 0], arrival=100.0)
+    assert agent["legs"][0]["vertices"] == [0, 1, 2]
+    for _, x, y, _ in Agent.Trajectory(agent, 80.0, 100.0, timeStep=0.5):
+        assert not (x == pytest.approx(0.0) and y == pytest.approx(5.0))
+
+
+def test_unreachable_event_leaves_the_agent_in_place():
+    graph = TGraph.ByVerticesEdges([{"id": 0, "x": 0.0, "y": 0.0, "z": 0.0}, {"id": 1, "x": 10.0, "y": 0.0, "z": 0.0}], [], silent=True)
+    agent = walker(graph, [0, 0, 0], [10, 0, 0], arrival=100.0)
+    assert agent["legs"][0]["reachable"] is False
+    assert Agent.Position(agent, 500.0) == [0.0, 0.0, 0.0]
+    assert Agent.Lateness(agent) == [None]
+
+
+def test_after_an_unreachable_event_the_agent_goes_on():
+    # Event 1 at (0, 5) is on a vertex with no edges (a room cut off); the agent waits at (0, 0),
+    # then walks to event 2 at (10, 0). (A soft-deleted vertex is not cut off: events snap to active vertices.)
+    graph = TGraph.ByVerticesEdges([{"id": 0, "x": 0.0, "y": 0.0, "z": 0.0}, {"id": 1, "x": 10.0, "y": 0.0, "z": 0.0},
+                                    {"id": 2, "x": 0.0, "y": 5.0, "z": 0.0}], [{"src": 0, "dst": 1}], silent=True)
+    events = [Agent.EventByLocation([0, 0, 0], 0.0), Agent.EventByLocation([0, 5, 0], 50.0), Agent.EventByLocation([10, 0, 0], 100.0)]
+    agent = Agent.ByGraph(graph, Agent.ScheduleByEvents(events), speed=1.0, silent=True)
+    assert [leg["reachable"] for leg in agent["legs"]] == [False, True]
+    assert Agent.Position(agent, 60.0) == [0.0, 0.0, 0.0]
+    assert Agent.Position(agent, 95.0)[0] == pytest.approx(5.0)
+    assert Agent.Position(agent, 200.0) == [10.0, 0.0, 0.0]
+
+
+def test_positions_conserve_the_agents():
+    graph = square_graph()
+    agents = [walker(graph, [0, 0, 0], [10, 5, 0], arrival=60.0 + 10 * k) for k in range(5)]
+    for t in range(0, 120, 7):
+        positions = Agent.Positions(agents, float(t))
+        assert len(positions) == len(agents) and all(p is not None for p in positions)
+
+
+def test_invalid_inputs_return_none():
+    graph = line_graph()
+    schedule = Agent.ScheduleByEvents([Agent.EventByLocation([0, 0, 0], 0.0), Agent.EventByLocation([10, 0, 0], 50.0)])
+    assert Agent.ByGraph("not a graph", schedule, silent=True) is None
+    assert Agent.ByGraph(graph, schedule, speed=0, silent=True) is None
+    assert Agent.ByGraph(graph, [], silent=True) is None
+    assert Agent.EventByLocation("nowhere", 0.0, silent=True) is None
+    assert Agent.Position({}, 0.0, silent=True) is None
+
+
+def test_position_as_topologic_vertex():
+    pytest.importorskip("OCC")
+    from topologicpy.Vertex import Vertex
+    agent = walker(line_graph(), [0, 0, 0], [10, 0, 0], arrival=100.0)
+    v = Agent.Position(agent, 1000.0, asTopologic=True)
+    assert Vertex.Coordinates(v) == pytest.approx([10.0, 0.0, 0.0])
