@@ -191,7 +191,8 @@ class Agent():
         """
         Creates an agent that follows the input schedule over the input graph.
 
-        Each event is placed at the graph's active vertex nearest its location. For each pair of
+        Each event is placed at the graph's active vertex nearest its location (of two equally near
+        vertices, the one with the lower index, as Graph.NearestVertex in TopologicPy 0.9.86). For each pair of
         consecutive events the agent's leg is the shortest path between them (TGraph.ShortestPath),
         its time to leave T = A - L / S, and its arrival. A leg that cannot be walked in time
         leaves at the start of the event and arrives late (its "late" is the delay in seconds);
