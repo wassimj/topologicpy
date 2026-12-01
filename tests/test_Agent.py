@@ -1,4 +1,5 @@
 """Agents moving over a TGraph by a schedule (Agent.py; Jabi, Xue, Woolley and Kaouri 2025, Eq. 1 and 2)."""
+import json
 import math
 
 import pytest
@@ -168,7 +169,6 @@ def test_weighted_route_is_timed_by_its_real_length():
 
 
 def test_agent_survives_json():
-    import json
     agent = walker(square_graph(), [0, 0, 0], [10, 5, 0], arrival=60.0)
     again = json.loads(json.dumps(agent))
     for t in (0.0, 47.5, 50.0, 55.0, 60.0):
@@ -188,3 +188,76 @@ def test_position_as_topologic_vertex():
     agent = walker(line_graph(), [0, 0, 0], [10, 0, 0], arrival=100.0)
     v = Agent.Position(agent, 1000.0, asTopologic=True)
     assert Vertex.Coordinates(v) == pytest.approx([10.0, 0.0, 0.0])
+
+
+def test_inputs_that_are_not_numbers_return_none():
+    # Review 2026-12-01: these raised TypeError or ValueError before; now they return None like the other bad inputs.
+    agent = walker(line_graph(), [0, 0, 0], [10, 0, 0], arrival=100.0)
+    assert Agent.EventByLocation([0, 0, 0], 0.0, endTime="later", silent=True) is None
+    assert Agent.EventByLocation([0, 0, 0], True, silent=True) is None
+    assert Agent.TimeToLeave(10, 5, "fast") is None
+    assert Agent.Position(agent, "noon", silent=True) is None
+    assert Agent.Position(agent, float("nan"), silent=True) is None
+    assert Agent.Trajectory(agent, timeStep="one second", silent=True) is None
+    assert Agent.ByGraph(line_graph(), agent["events"], speed=True, silent=True) is None
+
+
+def test_trajectory_refuses_an_end_before_its_start():
+    agent = walker(line_graph(), [0, 0, 0], [10, 0, 0], arrival=100.0)
+    assert Agent.Trajectory(agent, 50.0, 10.0, silent=True) is None
+    assert Agent.Trajectory({"events": agent["events"], "legs": []}, silent=True) is None
+
+
+def test_a_path_through_a_vertex_without_coordinates_is_refused():
+    graph = TGraph.ByVerticesEdges([{"id": 0, "x": 0.0, "y": 0.0, "z": 0.0}, {"id": 1, "name": "no coordinates"},
+                                    {"id": 2, "x": 10.0, "y": 0.0, "z": 0.0}], [{"src": 0, "dst": 1}, {"src": 1, "dst": 2}], silent=True)
+    assert walker(graph, [0, 0, 0], [10, 0, 0], arrival=100.0) is None
+
+
+@pytest.mark.parametrize("degrees", [0, 30, 45, 90])
+def test_walking_time_does_not_depend_on_the_direction(degrees):
+    # NIST TN 1822 Verif.2.1 asks for the corridor test at two rotations; a lattice model can fail it (a
+    # floor-field walk took 40.0 s at 0 degrees and 45.0 s at 45). A 40 m corridor at 1 m/s takes 40 s at any angle.
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    graph = TGraph.ByVerticesEdges([{"id": i, "x": 4.0 * i * c, "y": 4.0 * i * s, "z": 0.0} for i in range(11)],
+                                   [{"src": i, "dst": i + 1} for i in range(10)], silent=True)
+    agent = walker(graph, [0, 0, 0], [40 * c, 40 * s, 0], arrival=1000.0, speed=1.0)
+    assert agent["legs"][0]["arrive"] - agent["legs"][0]["leave"] == pytest.approx(40.0)
+
+
+def test_a_departure_leaves_at_its_start_time():
+    # An alarm at 100 s: the agent sets off then, from where it is, and walks 10 m at 1.2 m/s.
+    events = [Agent.EventByLocation([0, 0, 0], 100.0), Agent.EventByLocation([10, 0, 0], 100.0, arriveBy=False)]
+    leg = Agent.ByGraph(line_graph(), Agent.ScheduleByEvents(events), speed=1.2, silent=True)["legs"][0]
+    assert leg["leave"] == pytest.approx(100.0)
+    assert leg["arrive"] == pytest.approx(100.0 + 10.0 / 1.2)
+    assert leg["late"] == 0.0
+
+
+def test_only_a_departure_may_start_with_the_event_before_it():
+    here, there = [0, 0, 0], [10, 0, 0]
+    leave = Agent.EventByLocation(there, 50.0, arriveBy=False)
+    assert Agent.ScheduleByEvents([leave, Agent.EventByLocation(here, 50.0)]) is not None  # sorted: here first, then leave
+    assert Agent.ScheduleByEvents([Agent.EventByLocation(here, 50.0), Agent.EventByLocation(there, 50.0)], silent=True) is None
+    assert Agent.ScheduleByEvents([Agent.EventByLocation(here, 50.0, arriveBy=False), leave], silent=True) is None
+
+
+def test_a_departure_waits_until_the_agent_is_free():
+    # 50 m to walk at 1 m/s with 30 s allowed: the agent arrives at 50 s, 20 s late. The alarm goes at 40 s while it
+    # is still walking: it sets off for the exit when it arrives, 10 s after the alarm, and that delay is its lateness.
+    graph = TGraph.ByVerticesEdges([{"id": i, "x": x, "y": 0.0, "z": 0.0} for i, x in enumerate([0.0, 50.0, 60.0])],
+                                   [{"src": 0, "dst": 1}, {"src": 1, "dst": 2}], silent=True)
+    events = [Agent.EventByLocation([0, 0, 0], 0.0), Agent.EventByLocation([50, 0, 0], 30.0),
+              Agent.EventByLocation([60, 0, 0], 40.0, arriveBy=False)]
+    walk, run = Agent.ByGraph(graph, Agent.ScheduleByEvents(events), speed=1.0, silent=True)["legs"]
+    assert walk["arrive"] == pytest.approx(50.0) and walk["late"] == pytest.approx(20.0)
+    assert run["leave"] == pytest.approx(50.0) and run["late"] == pytest.approx(10.0)
+    assert run["arrive"] == pytest.approx(60.0)
+
+
+def test_departure_events_survive_json_and_old_events_still_arrive_by():
+    event = Agent.EventByLocation([10, 0, 0], 100.0, arriveBy=False)
+    assert json.loads(json.dumps(event))["arriveBy"] is False
+    old = {"location": [10.0, 0.0, 0.0], "startTime": 100.0}  # an event written before arriveBy existed
+    leg = Agent.ByGraph(line_graph(), [Agent.EventByLocation([0, 0, 0], 0.0), old], speed=1.0, silent=True)["legs"][0]
+    assert leg["arrive"] == pytest.approx(100.0)
