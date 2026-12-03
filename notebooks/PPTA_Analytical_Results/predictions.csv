@@ -1,0 +1,115 @@
+case,run,aggregate,source_kind,result_kind,source_ids,predicted_measure
+1. Hip-roof house,Maximal faces,1,Face,Face,"[""ceiling_E"", ""ceiling_NW"", ""ceiling_SW""]",60.0
+1. Hip-roof house,Maximal faces,2,Face,Face,"[""floor_E"", ""floor_NW"", ""floor_SW""]",60.0
+1. Hip-roof house,Maximal faces,3,Face,Face,"[""roof_E""]",10.816653826391967
+1. Hip-roof house,Maximal faces,4,Face,Face,"[""roof_N""]",25.238858928247925
+1. Hip-roof house,Maximal faces,5,Face,Face,"[""roof_S""]",25.238858928247925
+1. Hip-roof house,Maximal faces,6,Face,Face,"[""roof_W""]",10.816653826391967
+1. Hip-roof house,Maximal faces,7,Face,Face,"[""wall_AB"", ""wall_BC""]",30.0
+1. Hip-roof house,Maximal faces,8,Face,Face,"[""wall_AG"", ""wall_FG""]",18.0
+1. Hip-roof house,Maximal faces,9,Face,Face,"[""wall_BH"", ""wall_EH""]",18.0
+1. Hip-roof house,Maximal faces,10,Face,Face,"[""wall_CD""]",18.0
+1. Hip-roof house,Maximal faces,11,Face,Face,"[""wall_DE"", ""wall_EF""]",30.0
+1. Hip-roof house,Maximal faces,12,Face,Face,"[""wall_GH""]",15.0
+1. Hip-roof house,Maximal eave edges,1,Edge,Edge,"[""eave_AB"", ""eave_BC""]",10.0
+1. Hip-roof house,Maximal eave edges,2,Edge,Edge,"[""eave_CD""]",6.0
+1. Hip-roof house,Maximal eave edges,3,Edge,Edge,"[""eave_DE"", ""eave_EF""]",10.0
+1. Hip-roof house,Maximal eave edges,4,Edge,Edge,"[""eave_FG"", ""eave_GA""]",6.0
+1. Hip-roof house,Maximal eave wire,1,Edge,Wire,"[""eave_AB"", ""eave_BC"", ""eave_CD"", ""eave_DE"", ""eave_EF"", ""eave_FG"", ""eave_GA""]",32.0
+1. Hip-roof house,Cells by storey,1,Cell,Cell,"[""Attic""]",48.0
+1. Hip-roof house,Cells by storey,2,Cell,Cell,"[""E"", ""NW"", ""SW""]",180.0
+1. Hip-roof house,Unrestricted cells,1,Cell,Cell,"[""Attic"", ""E"", ""NW"", ""SW""]",228.0
+2. Planar façade,Unrestricted,1,Face,Face,"[""S1_B1"", ""S1_B2"", ""S1_B3"", ""S1_B4"", ""S1_B5"", ""S1_B6"", ""S2_B1"", ""S2_B2"", ""S2_B3"", ""S2_B4"", ""S2_B5"", ""S2_B6"", ""S3_B1"", ""S3_B2"", ""S3_B3"", ""S3_B4"", ""S3_B5"", ""S3_B6""]",108.0
+2. Planar façade,By storey,1,Face,Face,"[""S1_B1"", ""S1_B2"", ""S1_B3"", ""S1_B4"", ""S1_B5"", ""S1_B6""]",36.0
+2. Planar façade,By storey,2,Face,Face,"[""S2_B1"", ""S2_B2"", ""S2_B3"", ""S2_B4"", ""S2_B5"", ""S2_B6""]",36.0
+2. Planar façade,By storey,3,Face,Face,"[""S3_B1"", ""S3_B2"", ""S3_B3"", ""S3_B4"", ""S3_B5"", ""S3_B6""]",36.0
+2. Planar façade,By material,1,Face,Face,"[""S1_B1"", ""S1_B2"", ""S2_B1"", ""S2_B2"", ""S3_B1"", ""S3_B2""]",36.0
+2. Planar façade,By material,2,Face,Face,"[""S1_B3"", ""S1_B4"", ""S2_B3"", ""S2_B4"", ""S3_B3"", ""S3_B4""]",36.0
+2. Planar façade,By material,3,Face,Face,"[""S1_B5"", ""S1_B6"", ""S2_B5"", ""S2_B6"", ""S3_B5"", ""S3_B6""]",36.0
+2. Planar façade,By storey and material,1,Face,Face,"[""S1_B1"", ""S1_B2""]",12.0
+2. Planar façade,By storey and material,2,Face,Face,"[""S1_B3"", ""S1_B4""]",12.0
+2. Planar façade,By storey and material,3,Face,Face,"[""S1_B5"", ""S1_B6""]",12.0
+2. Planar façade,By storey and material,4,Face,Face,"[""S2_B1"", ""S2_B2""]",12.0
+2. Planar façade,By storey and material,5,Face,Face,"[""S2_B3"", ""S2_B4""]",12.0
+2. Planar façade,By storey and material,6,Face,Face,"[""S2_B5"", ""S2_B6""]",12.0
+2. Planar façade,By storey and material,7,Face,Face,"[""S3_B1"", ""S3_B2""]",12.0
+2. Planar façade,By storey and material,8,Face,Face,"[""S3_B3"", ""S3_B4""]",12.0
+2. Planar façade,By storey and material,9,Face,Face,"[""S3_B5"", ""S3_B6""]",12.0
+3. Volumetric organisation,Unrestricted,1,Cell,Cell,"[""L1_R1_C1"", ""L1_R1_C2"", ""L1_R1_C3"", ""L1_R1_C4"", ""L1_R2_C1"", ""L1_R2_C2"", ""L1_R2_C3"", ""L1_R2_C4"", ""L2_R1_C1"", ""L2_R1_C2"", ""L2_R1_C3"", ""L2_R1_C4"", ""L2_R2_C1"", ""L2_R2_C2"", ""L2_R2_C3"", ""L2_R2_C4"", ""L3_R1_C1"", ""L3_R1_C2"", ""L3_R1_C3"", ""L3_R1_C4"", ""L3_R2_C1"", ""L3_R2_C2"", ""L3_R2_C3"", ""L3_R2_C4""]",1152.0
+3. Volumetric organisation,By storey,1,Cell,Cell,"[""L1_R1_C1"", ""L1_R1_C2"", ""L1_R1_C3"", ""L1_R1_C4"", ""L1_R2_C1"", ""L1_R2_C2"", ""L1_R2_C3"", ""L1_R2_C4""]",384.0
+3. Volumetric organisation,By storey,2,Cell,Cell,"[""L2_R1_C1"", ""L2_R1_C2"", ""L2_R1_C3"", ""L2_R1_C4"", ""L2_R2_C1"", ""L2_R2_C2"", ""L2_R2_C3"", ""L2_R2_C4""]",384.0
+3. Volumetric organisation,By storey,3,Cell,Cell,"[""L3_R1_C1"", ""L3_R1_C2"", ""L3_R1_C3"", ""L3_R1_C4"", ""L3_R2_C1"", ""L3_R2_C2"", ""L3_R2_C3"", ""L3_R2_C4""]",384.0
+3. Volumetric organisation,By department,1,Cell,Cell,"[""L1_R1_C1"", ""L1_R1_C2"", ""L1_R2_C1"", ""L1_R2_C2"", ""L2_R1_C1"", ""L2_R1_C2"", ""L2_R2_C1"", ""L2_R2_C2"", ""L3_R1_C1"", ""L3_R1_C2"", ""L3_R2_C1"", ""L3_R2_C2""]",576.0
+3. Volumetric organisation,By department,2,Cell,Cell,"[""L1_R1_C3"", ""L1_R1_C4"", ""L1_R2_C3"", ""L1_R2_C4"", ""L2_R1_C3"", ""L2_R1_C4"", ""L2_R2_C3"", ""L2_R2_C4"", ""L3_R1_C3"", ""L3_R1_C4"", ""L3_R2_C3"", ""L3_R2_C4""]",576.0
+3. Volumetric organisation,By zone,1,Cell,Cell,"[""L1_R1_C1"", ""L1_R1_C2""]",96.0
+3. Volumetric organisation,By zone,2,Cell,Cell,"[""L1_R1_C3"", ""L1_R1_C4""]",96.0
+3. Volumetric organisation,By zone,3,Cell,Cell,"[""L1_R2_C1"", ""L1_R2_C2""]",96.0
+3. Volumetric organisation,By zone,4,Cell,Cell,"[""L1_R2_C3"", ""L1_R2_C4""]",96.0
+3. Volumetric organisation,By zone,5,Cell,Cell,"[""L2_R1_C1"", ""L2_R1_C2""]",96.0
+3. Volumetric organisation,By zone,6,Cell,Cell,"[""L2_R1_C3"", ""L2_R1_C4""]",96.0
+3. Volumetric organisation,By zone,7,Cell,Cell,"[""L2_R2_C1"", ""L2_R2_C2""]",96.0
+3. Volumetric organisation,By zone,8,Cell,Cell,"[""L2_R2_C3"", ""L2_R2_C4""]",96.0
+3. Volumetric organisation,By zone,9,Cell,Cell,"[""L3_R1_C1"", ""L3_R1_C2""]",96.0
+3. Volumetric organisation,By zone,10,Cell,Cell,"[""L3_R1_C3"", ""L3_R1_C4""]",96.0
+3. Volumetric organisation,By zone,11,Cell,Cell,"[""L3_R2_C1"", ""L3_R2_C2""]",96.0
+3. Volumetric organisation,By zone,12,Cell,Cell,"[""L3_R2_C3"", ""L3_R2_C4""]",96.0
+3. Volumetric organisation,By storey and department,1,Cell,Cell,"[""L1_R1_C1"", ""L1_R1_C2"", ""L1_R2_C1"", ""L1_R2_C2""]",192.0
+3. Volumetric organisation,By storey and department,2,Cell,Cell,"[""L1_R1_C3"", ""L1_R1_C4"", ""L1_R2_C3"", ""L1_R2_C4""]",192.0
+3. Volumetric organisation,By storey and department,3,Cell,Cell,"[""L2_R1_C1"", ""L2_R1_C2"", ""L2_R2_C1"", ""L2_R2_C2""]",192.0
+3. Volumetric organisation,By storey and department,4,Cell,Cell,"[""L2_R1_C3"", ""L2_R1_C4"", ""L2_R2_C3"", ""L2_R2_C4""]",192.0
+3. Volumetric organisation,By storey and department,5,Cell,Cell,"[""L3_R1_C1"", ""L3_R1_C2"", ""L3_R2_C1"", ""L3_R2_C2""]",192.0
+3. Volumetric organisation,By storey and department,6,Cell,Cell,"[""L3_R1_C3"", ""L3_R1_C4"", ""L3_R2_C3"", ""L3_R2_C4""]",192.0
+3. Volumetric organisation,By function (disconnected),1,Cell,Cell,"[""L1_R1_C1""]",48.0
+3. Volumetric organisation,By function (disconnected),2,Cell,Cell,"[""L1_R1_C2""]",48.0
+3. Volumetric organisation,By function (disconnected),3,Cell,Cell,"[""L1_R1_C3""]",48.0
+3. Volumetric organisation,By function (disconnected),4,Cell,Cell,"[""L1_R1_C4""]",48.0
+3. Volumetric organisation,By function (disconnected),5,Cell,Cell,"[""L1_R2_C1""]",48.0
+3. Volumetric organisation,By function (disconnected),6,Cell,Cell,"[""L1_R2_C2""]",48.0
+3. Volumetric organisation,By function (disconnected),7,Cell,Cell,"[""L1_R2_C3""]",48.0
+3. Volumetric organisation,By function (disconnected),8,Cell,Cell,"[""L1_R2_C4""]",48.0
+3. Volumetric organisation,By function (disconnected),9,Cell,Cell,"[""L2_R1_C1""]",48.0
+3. Volumetric organisation,By function (disconnected),10,Cell,Cell,"[""L2_R1_C2""]",48.0
+3. Volumetric organisation,By function (disconnected),11,Cell,Cell,"[""L2_R1_C3""]",48.0
+3. Volumetric organisation,By function (disconnected),12,Cell,Cell,"[""L2_R1_C4""]",48.0
+3. Volumetric organisation,By function (disconnected),13,Cell,Cell,"[""L2_R2_C1""]",48.0
+3. Volumetric organisation,By function (disconnected),14,Cell,Cell,"[""L2_R2_C2""]",48.0
+3. Volumetric organisation,By function (disconnected),15,Cell,Cell,"[""L2_R2_C3""]",48.0
+3. Volumetric organisation,By function (disconnected),16,Cell,Cell,"[""L2_R2_C4""]",48.0
+3. Volumetric organisation,By function (disconnected),17,Cell,Cell,"[""L3_R1_C1""]",48.0
+3. Volumetric organisation,By function (disconnected),18,Cell,Cell,"[""L3_R1_C2""]",48.0
+3. Volumetric organisation,By function (disconnected),19,Cell,Cell,"[""L3_R1_C3""]",48.0
+3. Volumetric organisation,By function (disconnected),20,Cell,Cell,"[""L3_R1_C4""]",48.0
+3. Volumetric organisation,By function (disconnected),21,Cell,Cell,"[""L3_R2_C1""]",48.0
+3. Volumetric organisation,By function (disconnected),22,Cell,Cell,"[""L3_R2_C2""]",48.0
+3. Volumetric organisation,By function (disconnected),23,Cell,Cell,"[""L3_R2_C3""]",48.0
+3. Volumetric organisation,By function (disconnected),24,Cell,Cell,"[""L3_R2_C4""]",48.0
+3. Volumetric organisation,By storey and row predicate,1,Cell,Cell,"[""L1_R1_C1"", ""L1_R1_C2"", ""L1_R1_C3"", ""L1_R1_C4""]",192.0
+3. Volumetric organisation,By storey and row predicate,2,Cell,Cell,"[""L1_R2_C1"", ""L1_R2_C2"", ""L1_R2_C3"", ""L1_R2_C4""]",192.0
+3. Volumetric organisation,By storey and row predicate,3,Cell,Cell,"[""L2_R1_C1"", ""L2_R1_C2"", ""L2_R1_C3"", ""L2_R1_C4""]",192.0
+3. Volumetric organisation,By storey and row predicate,4,Cell,Cell,"[""L2_R2_C1"", ""L2_R2_C2"", ""L2_R2_C3"", ""L2_R2_C4""]",192.0
+3. Volumetric organisation,By storey and row predicate,5,Cell,Cell,"[""L3_R1_C1"", ""L3_R1_C2"", ""L3_R1_C3"", ""L3_R1_C4""]",192.0
+3. Volumetric organisation,By storey and row predicate,6,Cell,Cell,"[""L3_R2_C1"", ""L3_R2_C2"", ""L3_R2_C3"", ""L3_R2_C4""]",192.0
+4. Undulating curved façade,Smooth / maximal faces,1,Face,Face,"[""A1_U1_V1"", ""A1_U1_V2"", ""A1_U1_V3"", ""A1_U2_V1"", ""A1_U2_V2"", ""A1_U2_V3"", ""A1_U3_V1"", ""A1_U3_V2"", ""A1_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Smooth / maximal faces,2,Face,Face,"[""A2_U1_V1"", ""A2_U1_V2"", ""A2_U1_V3"", ""A2_U2_V1"", ""A2_U2_V2"", ""A2_U2_V3"", ""A2_U3_V1"", ""A2_U3_V2"", ""A2_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Smooth / maximal faces,3,Face,Face,"[""A3_U1_V1"", ""A3_U1_V2"", ""A3_U1_V3"", ""A3_U2_V1"", ""A3_U2_V2"", ""A3_U2_V3"", ""A3_U3_V1"", ""A3_U3_V2"", ""A3_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Smooth / maximal faces,4,Face,Face,"[""A4_U1_V1"", ""A4_U1_V2"", ""A4_U1_V3"", ""A4_U2_V1"", ""A4_U2_V2"", ""A4_U2_V3"", ""A4_U3_V1"", ""A4_U3_V2"", ""A4_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Smooth / G0,1,Face,Face group,"[""A1_U1_V1"", ""A1_U1_V2"", ""A1_U1_V3"", ""A1_U2_V1"", ""A1_U2_V2"", ""A1_U2_V3"", ""A1_U3_V1"", ""A1_U3_V2"", ""A1_U3_V3"", ""A2_U1_V1"", ""A2_U1_V2"", ""A2_U1_V3"", ""A2_U2_V1"", ""A2_U2_V2"", ""A2_U2_V3"", ""A2_U3_V1"", ""A2_U3_V2"", ""A2_U3_V3"", ""A3_U1_V1"", ""A3_U1_V2"", ""A3_U1_V3"", ""A3_U2_V1"", ""A3_U2_V2"", ""A3_U2_V3"", ""A3_U3_V1"", ""A3_U3_V2"", ""A3_U3_V3"", ""A4_U1_V1"", ""A4_U1_V2"", ""A4_U1_V3"", ""A4_U2_V1"", ""A4_U2_V2"", ""A4_U2_V3"", ""A4_U3_V1"", ""A4_U3_V2"", ""A4_U3_V3""]",150.79644737231007
+4. Undulating curved façade,Smooth / G1,1,Face,Face group,"[""A1_U1_V1"", ""A1_U1_V2"", ""A1_U1_V3"", ""A1_U2_V1"", ""A1_U2_V2"", ""A1_U2_V3"", ""A1_U3_V1"", ""A1_U3_V2"", ""A1_U3_V3"", ""A2_U1_V1"", ""A2_U1_V2"", ""A2_U1_V3"", ""A2_U2_V1"", ""A2_U2_V2"", ""A2_U2_V3"", ""A2_U3_V1"", ""A2_U3_V2"", ""A2_U3_V3"", ""A3_U1_V1"", ""A3_U1_V2"", ""A3_U1_V3"", ""A3_U2_V1"", ""A3_U2_V2"", ""A3_U2_V3"", ""A3_U3_V1"", ""A3_U3_V2"", ""A3_U3_V3"", ""A4_U1_V1"", ""A4_U1_V2"", ""A4_U1_V3"", ""A4_U2_V1"", ""A4_U2_V2"", ""A4_U2_V3"", ""A4_U3_V1"", ""A4_U3_V2"", ""A4_U3_V3""]",150.79644737231007
+4. Undulating curved façade,Smooth / G2,1,Face,Face group,"[""A1_U1_V1"", ""A1_U1_V2"", ""A1_U1_V3"", ""A1_U2_V1"", ""A1_U2_V2"", ""A1_U2_V3"", ""A1_U3_V1"", ""A1_U3_V2"", ""A1_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Smooth / G2,2,Face,Face group,"[""A2_U1_V1"", ""A2_U1_V2"", ""A2_U1_V3"", ""A2_U2_V1"", ""A2_U2_V2"", ""A2_U2_V3"", ""A2_U3_V1"", ""A2_U3_V2"", ""A2_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Smooth / G2,3,Face,Face group,"[""A3_U1_V1"", ""A3_U1_V2"", ""A3_U1_V3"", ""A3_U2_V1"", ""A3_U2_V2"", ""A3_U2_V3"", ""A3_U3_V1"", ""A3_U3_V2"", ""A3_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Smooth / G2,4,Face,Face group,"[""A4_U1_V1"", ""A4_U1_V2"", ""A4_U1_V3"", ""A4_U2_V1"", ""A4_U2_V2"", ""A4_U2_V3"", ""A4_U3_V1"", ""A4_U3_V2"", ""A4_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Smooth / maximal shells,1,Face,Shell,"[""A1_U1_V1"", ""A1_U1_V2"", ""A1_U1_V3"", ""A1_U2_V1"", ""A1_U2_V2"", ""A1_U2_V3"", ""A1_U3_V1"", ""A1_U3_V2"", ""A1_U3_V3"", ""A2_U1_V1"", ""A2_U1_V2"", ""A2_U1_V3"", ""A2_U2_V1"", ""A2_U2_V2"", ""A2_U2_V3"", ""A2_U3_V1"", ""A2_U3_V2"", ""A2_U3_V3"", ""A3_U1_V1"", ""A3_U1_V2"", ""A3_U1_V3"", ""A3_U2_V1"", ""A3_U2_V2"", ""A3_U2_V3"", ""A3_U3_V1"", ""A3_U3_V2"", ""A3_U3_V3"", ""A4_U1_V1"", ""A4_U1_V2"", ""A4_U1_V3"", ""A4_U2_V1"", ""A4_U2_V2"", ""A4_U2_V3"", ""A4_U3_V1"", ""A4_U3_V2"", ""A4_U3_V3""]",150.79644737231007
+4. Undulating curved façade,Kink control / maximal faces,1,Face,Face,"[""A1_U1_V1"", ""A1_U1_V2"", ""A1_U1_V3"", ""A1_U2_V1"", ""A1_U2_V2"", ""A1_U2_V3"", ""A1_U3_V1"", ""A1_U3_V2"", ""A1_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Kink control / maximal faces,2,Face,Face,"[""A2_U1_V1"", ""A2_U1_V2"", ""A2_U1_V3"", ""A2_U2_V1"", ""A2_U2_V2"", ""A2_U2_V3"", ""A2_U3_V1"", ""A2_U3_V2"", ""A2_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Kink control / maximal faces,3,Face,Face,"[""A3_U1_V1"", ""A3_U1_V2"", ""A3_U1_V3"", ""A3_U2_V1"", ""A3_U2_V2"", ""A3_U2_V3"", ""A3_U3_V1"", ""A3_U3_V2"", ""A3_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Kink control / maximal faces,4,Face,Face,"[""A4_U1_V1"", ""A4_U1_V2"", ""A4_U1_V3"", ""A4_U2_V1"", ""A4_U2_V2"", ""A4_U2_V3"", ""A4_U3_V1"", ""A4_U3_V2"", ""A4_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Kink control / G0,1,Face,Face group,"[""A1_U1_V1"", ""A1_U1_V2"", ""A1_U1_V3"", ""A1_U2_V1"", ""A1_U2_V2"", ""A1_U2_V3"", ""A1_U3_V1"", ""A1_U3_V2"", ""A1_U3_V3"", ""A2_U1_V1"", ""A2_U1_V2"", ""A2_U1_V3"", ""A2_U2_V1"", ""A2_U2_V2"", ""A2_U2_V3"", ""A2_U3_V1"", ""A2_U3_V2"", ""A2_U3_V3"", ""A3_U1_V1"", ""A3_U1_V2"", ""A3_U1_V3"", ""A3_U2_V1"", ""A3_U2_V2"", ""A3_U2_V3"", ""A3_U3_V1"", ""A3_U3_V2"", ""A3_U3_V3"", ""A4_U1_V1"", ""A4_U1_V2"", ""A4_U1_V3"", ""A4_U2_V1"", ""A4_U2_V2"", ""A4_U2_V3"", ""A4_U3_V1"", ""A4_U3_V2"", ""A4_U3_V3""]",150.79644737231007
+4. Undulating curved façade,Kink control / G1,1,Face,Face group,"[""A1_U1_V1"", ""A1_U1_V2"", ""A1_U1_V3"", ""A1_U2_V1"", ""A1_U2_V2"", ""A1_U2_V3"", ""A1_U3_V1"", ""A1_U3_V2"", ""A1_U3_V3"", ""A2_U1_V1"", ""A2_U1_V2"", ""A2_U1_V3"", ""A2_U2_V1"", ""A2_U2_V2"", ""A2_U2_V3"", ""A2_U3_V1"", ""A2_U3_V2"", ""A2_U3_V3""]",75.39822368615503
+4. Undulating curved façade,Kink control / G1,2,Face,Face group,"[""A3_U1_V1"", ""A3_U1_V2"", ""A3_U1_V3"", ""A3_U2_V1"", ""A3_U2_V2"", ""A3_U2_V3"", ""A3_U3_V1"", ""A3_U3_V2"", ""A3_U3_V3"", ""A4_U1_V1"", ""A4_U1_V2"", ""A4_U1_V3"", ""A4_U2_V1"", ""A4_U2_V2"", ""A4_U2_V3"", ""A4_U3_V1"", ""A4_U3_V2"", ""A4_U3_V3""]",75.39822368615503
+4. Undulating curved façade,Kink control / G2,1,Face,Face group,"[""A1_U1_V1"", ""A1_U1_V2"", ""A1_U1_V3"", ""A1_U2_V1"", ""A1_U2_V2"", ""A1_U2_V3"", ""A1_U3_V1"", ""A1_U3_V2"", ""A1_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Kink control / G2,2,Face,Face group,"[""A2_U1_V1"", ""A2_U1_V2"", ""A2_U1_V3"", ""A2_U2_V1"", ""A2_U2_V2"", ""A2_U2_V3"", ""A2_U3_V1"", ""A2_U3_V2"", ""A2_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Kink control / G2,3,Face,Face group,"[""A3_U1_V1"", ""A3_U1_V2"", ""A3_U1_V3"", ""A3_U2_V1"", ""A3_U2_V2"", ""A3_U2_V3"", ""A3_U3_V1"", ""A3_U3_V2"", ""A3_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Kink control / G2,4,Face,Face group,"[""A4_U1_V1"", ""A4_U1_V2"", ""A4_U1_V3"", ""A4_U2_V1"", ""A4_U2_V2"", ""A4_U2_V3"", ""A4_U3_V1"", ""A4_U3_V2"", ""A4_U3_V3""]",37.69911184307752
+4. Undulating curved façade,Kink control / maximal shells,1,Face,Shell,"[""A1_U1_V1"", ""A1_U1_V2"", ""A1_U1_V3"", ""A1_U2_V1"", ""A1_U2_V2"", ""A1_U2_V3"", ""A1_U3_V1"", ""A1_U3_V2"", ""A1_U3_V3"", ""A2_U1_V1"", ""A2_U1_V2"", ""A2_U1_V3"", ""A2_U2_V1"", ""A2_U2_V2"", ""A2_U2_V3"", ""A2_U3_V1"", ""A2_U3_V2"", ""A2_U3_V3""]",75.39822368615503
+4. Undulating curved façade,Kink control / maximal shells,2,Face,Shell,"[""A3_U1_V1"", ""A3_U1_V2"", ""A3_U1_V3"", ""A3_U2_V1"", ""A3_U2_V2"", ""A3_U2_V3"", ""A3_U3_V1"", ""A3_U3_V2"", ""A3_U3_V3"", ""A4_U1_V1"", ""A4_U1_V2"", ""A4_U1_V3"", ""A4_U2_V1"", ""A4_U2_V2"", ""A4_U2_V3"", ""A4_U3_V1"", ""A4_U3_V2"", ""A4_U3_V3""]",75.39822368615503

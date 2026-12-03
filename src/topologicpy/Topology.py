@@ -15989,43 +15989,619 @@ class Topology():
         return max_edges
 
     @staticmethod
-    def MaximalEdges(topology, includeCurves=True, transferDictionaries=False,
-                     angularTolerance=0.1, tolerance=0.0001, silent=False):
-        """Return maximal connected edges, retaining merged fragments as contents.
+    def MaximalWires(topology,
+                     key=None,
+                     predicate=None,
+                     transferDictionaries=False,
+                     returnProvenance=False,
+                     angularTolerance=0.1,
+                     tolerance=0.0001,
+                     silent=False):
+        """
+        Returns maximal non-branching wires from the edge network of the input topology. Paths
+        terminate at endpoints and junctions and closed components are handled as loops.
+        Compatible subdivisions within a path are simplified without removing genuine corners
+        or changing the network junctions. Original edges are retained as contents. If a wire
+        cannot be built, its source edges are returned as individual wires where possible.
 
-        Straight edges are merged when collinear; curved edges are unified on
-        coincident curves or concatenated by OCCT where supported. Angular
-        tolerance is in degrees, linear tolerance in model units. Unmerged
-        edges are returned unchanged. No input geometry or contexts are edited.
-        If transferDictionaries is True, fragment dictionaries are also merged
-        onto the new edge (later fragments take precedence on conflicting keys).
+        Semantic constraints apply to original Edge fragments, independently of dictionary
+        transfer. Cleanup is confined to each accepted aggregate and does not impose
+        additional semantic constraints on its lower-dimensional boundary entities.
+
+        Parameters
+        ----------
+        topology : Topology
+            The input topology.
+        key : str or list or tuple , optional
+            One dictionary key or a non-empty sequence of dictionary keys whose
+            values must all match across the original Edge fragments of a candidate
+            aggregate. A missing key or None value prevents aggregation. If None,
+            no dictionary-key constraint is applied. Default is None.
+        predicate : callable , optional
+            A function accepting two original Edge topologies and returning a boolean.
+            Every cross-pair of source fragments in candidate aggregates must satisfy
+            the predicate. The function should be symmetric, deterministic and must
+            not modify its inputs. If key is specified, both constraints must hold.
+            Geometric and connectivity requirements still apply. Default is None.
+        transferDictionaries : bool , optional
+            If set to True, the dictionaries of the original fragments are merged and
+            transferred to the new topology. Later fragments take precedence on conflicting
+            keys. The original fragment dictionaries remain accessible through the contents
+            relationship. Default is False.
+        angularTolerance : float , optional
+            The angular tolerance in degrees. Default is 0.1.
+        tolerance : float , optional
+            The positive linear tolerance in model units. Default is 0.0001.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        returnProvenance : bool , optional
+            If True, return (result, provenance). Records describe the accepted
+            source fragments and their final aggregates, independently of dictionary
+            transfer. Lower-dimensional native operation history is not captured.
+            Default is False.
+
+        Returns
+        -------
+        list
+            The list of Wire topologies, an empty list if no edges exist, or None on error.
+        tuple
+            If returnProvenance is True, the list (or None on error) and a
+            Provenance object. Its result root is the sole returned topology or
+            a non-merging Cluster of multiple returned topologies.
+        """
+        if not Topology.IsInstance(topology, "Topology"):
+            if not silent:
+                print("Topology.MaximalWires - Error: Invalid topology. Returning None.")
+            if returnProvenance:
+                from topologicpy.Provenance import Provenance
+                return None, Provenance.ByRecords([], operation="MaximalWires", supported=False, metadata={"reason": "invalid_topology"})
+            return None
+        return Core.Topology.MaximalWires(topology,
+                                          key=key,
+                                          predicate=predicate,
+                                          transferDictionaries=transferDictionaries,
+                                          returnProvenance=returnProvenance,
+                                          angularTolerance=angularTolerance,
+                                          tolerance=tolerance,
+                                          silent=silent)
+
+    @staticmethod
+    def MaximalShells(topology,
+                      key=None,
+                      predicate=None,
+                      transferDictionaries=False,
+                      returnProvenance=False,
+                      angularTolerance=30,
+                      tolerance=0.0001,
+                      silent=False):
+        """
+        Returns shells derived from connected groups of faces whose sampled normal directions
+        satisfy an angular constraint. Faces may additionally be grouped according to a
+        dictionary key or predicate. Redundant same-domain seams and edge subdivisions are removed from
+        each independent valid shell where possible, using a strict cleanup angle of 0.1
+        degrees. Original faces are retained as contents. Genuine folds and required seams are
+        preserved; grouping is not a guarantee of a globally smooth shell.
+
+        Semantic constraints apply to original Face fragments, independently of dictionary
+        transfer. Cleanup is confined to each accepted aggregate and does not impose
+        additional semantic constraints on its lower-dimensional boundary entities.
+
+        Parameters
+        ----------
+        topology : Topology
+            The input topology.
+        key : str or list or tuple , optional
+            One dictionary key or a non-empty sequence of dictionary keys whose
+            values must all match across the original Face fragments of a candidate
+            aggregate. A missing key or None value prevents aggregation. If None,
+            no dictionary-key constraint is applied. Default is None.
+        predicate : callable , optional
+            A function accepting two original Face topologies and returning a boolean.
+            Every cross-pair of source fragments in candidate aggregates must satisfy
+            the predicate. The function should be symmetric, deterministic and must
+            not modify its inputs. If key is specified, both constraints must hold.
+            Geometric and connectivity requirements still apply. Default is None.
+        transferDictionaries : bool , optional
+            If set to True, the dictionaries of the original fragments are merged and
+            transferred to the new topology. Later fragments take precedence on conflicting
+            keys. The original fragment dictionaries remain accessible through the contents
+            relationship. Default is False.
+        angularTolerance : float , optional
+            The maximum local unsigned angle between face normals in degrees when grouping
+            adjacent faces. Default is 30.
+        tolerance : float , optional
+            The positive linear tolerance in model units. Default is 0.0001.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        returnProvenance : bool , optional
+            If True, return (result, provenance). Records describe the accepted
+            source fragments and their final aggregates, independently of dictionary
+            transfer. Lower-dimensional native operation history is not captured.
+            Default is False.
+
+        Returns
+        -------
+        list
+            The list of Shell topologies, an empty list if no faces exist, or None on error.
+        tuple
+            If returnProvenance is True, the list (or None on error) and a
+            Provenance object. Its result root is the sole returned topology or
+            a non-merging Cluster of multiple returned topologies.
+        """
+        if not Topology.IsInstance(topology, "Topology"):
+            if not silent:
+                print("Topology.MaximalShells - Error: Invalid topology. Returning None.")
+            if returnProvenance:
+                from topologicpy.Provenance import Provenance
+                return None, Provenance.ByRecords([], operation="MaximalShells", supported=False, metadata={"reason": "invalid_topology"})
+            return None
+        return Core.Topology.MaximalShells(topology,
+                                           key=key,
+                                           predicate=predicate,
+                                           transferDictionaries=transferDictionaries,
+                                          returnProvenance=returnProvenance,
+                                           angularTolerance=angularTolerance,
+                                           tolerance=tolerance,
+                                           silent=silent)
+
+    @staticmethod
+    def MaximalCells(topology,
+                     key=None,
+                     predicate=None,
+                     transferDictionaries=False,
+                     returnProvenance=False,
+                     tolerance=0.0001,
+                     silent=False):
+        """
+        Returns maximal cells by aggregating face-adjacent cells into valid single solids. The
+        interiors must not overlap and a shared boundary of positive area is required.
+        Optional dictionary and predicate constraints determine eligibility. Same-domain face
+        seams and redundant boundary edges are removed on fused and unmerged cells where
+        valid. Original cells are retained as contents of any changed cell. Aggregation is
+        greedy and does not guarantee a globally minimum number of cells.
+
+        Semantic constraints apply to original Cell fragments, independently of dictionary
+        transfer. Cleanup is confined to each accepted aggregate and does not impose
+        additional semantic constraints on its lower-dimensional boundary entities.
+
+        Parameters
+        ----------
+        topology : Topology
+            The input topology.
+        transferDictionaries : bool , optional
+            If set to True, the dictionaries of the original fragments are merged and
+            transferred to the new topology. Later fragments take precedence on conflicting
+            keys. The original fragment dictionaries remain accessible through the contents
+            relationship. Default is False.
+        tolerance : float , optional
+            The positive linear tolerance in model units. Default is 0.0001.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        key : str or list or tuple , optional
+            One dictionary key or a non-empty sequence of dictionary keys whose
+            values must all match across the original Cell fragments of a candidate
+            aggregate. A missing key or None value prevents aggregation. If None,
+            no dictionary-key constraint is applied. Default is None.
+        predicate : callable , optional
+            A function accepting two original Cell topologies and returning a boolean.
+            Every cross-pair of source fragments in candidate aggregates must satisfy
+            the predicate. The function should be symmetric, deterministic and must
+            not modify its inputs. If key is specified, both constraints must hold.
+            Geometric and connectivity requirements still apply. Default is None.
+
+        returnProvenance : bool , optional
+            If True, return (result, provenance). Records describe the accepted
+            source fragments and their final aggregates, independently of dictionary
+            transfer. Lower-dimensional native operation history is not captured.
+            Default is False.
+
+        Returns
+        -------
+        list
+            The list of maximal Cell topologies, an empty list if no cells exist, or None on
+            error.
+        tuple
+            If returnProvenance is True, the list (or None on error) and a
+            Provenance object. Its result root is the sole returned topology or
+            a non-merging Cluster of multiple returned topologies.
+        """
+        if not Topology.IsInstance(topology, "Topology"):
+            if not silent:
+                print("Topology.MaximalCells - Error: Invalid topology. Returning None.")
+            if returnProvenance:
+                from topologicpy.Provenance import Provenance
+                return None, Provenance.ByRecords([], operation="MaximalCells", supported=False, metadata={"reason": "invalid_topology"})
+            return None
+        return Core.Topology.MaximalCells(topology,
+                                          key=key,
+                                          predicate=predicate,
+                                          transferDictionaries=transferDictionaries,
+                                          returnProvenance=returnProvenance,
+                                          tolerance=tolerance,
+                                          silent=silent)
+
+    @staticmethod
+    def MinimalVertices(topology, angularTolerance=0.1, tolerance=0.0001, silent=False):
+        """
+        Returns vertices that are significant in the input edge network. Endpoints, junctions,
+        isolated vertices and geometric discontinuities are retained. Smooth degree-two
+        subdivisions may be omitted. Geometrically coincident edge endpoints are identified
+        within tolerance. The input geometry is not modified.
+
+        Parameters
+        ----------
+        topology : Topology
+            The input topology.
+        angularTolerance : float , optional
+            The angular tolerance in degrees. Default is 0.1.
+        tolerance : float , optional
+            The positive linear tolerance in model units. Default is 0.0001.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        Returns
+        -------
+        list
+            The list of significant Vertex topologies or None on error.
+        """
+        if not Topology.IsInstance(topology, "Topology"):
+            if not silent:
+                print("Topology.MinimalVertices - Error: Invalid topology. Returning None.")
+            return None
+        return Core.Topology.MinimalVertices(topology, angularTolerance, tolerance, silent)
+
+    @staticmethod
+    def Features(topology, angularTolerance=0.1, tolerance=0.0001, silent=False):
+        """
+        Classifies geometric and topological features of the input topology using native edge
+        incidence and numerical continuity. The result contains boundaryEdges,
+        nonManifoldEdges, smoothEdges, creases, openingBoundaries, isolatedEdges,
+        featureVertices, ridges, valleys, eaves, corners, convexEdges and concaveEdges.
+        Architectural and signed dihedral classifications are limited to a single oriented
+        Cell, with Z-up architectural heuristics. Unavailable classifications may be empty.
+        The input geometry is not modified.
+
+        Parameters
+        ----------
+        topology : Topology
+            The input topology.
+        angularTolerance : float , optional
+            The angular tolerance in degrees. Default is 0.1.
+        tolerance : float , optional
+            The positive linear tolerance in model units. Default is 0.0001.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        Returns
+        -------
+        dict
+            A dictionary mapping feature names to lists of topologies, or None on error.
+        """
+        if not Topology.IsInstance(topology, "Topology"):
+            if not silent:
+                print("Topology.Features - Error: Invalid topology. Returning None.")
+            return None
+        return Core.Topology.Features(topology, angularTolerance, tolerance, silent)
+
+    @staticmethod
+    def ByMaximalTopologies(topology, preserveTopology=True, tolerance=0.0001, silent=False):
+        """
+        Returns a simplified representation of the input topology. When preserveTopology is
+        True, independent shells and cells are simplified without changing their type;
+        conformal CellComplexes and Clusters are retained because removing their subdivisions
+        may destroy shared incidence. When False, independent maximal faces or edges are
+        returned, as a single topology or a Cluster. The resulting independent abstraction is
+        not necessarily a conformal reconstruction.
+
+        Parameters
+        ----------
+        topology : Topology
+            The input topology.
+        preserveTopology : bool , optional
+            If set to True, retains the input topological type and protects the shared
+            subdivision of a CellComplex or Cluster. If set to False, returns independent
+            maximal faces or edges where applicable; their incidence need not reproduce the
+            input. Default is True.
+        tolerance : float , optional
+            The positive linear tolerance in model units. Default is 0.0001.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        Returns
+        -------
+        Topology
+            The resulting topology or Cluster of independent maximal entities, or None on
+            error.
+        """
+        if not Topology.IsInstance(topology, "Topology"):
+            if not silent:
+                print("Topology.ByMaximalTopologies - Error: Invalid topology. Returning None.")
+            return None
+        return Core.Topology.ByMaximalTopologies(topology, preserveTopology, tolerance, silent)
+
+    @staticmethod
+    def GroupByGeometry(topology, topologyType='Face', relationship='sameDomain', angularTolerance=0.1, tolerance=0.0001, silent=False):
+        """
+        Groups entities by compatible analytic geometric relationships, without requiring
+        adjacency or modifying the source geometry. The available relationships depend on the
+        curve or surface type. Most relationships use complete-link groups, so every pair in a
+        group must satisfy the compatibility test. Perpendicularity returns matching pairs
+        because it is not an equivalence relation. Arbitrary spline domain equivalence is not
+        certified.
+
+        Parameters
+        ----------
+        topology : Topology
+            The input topology.
+        topologyType : str , optional
+            The type of entities to group. This can be "Edge" or "Face" (case insensitive).
+            Default is "Face".
+        relationship : str , optional
+            The geometric relationship to evaluate. This can be "collinear", "coplanar",
+            "parallel", "perpendicular", "concentric", "coaxial", or "sameDomain" (case
+            insensitive), where applicable to the analytic geometry. Default is "sameDomain".
+        angularTolerance : float , optional
+            The angular tolerance in degrees. Default is 0.1.
+        tolerance : float , optional
+            The positive linear tolerance in model units. Default is 0.0001.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        Returns
+        -------
+        list
+            A list of lists of original Edge or Face topologies, or None on error.
+        """
+        if not Topology.IsInstance(topology, "Topology"):
+            if not silent:
+                print("Topology.GroupByGeometry - Error: Invalid topology. Returning None.")
+            return None
+        return Core.Topology.GroupByGeometry(topology, topologyType, relationship, angularTolerance, tolerance, silent)
+
+    @staticmethod
+    def GroupByContinuity(topology, topologyType='Face', continuity='G1', angularTolerance=0.1, tolerance=0.0001, silent=False):
+        """
+        Groups connected edges or faces according to positional, tangent or curvature
+        continuity. The result consists of connected components of locally compatible
+        entities. The input geometry is not modified. Curved-face tests use numerical sampling
+        and do not establish a rigorous continuous-domain guarantee.
+
+        Parameters
+        ----------
+        topology : Topology
+            The input topology.
+        topologyType : str , optional
+            The type of entities to group. This can be "Edge" or "Face" (case insensitive).
+            Default is "Face".
+        continuity : str , optional
+            The requested order of geometric continuity. This can be "G0" (positional), "G1"
+            (tangent) or "G2" (curvature). Surface continuity is evaluated numerically at
+            sampled boundary points; curvature tolerance is a numerical threshold, not a
+            certified global bound. Default is "G1".
+        angularTolerance : float , optional
+            The angular tolerance in degrees. Default is 0.1.
+        tolerance : float , optional
+            The positive linear tolerance in model units. Default is 0.0001.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        Returns
+        -------
+        list
+            A list of lists of original Edge or Face topologies, or None on error.
+        """
+        if not Topology.IsInstance(topology, "Topology"):
+            if not silent:
+                print("Topology.GroupByContinuity - Error: Invalid topology. Returning None.")
+            return None
+        return Core.Topology.GroupByContinuity(topology, topologyType, continuity, angularTolerance, tolerance, silent)
+
+    @staticmethod
+    def Canonicalize(topology, tolerance=0.0001, silent=False):
+        """
+        Returns a conservatively simplified equivalent representation of the input topology
+        where supported. Linear and planar spline representations may be replaced with
+        analytic geometry. Independent wires, faces, shells and cells are cleaned of redundant
+        same-domain subdivisions. Changed geometry retains the source as contents where
+        supported. General analytic recognition of arbitrary splines and conformal
+        reconstruction of a CellComplex or Cluster are not implemented. Unsupported or invalid
+        conversions retain the original topology.
+
+        Parameters
+        ----------
+        topology : Topology
+            The input topology.
+        tolerance : float , optional
+            The positive linear tolerance in model units. Default is 0.0001.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        Returns
+        -------
+        Topology
+            The canonicalized topology, the original topology when no safe conversion is
+            available, or None on error.
+        """
+        if not Topology.IsInstance(topology, "Topology"):
+            if not silent:
+                print("Topology.Canonicalize - Error: Invalid topology. Returning None.")
+            return None
+        return Core.Topology.Canonicalize(topology, tolerance, silent)
+
+    @staticmethod
+    def MaximalEdges(topology,
+                     key=None,
+                     predicate=None,
+                     includeCurves=True,
+                     transferDictionaries=False,
+                     returnProvenance=False,
+                     angularTolerance=0.1,
+                     tolerance=0.0001,
+                     silent=False):
+        """
+        Returns a list of maximal connected edges of the input topology. Contiguous collinear
+        segments and, optionally, compatible curved segments are combined. Branch vertices
+        belonging to other independent edges do not prevent collinear aggregation. Original
+        fragments are retained as contents of changed edges; unchanged edges are returned
+        directly. Invalid candidates are rejected.
+
+        Semantic constraints apply to original Edge fragments, independently of dictionary
+        transfer. Cleanup is confined to each accepted aggregate and does not impose
+        additional semantic constraints on its lower-dimensional boundary entities.
+
+        Parameters
+        ----------
+        topology : Topology
+            The input topology.
+        key : str or list or tuple , optional
+            One dictionary key or a non-empty sequence of dictionary keys whose
+            values must all match across the original Edge fragments of a candidate
+            aggregate. A missing key or None value prevents aggregation. If None,
+            no dictionary-key constraint is applied. Default is None.
+        predicate : callable , optional
+            A function accepting two original Edge topologies and returning a boolean.
+            Every cross-pair of source fragments in candidate aggregates must satisfy
+            the predicate. The function should be symmetric, deterministic and must
+            not modify its inputs. If key is specified, both constraints must hold.
+            Geometric and connectivity requirements still apply. Default is None.
+        includeCurves : bool , optional
+            If set to True, compatible curved edges may also be unified or concatenated when
+            supported by the native kernel. Otherwise, only straight edges are eligible for
+            merging. Default is True.
+        transferDictionaries : bool , optional
+            If set to True, the dictionaries of the original fragments are merged and
+            transferred to the new topology. Later fragments take precedence on conflicting
+            keys. The original fragment dictionaries remain accessible through the contents
+            relationship. Default is False.
+        angularTolerance : float , optional
+            The angular tolerance in degrees. Default is 0.1.
+        tolerance : float , optional
+            The positive linear tolerance in model units. Default is 0.0001.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        returnProvenance : bool , optional
+            If True, return (result, provenance). Records describe the accepted
+            source fragments and their final aggregates, independently of dictionary
+            transfer. Lower-dimensional native operation history is not captured.
+            Default is False.
+
+        Returns
+        -------
+        list
+            The list of maximal Edge topologies, an empty list if no edges exist, or None on
+            error.
+        tuple
+            If returnProvenance is True, the list (or None on error) and a
+            Provenance object. Its result root is the sole returned topology or
+            a non-merging Cluster of multiple returned topologies.
         """
         if not Topology.IsInstance(topology, "Topology"):
             if not silent:
                 print("Topology.MaximalEdges - Error: Invalid topology. Returning None.")
+            if returnProvenance:
+                from topologicpy.Provenance import Provenance
+                return None, Provenance.ByRecords([], operation="MaximalEdges", supported=False, metadata={"reason": "invalid_topology"})
             return None
-        return Core.Topology.MaximalEdges(topology, includeCurves, transferDictionaries,
-                                          angularTolerance, tolerance, silent)
+        return Core.Topology.MaximalEdges(topology,
+                                          key=key,
+                                          predicate=predicate,
+                                          includeCurves=includeCurves,
+                                          transferDictionaries=transferDictionaries,
+                                          returnProvenance=returnProvenance,
+                                          angularTolerance=angularTolerance,
+                                          tolerance=tolerance,
+                                          silent=silent)
 
     @staticmethod
-    def MaximalFaces(topology, includeCurvedSurfaces=True, transferDictionaries=False,
-                     angularTolerance=0.1, tolerance=0.0001, silent=False):
-        """Return maximal connected same-domain faces with fragments as contents.
+    def MaximalFaces(topology,
+                     key=None,
+                     predicate=None,
+                     includeCurvedSurfaces=True,
+                     transferDictionaries=False,
+                     returnProvenance=False,
+                     angularTolerance=0.1,
+                     tolerance=0.0001,
+                     silent=False):
+        """
+        Returns a list of maximal connected faces of the input topology. Adjacent same-domain
+        faces are combined where the kernel can construct a valid face. Every resulting face,
+        including an unmerged singleton, is independently processed to remove redundant
+        boundary edges and vertices. Holes, genuine corners and required periodic seams are
+        retained. Original fragments are associated as contents of changed faces. Arbitrary
+        tangent surfaces are not refitted.
 
-        Curved faces are unified only when OCCT can preserve their geometry;
-        arbitrary tangent surfaces are not refitted. Angular tolerance is in
-        degrees and linear tolerance in model units. Every resulting face,
-        including an unmerged face, is independently boundary-unified where
-        valid. Original faces are contents of any changed face; unchanged
-        singletons are returned directly. Dictionary conflicts use later-fragment
-        precedence.
+        Semantic constraints apply to original Face fragments, independently of dictionary
+        transfer. Cleanup is confined to each accepted aggregate and does not impose
+        additional semantic constraints on its lower-dimensional boundary entities.
+
+        Parameters
+        ----------
+        topology : Topology
+            The input topology.
+        key : str or list or tuple , optional
+            One dictionary key or a non-empty sequence of dictionary keys whose
+            values must all match across the original Face fragments of a candidate
+            aggregate. A missing key or None value prevents aggregation. If None,
+            no dictionary-key constraint is applied. Default is None.
+        predicate : callable , optional
+            A function accepting two original Face topologies and returning a boolean.
+            Every cross-pair of source fragments in candidate aggregates must satisfy
+            the predicate. The function should be symmetric, deterministic and must
+            not modify its inputs. If key is specified, both constraints must hold.
+            Geometric and connectivity requirements still apply. Default is None.
+        includeCurvedSurfaces : bool , optional
+            If set to True, adjacent faces on compatible curved surface domains may also be
+            merged. Otherwise, only planar faces are eligible for surface aggregation.
+            Boundary simplification may still unify compatible curved boundary edges. Default
+            is True.
+        transferDictionaries : bool , optional
+            If set to True, the dictionaries of the original fragments are merged and
+            transferred to the new topology. Later fragments take precedence on conflicting
+            keys. The original fragment dictionaries remain accessible through the contents
+            relationship. Default is False.
+        angularTolerance : float , optional
+            The angular tolerance in degrees. Default is 0.1.
+        tolerance : float , optional
+            The positive linear tolerance in model units. Default is 0.0001.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        returnProvenance : bool , optional
+            If True, return (result, provenance). Records describe the accepted
+            source fragments and their final aggregates, independently of dictionary
+            transfer. Lower-dimensional native operation history is not captured.
+            Default is False.
+
+        Returns
+        -------
+        list
+            The list of maximal Face topologies, an empty list if no faces exist, or None on
+            error.
+        tuple
+            If returnProvenance is True, the list (or None on error) and a
+            Provenance object. Its result root is the sole returned topology or
+            a non-merging Cluster of multiple returned topologies.
         """
         if not Topology.IsInstance(topology, "Topology"):
             if not silent:
                 print("Topology.MaximalFaces - Error: Invalid topology. Returning None.")
+            if returnProvenance:
+                from topologicpy.Provenance import Provenance
+                return None, Provenance.ByRecords([], operation="MaximalFaces", supported=False, metadata={"reason": "invalid_topology"})
             return None
-        return Core.Topology.MaximalFaces(topology, includeCurvedSurfaces, transferDictionaries,
-                                          angularTolerance, tolerance, silent)
+        return Core.Topology.MaximalFaces(topology,
+                                          key=key,
+                                          predicate=predicate,
+                                          includeCurvedSurfaces=includeCurvedSurfaces,
+                                          transferDictionaries=transferDictionaries,
+                                          returnProvenance=returnProvenance,
+                                          angularTolerance=angularTolerance,
+                                          tolerance=tolerance,
+                                          silent=silent)
 
     @staticmethod
     def Merge(topologyA, topologyB, tranDict: bool = False, tolerance: float = 0.0001, silent: bool = False, returnProvenance: bool = False):

@@ -40731,6 +40731,153 @@ class TGraph:
 
 
 
+    @staticmethod
+    def MaximalPaths(graph, silent: bool = False) -> Optional[List[Dict[str, Any]]]:
+        """
+        Returns ordered edge-disjoint maximal non-branching paths of the input TGraph.
+        Direction is evaluated for each active edge; mixed directed and undirected junctions
+        are not traversed. Isolated vertices produce zero-edge paths. Closed cycles repeat the
+        initial vertex. Parallel edges and self-loops are evaluated by incidence rather than
+        geometric coincidence.
+
+        Parameters
+        ----------
+        graph : TGraph
+            The input graph.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        Returns
+        -------
+        list
+            A list of dictionaries with vertices, edges, vertexIndices, edgeIndices, closed
+            and directed fields. Vertex and edge records refer to the original graph. Returns
+            None on error.
+        """
+        if not isinstance(graph, TGraph):
+            if not silent:
+                print('TGraph.MaximalPaths - Error: Invalid graph. Returning None.')
+            return None
+        vertices = TGraph._ActiveVertexIndices(graph)
+        edges = {e['index']: e for e in TGraph._ActiveEdges(graph)}
+        incident = {v: [] for v in vertices}
+        for i, e in edges.items():
+            incident[e['src']].append(i)
+            incident[e['dst']].append(i)
+        def internal(v):
+            ids = incident[v]
+            if len(ids) != 2 or ids[0] == ids[1]:
+                return False
+            a, b = (edges[i] for i in ids)
+            if a['directed'] != b['directed']:
+                return False
+            return not a['directed'] or ((a['src'] == v) != (b['src'] == v))
+        def outgoing(v, i):
+            e = edges[i]
+            return not e['directed'] or e['src'] == v
+        used, result = set(), []
+        def record(vs, es):
+            return {'vertices': [graph._vertices[v] for v in vs],
+                    'edges': [edges[i] for i in es],
+                    'vertexIndices': vs, 'edgeIndices': es,
+                    'closed': bool(es) and vs[0] == vs[-1],
+                    'directed': bool(es) and edges[es[0]]['directed']}
+        def walk(v, i):
+            vs, es = [v], []
+            while i not in used and outgoing(v, i):
+                used.add(i)
+                es.append(i)
+                e = edges[i]
+                v = e['dst'] if e['src'] == v else e['src']
+                vs.append(v)
+                if not internal(v):
+                    break
+                nxt = [j for j in incident[v] if j not in used and outgoing(v, j)]
+                if not nxt:
+                    break
+                i = nxt[0]
+            return record(vs, es)
+        for v in vertices:
+            if not incident[v]:
+                result.append(record([v], []))
+            elif not internal(v):
+                for i in incident[v]:
+                    if i not in used and outgoing(v, i):
+                        result.append(walk(v, i))
+        for i, e in edges.items():
+            if i not in used:
+                result.append(walk(e['src'], i))
+        return result
+
+    @staticmethod
+    def ContractDegreeTwoVertices(graph, weightKey=None, silent: bool = False) -> Optional['TGraph']:
+        """
+        Returns a new TGraph in which eligible open maximal non-branching paths are
+        contracted. Original stable record slots, dictionaries, representations and
+        originators are retained; contracted records become inactive. Each new edge records
+        the ordered source vertex and edge indices under the abstraction dictionary key.
+        Closed paths and conflicting parallel routes are retained when necessary. No
+        replacement geometric representation is fabricated.
+
+        Parameters
+        ----------
+        graph : TGraph
+            The input graph.
+        weightKey : str , optional
+            The edge dictionary key containing additive numeric traversal costs. If specified,
+            every edge of a contracted path must have a finite numeric value and the derived
+            edge stores their sum. Paths with missing or invalid values remain unchanged. If
+            None, unweighted hop distances need not be preserved. Default is None.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+
+        Returns
+        -------
+        TGraph
+            The resulting reduced TGraph, or None on error. The input graph is not modified.
+        """
+        if weightKey is not None and (not isinstance(weightKey, str) or not weightKey or weightKey in {'index', 'src', 'dst', 'directed', 'active', 'abstraction'}):
+            if not silent:
+                print('TGraph.ContractDegreeTwoVertices - Error: Invalid weightKey. Returning None.')
+            return None
+        paths = TGraph.MaximalPaths(graph, silent=silent)
+        if paths is None:
+            return None
+        result = TGraph._AnalysisCopyResult(graph)
+        candidates = []
+        counts = {}
+        for p in paths:
+            vs, es = p['vertexIndices'], p['edgeIndices']
+            if len(es) < 2 or p['closed']:
+                continue
+            key = result._edge_key(vs[0], vs[-1], p['directed'])
+            counts[key] = counts.get(key, 0) + 1
+            candidates.append((p, key))
+        for p, key in candidates:
+            vs, es = p['vertexIndices'], p['edgeIndices']
+            if not result._allow_parallel_edges and (counts[key] > 1 or key in result._edge_lookup):
+                continue
+            d = {'abstraction': {'vertexIndices': list(vs), 'edgeIndices': list(es)}}
+            if weightKey is not None:
+                weights = [e['dictionary'].get(weightKey) for e in p['edges']]
+                try:
+                    if any(isinstance(w, bool) or not isinstance(w, (int, float)) or not math.isfinite(w) for w in weights):
+                        continue
+                    total = sum(weights)
+                    if not math.isfinite(total):
+                        continue
+                except (OverflowError, TypeError):
+                    continue
+                d[weightKey] = total
+            # Add first: if the graph rejects the edge, no source is removed.
+            index = result.AddEdge(vs[0], vs[-1], directed=p['directed'], dictionary=d, silent=True)
+            if index is None:
+                continue
+            for v in vs[1:-1]:
+                result.RemoveVertex(v, silent=True)
+        return result
+
+
 # -----------------------------------------------------------------------------
 # Semantic KnowledgeGraph / Reasoner integration extension methods
 # -----------------------------------------------------------------------------
