@@ -96,7 +96,7 @@ def _gbxml(text, mapping=None):
             if len(tpy)==1: d.setdefault('tpy_id',tpy[0])
             elif tpy: d['tpy_ids']=tpy
         return {k:v for k,v in d.items() if v is not None}
-    def loop(e): return [[float(c.text)*s for c in p.findall('Coordinate')] for p in e.findall('CartesianPoint')]
+    def loop(e,scale=s): return [[float(c.text)*scale for c in p.findall('Coordinate')] for p in e.findall('CartesianPoint')]
     def panel(e, table):
         d=md(e,table); loops=e.findall('PlanarGeometry/PolyLoop')
         if not loops: raise ValueError('Missing PlanarGeometry for '+str(e.get('id')))
@@ -130,11 +130,34 @@ def _gbxml(text, mapping=None):
                 if idx: side['vertices'].reverse(); [h.reverse() for h in side['holes']]
                 rooms[rid]['faces'].append(side)
         except (ValueError,KeyError,TypeError) as exc: diagnostics.append('gbXML surface '+str(e.get('id'))+': '+str(exc))
-    # ShellGeometry is a fallback only when no associated Surface is supplied.
-    for e in root.findall('.//Space'):
-        r=rooms.get(e.get('id'))
-        if r is not None and not r['faces']:
-            for l in e.findall('ShellGeometry/ClosedShell/PolyLoop'): r['faces'].append(_face(loop(l)))
+    # Retain both space-local geometry representations for validated fallback.
+    # ShellGeometry may declare a length unit different from the root.
+    for e in root.findall('.//Building/Space'):
+        r=rooms[e.get('id')]; alternatives={}
+        for shell in e.findall('ShellGeometry'):
+            try:
+                scale=_scale(shell.get('unit') or root.get('lengthUnit','Meters'))
+                for mode,panels in [('ClosedShell',shell.findall('ClosedShell/PolyLoop')),
+                                    ('AnalyticalShell',shell.findall('AnalyticalShell/ShellSurface'))]:
+                    for j,p in enumerate(panels):
+                        loops=[p] if mode=='ClosedShell' else p.findall('PolyLoop')
+                        if not loops: continue
+                        ident=p.get('id') or f'{e.get("id")}:{mode}:{len(alternatives.get(mode,[]))+1}'
+                        d=md(p,'surfaces'); d.update(source_id=ident,gbxml_geometry_source=mode)
+                        if p.get('surfaceType'): d['surface_type']=p.get('surfaceType')
+                        if str(d.get('surface_type','')).lower()=='air': d['physical_or_virtual']='virtual'
+                        f=_face(loop(loops[0],scale),[loop(l,scale) for l in loops[1:]],metadata=d)
+                        for k,a in enumerate(p.findall('ShellOpening')):
+                            al=a.findall('PolyLoop')
+                            if not al: continue
+                            ad=md(a,'openings'); ot=str(a.get('openingType','')).lower()
+                            ad.update(source_id=a.get('id') or f'{ident}:opening:{k+1}',gbxml_geometry_source=mode,
+                                      kind='door' if 'door' in ot else 'hole' if 'air' in ot else 'window' if any(x in ot for x in ('window','skylight')) else 'opening')
+                            f['openings'].append(_opening(loop(al[0],scale),ad,[loop(l,scale) for l in al[1:]]))
+                        alternatives.setdefault(mode,[]).append(f)
+            except (ValueError,TypeError,KeyError) as exc:
+                diagnostics.append(f'{e.get("id")}: invalid ShellGeometry: {exc}')
+        if alternatives: r['gbxml_alternatives']=alternatives
     buildings=root.findall('.//Building'); d=md(buildings[0],'buildings') if len(buildings)==1 else {'source_format':'gbXML'}
     result=_model(list(rooms.values()),shades,orphans,d,'gbXML'); result['diagnostics']=diagnostics; return result
 
@@ -549,6 +572,255 @@ def _restore_void_room(room,fmt,tol,diagnostics):
     return candidate,fallback
 
 
+def _gbxml_repair_shell(room,tol):
+    """Close small, isolated boundary gaps with source-aligned planar patches.
+
+    No source vertices move. Only simple cycles of singly incident edges are
+    eligible; branched boundaries, large missing panels and ambiguous geometry
+    remain residual. The repair envelope is deliberately independent of the
+    sewing tolerance (20 cm maximum ribbon width, 2% of source shell area).
+    """
+    import copy
+    from functools import lru_cache
+    r=copy.deepcopy(room); fs=r['faces']; label=r['dictionary'].get('source_id','room')
+    for f in fs: _prepare_face(f,tol)
+    _repair_holes(fs,'gbXML',tol,[],label)
+    pts,table,_=_edge_table(fs,tol); adj=defaultdict(list)
+    for (a,b),inc in table.items():
+        if len(inc)==2 and inc[0][0]!=inc[1][0]: continue
+        if len(inc)!=1: raise ValueError('Non-manifold edges cannot be capped safely')
+        adj[a].append(b); adj[b].append(a)
+    if not adj or any(len(v)!=2 for v in adj.values()): raise ValueError('No simple open boundary cycles')
+    frames=[_frame(f['vertices']) for f in fs]
+    source_area=sum(_poly(f,fr,tol).area for f,fr in zip(fs,frames))
+    width_limit=.2; area_limit=source_area*.02
+    def aligned(normal): return any(abs(normal@fr[3])>=1-1e-9 for fr in frames)
+    def narrow(poly):
+        rect=np.asarray(poly.minimum_rotated_rectangle.exterior.coords)
+        return min(np.linalg.norm(np.diff(rect,axis=0),axis=1))<=width_limit
+    seen=set(); patches=[]; patcharea=0.
+    for start in sorted(adj):
+        if start in seen: continue
+        cycle=[start]; prev=None; cur=start
+        while True:
+            nxt=next(a for a in adj[cur] if a!=prev)
+            if nxt==start: break
+            if nxt in cycle: raise ValueError('Self-intersecting boundary cycle')
+            cycle.append(nxt); prev,cur=cur,nxt
+        seen.update(cycle); p=pts[cycle]; n=len(p)
+        if n<3 or n>80: raise ValueError('Unsupported gap loop size')
+        # Prefer a single planar polygon. For a folded ribbon, split along
+        # source-aligned planes rather than inventing diagonal partitions.
+        try:
+            fr=_frame(p); poly=_poly(_face(p),fr,min(tol,1e-7))
+            planar=True
+        except ValueError:
+            planar=False
+        if planar:
+            if not aligned(fr[3]) or not narrow(poly): raise ValueError('Not a narrow aligned loop')
+            local=[(poly.area,p)]
+        else:
+            @lru_cache(None)
+            def tri(i,j,k):
+                q=p[[i,j,k]]; cross=np.cross(q[1]-q[0],q[2]-q[0]); a=np.linalg.norm(cross)*.5
+                if a<=tol*tol: return None
+                longest=max(np.linalg.norm(q[x]-q[y]) for x,y in ((0,1),(1,2),(2,0)))
+                if 2*a/longest>width_limit or not aligned(cross/(2*a)): return None
+                return a,q
+            @lru_cache(None)
+            def dp(i,j):
+                if j<=i+1: return 0.,[]
+                best=None
+                for k in range(i+1,j):
+                    tr=tri(i,k,j)
+                    if tr is None: continue
+                    left=dp(i,k); right=dp(k,j)
+                    if left is None or right is None: continue
+                    cost=tr[0]+left[0]+right[0]
+                    if best is None or cost<best[0]-1e-12: best=(cost,left[1]+right[1]+[tr])
+                return best
+            result=dp(0,n-1)
+            if result is None: raise ValueError('No source-aligned narrow gap closure')
+            local=result[1]
+        for a,q in local:
+            patches.append(_face(q)); patcharea+=a
+        if patcharea>area_limit: raise ValueError('Gap repair exceeds shell area budget')
+    # Unify coplanar repair pieces without changing the source surface mesh.
+    groups=[]
+    for f in patches:
+        fr=_frame(f['vertices']); target=None
+        for group in groups:
+            gfr=group[0]
+            if abs(fr[3]@gfr[3])>1-1e-9 and max(abs((f['vertices']-gfr[0])@gfr[3]))<=min(tol,1e-7):
+                target=group; break
+        if target is None: groups.append((fr,[f]))
+        else: target[1].append(f)
+    final=[]
+    for fr,group in groups:
+        ps=[_poly(f,fr,tol) for f in group]; union=unary_union(ps)
+        if sum(p.area for p in ps)-union.area>max(1e-10,tol*tol): raise ValueError('Repair patches overlap')
+        # Reject overlap with existing source panels in the same plane.
+        for f in fs:
+            try: p=_poly(f,fr,min(tol,1e-7))
+            except ValueError: continue
+            if union.intersection(p).area>max(1e-10,tol*tol): raise ValueError('Repair overlaps a source panel')
+        # Re-use exact source coordinates at the union boundary.
+        o,u,v,n=fr; points=np.vstack([f['vertices'] for f in group]); rel=points-o
+        tree=cKDTree(np.column_stack((rel@u,rel@v)))
+        def ring(coords):
+            dist,idx=tree.query(np.asarray(list(coords)[:-1]))
+            if max(dist)>min(tol,1e-7): raise ValueError('Repair union introduces new vertices')
+            return points[idx]
+        polygons=[union] if union.geom_type=='Polygon' else list(getattr(union,'geoms',[]))
+        if not polygons or any(p.geom_type!='Polygon' or not p.is_valid for p in polygons): raise ValueError('Invalid repair polygon union')
+        for p in polygons:
+            final.append(_face(ring(p.exterior.coords),[ring(h.coords) for h in p.interiors],metadata={
+                'source_id':f'{label}:gap-repair:{len(final)+1}', 'source_format':'gbXML',
+                'gbxml_geometry_source':'generated_gap_patch','gbxml_generated':True,
+                'surface_role':'gap_repair','gbxml_repair_area_m2':float(p.area)}))
+    fs.extend(final)
+    _orient_room(r,'gbXML',tol,[])
+    r['dictionary']['gbxml_gap_patch_count']=len(final)
+    r['dictionary']['gbxml_gap_patch_area_m2']=patcharea
+    return r
+
+
+def _gbxml_reconcile_shell(room,campus,analytical,tol):
+    """Transfer campus provenance to alternative shell geometry.
+
+    Analytical ShellOpening records are authoritative for their own host.
+    Campus openings fill gaps in that record set, not duplicate it. Only
+    coplanar matches are used for analytical shells. For physical shells the
+    closest parallel overlapping analytical/campus panel can be offset by
+    wall thickness; displacement is explicit and limited to 0.15 m.
+    """
+    import copy
+    physical=room['dictionary'].get('gbxml_geometry_source')=='ClosedShell'
+    plane_limit=max(tol,.15) if physical else tol
+    sources=campus+analytical
+    def kind(d): return str(d.get('kind','opening')).lower()
+    def projection(f,fr,limit):
+        n=_frame(f['vertices'])[3]
+        if abs(n@fr[3])<1-1e-7: raise ValueError('Not parallel')
+        o,u,v,n=fr
+        dist=float(np.mean((np.asarray(f['vertices'])-o)@n))
+        return _poly(f,fr,limit),dist
+    # Prepare source records once. Malformed panels are never matched by name.
+    prepared=[]
+    for src in sources:
+        try:
+            s=copy.deepcopy(src); _prepare_face(s,tol); prepared.append(s)
+        except (ValueError,TypeError): continue
+    for f in room['faces']:
+        if f['dictionary'].get('gbxml_generated'): continue
+        _prepare_face(f,tol); frame=_frame(f['vertices']); parent=_poly(f,frame,tol)
+        matches=[]
+        for s in prepared:
+            try:
+                p,dist=projection(s,frame,plane_limit); overlap=p.intersection(parent).area
+                if overlap>max(tol*tol, min(p.area,parent.area)*1e-6): matches.append((abs(dist),overlap,s))
+            except ValueError: continue
+        if not matches: continue
+        min_dist=min(x[0] for x in matches)
+        matches=[x for x in matches if x[0]<=min_dist+tol]
+        matches.sort(key=lambda x:(-x[1],str(x[2]['dictionary'].get('source_id',''))))
+        records=[x[2]['dictionary'] for x in matches]
+        fd=f['dictionary']; fd['gbxml_panel_sources']=records
+        # Keep the alternative panel's own ID; source attributes are linked.
+        for k,v in records[0].items():
+            if k not in ('source_id','gbxml_geometry_source','TOPOLOGIC_name') and all(d.get(k)==v for d in records): fd.setdefault(k,v)
+        existing=[]
+        for a in f['openings']:
+            try: existing.append((_poly(a,frame,tol),a))
+            except ValueError: continue
+        o,u,v,n=frame
+        def xyz(coords):
+            q=np.asarray(list(coords)[:-1]); return o+q[:,:1]*u+q[:,1:2]*v
+        for _,_,src in matches:
+            for a in src['openings']:
+                try:
+                    ap,dist=projection(a,frame,plane_limit); clipped=ap.intersection(parent)
+                    if clipped.area<=tol*tol: continue
+                    polygons=[clipped] if clipped.geom_type=='Polygon' else [p for p in getattr(clipped,'geoms',[]) if p.geom_type=='Polygon']
+                    for p in polygons:
+                        if p.area<=tol*tol: continue
+                        # Merge provenance for duplicate or overlapping records
+                        # and add only the part not already described by a shell opening.
+                        comparable=[(q,b) for q,b in existing if kind(b['dictionary'])==kind(a['dictionary']) or 'opening' in (kind(b['dictionary']),kind(a['dictionary']))]
+                        for q,b in comparable:
+                            if q.intersection(p).area>tol*tol:
+                                rec=b['dictionary'].setdefault('gbxml_opening_sources',[])
+                                ad=a['dictionary']
+                                if ad not in rec: rec.append(ad)
+                        # Do not add overlapping geometry even if two sources disagree on type.
+                        uncovered=p.difference(unary_union([q for q,b in existing])) if existing else p
+                        if uncovered.area<=max(tol*tol,tol*p.length): continue
+                        for piece in ([uncovered] if uncovered.geom_type=='Polygon' else getattr(uncovered,'geoms',[])):
+                            if piece.geom_type!='Polygon' or piece.area<=max(tol*tol,tol*p.length): continue
+                            ad=copy.deepcopy(a['dictionary']); ad['gbxml_opening_source']='projected_source_panel' if abs(dist)>tol else 'source_panel'
+                            if abs(dist)>tol: ad['gbxml_opening_projection_m']=abs(dist)
+                            new=_opening(xyz(piece.exterior.coords),ad,[xyz(h.coords) for h in piece.interiors])
+                            f['openings'].append(new); existing.append((piece,new))
+                except (ValueError,TypeError): continue
+    # Audit all campus opening polygons, not just ones encountered in a
+    # matching panel. Unrepresented source geometry is retained separately.
+    retained=[]; seen=set()
+    all_openings=[a for f in room['faces'] for a in f['openings']]
+    bounds=[(np.min(a['vertices'],axis=0),np.max(a['vertices'],axis=0)) for a in all_openings]
+    for f in campus:
+        for a in f['openings']:
+            ident=a['dictionary'].get('source_id') or id(a)
+            try:
+                fr=_frame(a['vertices']); original=_poly(a,fr,tol); parts=[]
+                lo=np.min(a['vertices'],axis=0); hi=np.max(a['vertices'],axis=0)
+                for b,(blo,bhi) in zip(all_openings,bounds):
+                    if np.any(np.minimum(hi,bhi)-np.maximum(lo,blo)<-plane_limit): continue
+                    try: p,_=projection(b,fr,plane_limit); parts.append(p)
+                    except ValueError: continue
+                missing=original.difference(unary_union(parts))
+                if missing.area<=max(tol*tol,tol*original.length): continue
+                if ident in seen: continue
+                seen.add(ident)
+                o,u,v,n=fr
+                def xyz(coords):
+                    q=np.asarray(list(coords)[:-1]); return o+q[:,:1]*u+q[:,1:2]*v
+                for p in ([missing] if missing.geom_type=='Polygon' else getattr(missing,'geoms',[])):
+                    if p.geom_type!='Polygon' or p.area<=tol*tol: continue
+                    md=copy.deepcopy(a['dictionary']); md['gbxml_unattached_source_opening']=True
+                    retained.append(_opening(xyz(p.exterior.coords),md,[xyz(h.coords) for h in p.interiors]))
+            except (ValueError,TypeError):
+                # Preserve malformed records for the downstream diagnostic.
+                retained.append(copy.deepcopy(a))
+    if retained: room['gbxml_unattached_openings']=retained
+    return room
+
+
+def _gbxml_room_candidates(room,tol):
+    """Yield validated candidates in order, preserving exact campus geometry first."""
+    import copy
+    # No alternate representations: preserve the original modern gbXML path,
+    # including the normal void restoration and native construction fallback.
+    alternatives=room.get('gbxml_alternatives',{})
+    if not alternatives: return []
+    base=dict(dictionary=room['dictionary'],faces=room['faces'])
+    campus=base['faces']; analytical=alternatives.get('AnalyticalShell',[])
+    failures=[]
+    for mode,repair in [('Campus',False),('AnalyticalShell',False),('AnalyticalShell',True),('ClosedShell',False),('ClosedShell',True)]:
+        fs=campus if mode=='Campus' else alternatives.get(mode,[])
+        if not fs: continue
+        r=copy.deepcopy(dict(dictionary=room['dictionary'],faces=fs))
+        r['dictionary']['gbxml_geometry_source']=mode
+        notes=[]
+        try:
+            if repair: r=_gbxml_repair_shell(r,tol)
+            _orient_room(r,'gbXML',tol,notes)
+            if mode!='Campus': r=_gbxml_reconcile_shell(r,campus,analytical,tol)
+            r['dictionary']['gbxml_reconstruction_attempts']=list(failures)
+            yield r,notes
+        except Exception as exc:
+            failures.append(f'{mode}{" repaired" if repair else ""}: {exc}')
+
+
 def _build(data,tol,returnDetails,silent):
     from topologicpy.Vertex import Vertex
     from topologicpy.Wire import Wire
@@ -589,7 +861,7 @@ def _build(data,tol,returnDetails,silent):
     def actualface(f):
         def r(w): return np.asarray([Vertex.Coordinates(v,mantissa=12) for v in Wire.Vertices(w)],float)
         return _face(r(Face.ExternalBoundary(f)),[r(w) for w in Face.InternalBoundaries(f) or []])
-    def tryroom(r, original=None):
+    def tryroom(r, original=None, alternatives=()):
         label=r['dictionary'].get('source_id','room'); reason=None
         try: volume=_orient_room(r,data['format'],tol,diag)
         except Exception as e: volume=None; reason=str(e)
@@ -606,6 +878,12 @@ def _build(data,tol,returnDetails,silent):
                 if abs(measured-volume)>max(1e-8,tol*area): raise ValueError('Cell construction changed room volume')
                 valid.append((setdict(cell,r['dictionary']),r,volume)); return
             except Exception as e: reason=str(e)
+        next_candidate=next(iter(alternatives),None)
+        if next_candidate is not None:
+            next_room,next_notes=next_candidate
+            note(f'{label}: {r["dictionary"].get("gbxml_geometry_source","Campus")} native construction failed ({reason or "incomplete faces"}); trying {next_room["dictionary"].get("gbxml_geometry_source")}.')
+            diag.extend(next_notes)
+            return tryroom(next_room, original=original, alternatives=alternatives)
         if original is not None:
             note(f'{label}: restored face construction failed; retrying original surface panels.')
             return tryroom(original)
@@ -615,30 +893,80 @@ def _build(data,tol,returnDetails,silent):
             try: shell=Shell.ByFaces(made,tolerance=tol,silent=True)
             except Exception: pass
             t=shell if istype(shell,'Shell') else combine(made)
-            if t is not None: residual.append((setdict(t,r['dictionary']),dict(dictionary=r['dictionary'],faces=rec)))
+            if t is not None: residual.append((setdict(t,r['dictionary']),dict(r,faces=rec)))
     for r in data['rooms']:
+        native_alternatives=iter(())
+        if data['format']=='gbXML' and r.get('gbxml_alternatives'):
+            candidates=_gbxml_room_candidates(r,tol)
+            first=next(candidates,None)
+            if first is not None and first[0]['dictionary']['gbxml_geometry_source']!='Campus':
+                chosen,notes=first; diag.extend(notes)
+                tryroom(chosen, alternatives=candidates); continue
+            if first is not None:
+                native_alternatives=candidates
+            if first is None:
+                # Keep the most informative available source shell as residual
+                # if no safe closed representation could be recovered.
+                import copy
+                mode=next((m for m in ('AnalyticalShell','ClosedShell') if r['gbxml_alternatives'].get(m)),None)
+                if mode:
+                    candidate=copy.deepcopy(dict(dictionary=r['dictionary'],faces=r['gbxml_alternatives'][mode])); candidate['dictionary']['gbxml_geometry_source']=mode
+                    try:
+                        candidate=_gbxml_reconcile_shell(candidate,r['faces'],r['gbxml_alternatives'].get('AnalyticalShell',[]),tol)
+                    except Exception: pass
+                    tryroom(candidate); continue
         restored=_restore_osm_room(r,tol) if data['format']=='OSM' else r
         backup=r
         if data['format'] in ('OSM','HBJSON','gbXML'):
             restored, void_backup = _restore_void_room(restored,data['format'],tol,diag)
             if void_backup is not restored or any(f['dictionary'].get('void_surface_source_record') for f in void_backup['faces']): backup=void_backup
-        tryroom(restored,original=backup if restored is not backup else None)
+        tryroom(restored,original=backup if restored is not backup else None, alternatives=native_alternatives)
     # Assemble a CellComplex only when the resulting cells can be bijectively
     # matched to the original valid cells, without a volume or room count loss.
     source_cells=[c for c,r,v in valid]; pairs=[(c,r) for c,r,v in valid]; primary=None
-    if len(valid)>1:
+    assemble=valid; independent=[]; conflicts=[]
+    if data['format']=='gbXML' and any(r['dictionary'].get('gbxml_geometry_source') in ('AnalyticalShell','ClosedShell') for c,r,v in valid):
+        # A closed room need not be compatible with its neighbours. Do not
+        # let mutually overlapping source spaces silently split or disappear
+        # in a conformal assembly. Keep both conflicting rooms independently.
+        bounds=[]
+        for c,r,v in valid:
+            pts=np.vstack([np.asarray(f['vertices']) for f in r['faces']]); bounds.append((pts.min(axis=0),pts.max(axis=0)))
+        bad=set()
+        for i,(c,r,v) in enumerate(valid):
+            lo,hi=bounds[i]
+            for j,(other,rr,vv) in enumerate(valid[:i]):
+                olo,ohi=bounds[j]
+                if np.any(np.minimum(hi,ohi)-np.maximum(lo,olo)<=tol): continue
+                try:
+                    common=Topology.Intersect(c,other,tolerance=tol,silent=True)
+                    if common is None: continue
+                    cells=[common] if istype(common,'Cell') else (Topology.Cells(common,silent=True) or [])
+                    overlap=sum(abs(Cell.Volume(x,mantissa=12)) for x in cells)
+                    if overlap<=max(tol**3,1e-8,min(v,vv)*1e-8): continue
+                    ids=[rr['dictionary'].get('source_id'),r['dictionary'].get('source_id')]
+                    conflicts.append(dict(rooms=ids,overlap_m3=overlap)); bad.update((i,j))
+                    note(f'gbXML: overlapping source spaces {ids[0]} and {ids[1]} ({overlap:.6g} m3); both retained as independent Cells.')
+                except Exception as exc:
+                    note(f'gbXML overlap check failed for {rr["dictionary"].get("source_id")} and {r["dictionary"].get("source_id")}: {exc}')
+        assemble=[x for i,x in enumerate(valid) if i not in bad]; independent=[x for i,x in enumerate(valid) if i in bad]
+        stats['gbxmlOverlapConflicts']=conflicts
+        stats['gbxmlIndependentOverlappingCells']=len(independent)
+    if len(assemble)>1:
         try:
-            cc=CellComplex.ByCells(source_cells,tolerance=tol,silent=True)
+            cc=CellComplex.ByCells([c for c,r,v in assemble],tolerance=tol,silent=True)
             if not istype(cc,'CellComplex'): raise ValueError('CellComplex construction failed')
             cells=Topology.Cells(cc) or []
-            if len(cells)!=len(valid): raise ValueError('CellComplex changed room count')
+            if len(cells)!=len(assemble): raise ValueError('CellComplex changed room count')
             assigned=set(); matched=[]
-            for c,r,v in valid:
+            for c,r,v in assemble:
                 p=Cell.InternalVertex(c,tolerance=tol,silent=True)
                 choices=[i for i,x in enumerate(cells) if i not in assigned and (Topology.IsSame(c,x) or (p is not None and Vertex.IsInternal(p,x,tolerance=tol,silent=True))) and abs(abs(Cell.Volume(x,mantissa=12))-v)<=max(1e-8,tol*Cell.Area(c))]
                 if len(choices)!=1: raise ValueError('Cannot uniquely match reconstructed room '+str(r['dictionary'].get('source_id')))
                 i=choices[0]; assigned.add(i); matched.append((cells[i],r))
-            pairs=matched; primary=cc
+            matched_by_room={id(r):c for c,r in matched}
+            pairs=[(matched_by_room.get(id(r),c),r) for c,r,v in valid]
+            primary=combine([cc]+[c for c,r,v in independent])
         except Exception as e: note(str(e)+'; retaining independent valid Cells.')
     if primary is None: primary=combine(source_cells)
     # Match final faces to source panels by coplanar polygon intersection, not
@@ -737,12 +1065,29 @@ def _build(data,tol,returnDetails,silent):
                     else: apertures.append(embedded)
             except Exception as e: note('Standalone surface: '+str(e))
     standalone(data['shades'],shades,True); standalone(data['orphans'],orphan)
+    if data['format']=='gbXML':
+        for t,r in pairs+residual:
+            pending=r.get('gbxml_unattached_openings',[])
+            if pending:
+                note(f'{r["dictionary"].get("source_id")}: {len(pending)} source opening pieces retained separately; no unambiguous host coverage.')
+                standalone(pending,orphan)
     parts=([primary] if primary is not None else [])+[t for t,r in residual]+shades+orphan
     result=combine(parts)
     if result is not None:
         if istype(result,'Cell') or istype(result,'Face') or istype(result,'Shell'):
             setdict(result,{'source_building':data['dictionary']})
         else: setdict(result,data['dictionary'])
+    if data['format']=='gbXML':
+        selected=[r['dictionary'] for t,r in pairs+residual]
+        methods={}
+        for d in selected:
+            mode=d.get('gbxml_geometry_source','Campus'); methods[mode]=methods.get(mode,0)+1
+        repairs=[d for d in selected if d.get('gbxml_gap_patch_count')]
+        stats.update(gbxmlGeometrySources=methods, gbxmlRepairedRooms=len(repairs),
+                     gbxmlGeneratedGapFaces=sum(d['gbxml_gap_patch_count'] for d in repairs),
+                     gbxmlGeneratedGapArea_m2=sum(d['gbxml_gap_patch_area_m2'] for d in repairs),
+                     gbxmlRoomReconstruction=[{k:d[k] for k in ('source_id','gbxml_geometry_source','gbxml_gap_patch_count','gbxml_gap_patch_area_m2','gbxml_reconstruction_attempts') if k in d} for d in selected if d.get('gbxml_geometry_source') not in (None,'Campus')])
+        if repairs: note(f'gbXML: closed narrow boundary gaps in {len(repairs)} rooms with {stats["gbxmlGeneratedGapFaces"]} generated planar patches ({stats["gbxmlGeneratedGapArea_m2"]:.6g} m2); review gbxmlRoomReconstruction statistics.')
     if data['format']=='OSM':
         stats.update(sourceRoomSideFaces=sum(len(r['faces']) for r in data['rooms']),
                      reconstructedRoomSideFaces=sum(len(r['faces']) for t,r in pairs+residual),

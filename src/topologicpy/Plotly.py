@@ -216,8 +216,15 @@ class Plotly:
                 "whitesmoke","yellow","yellowgreen"]
 
     @staticmethod
-    def ColorScale(colorScale: str = "viridis"):
-        
+    def ColorScale(colorScale="viridis"):
+        """Resolve a named or custom Plotly scale, including TopologicPy palettes.
+
+        Retain the legacy colour-vision accessibility palettes and delegate
+        all other inputs (including syntax and syntax_r) to Color.ColorScale.
+        """
+        from topologicpy.Color import Color
+        name = colorScale.strip().lower() if isinstance(colorScale, str) else ""
+
         # Colors recommended by various sources for color-blind-friendly palettes
         protanopia_colors = [
             "#E69F00", # orange
@@ -258,14 +265,14 @@ class Plotly:
                 colorscale.append((position, color))
             return colorscale
         
-        if "prota" in colorScale.lower():
+        if "prota" in name:
             return create_colorscale(protanopia_colors)
-        elif "deutera" in colorScale.lower():
+        elif "deutera" in name:
             return create_colorscale(deuteranopia_colors)
-        elif "trita"in colorScale.lower():
+        elif "trita" in name:
             return create_colorscale(tritanopia_colors)
         else:
-            return colorScale
+            return Color.ColorScale(colorScale)
     
     @staticmethod
     def DataByGraph(graph,
@@ -2394,7 +2401,7 @@ class Plotly:
                 print("Plotly.DataByTopology - Error: The input is not a valid topology. Returning None.")
             return None
 
-        if not isinstance(colorScale, str):
+        if not isinstance(colorScale, (str, list, tuple)):
             colorScale = "viridis"
 
         materials = {
