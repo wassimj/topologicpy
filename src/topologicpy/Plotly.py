@@ -41,433 +41,70 @@ class Plotly:
 
     @staticmethod
     def _color_to_hex(value, default="rgba(0,0,0,0)"):
-        """Returns a Plotly-compatible colour while preserving alpha-bearing strings."""
-        if value is None:
-            value = default
-        # Plotly already accepts CSS/named/hex/rgb/rgba/hsl/hsla strings. Returning
-        # them unchanged is important because Color.AnyToHex intentionally drops alpha.
-        if isinstance(value, str) and value.strip():
-            return value.strip()
+        """Converts a TopologicPy colour input to a Plotly-compatible colour string."""
         try:
             from topologicpy.Color import Color
-            result = Color.AnyToHex(value, silent=True)
-            return result if isinstance(result, str) and result else default
+            return Color.AnyToHex(value)
         except Exception:
-            return default
-
-
-    @staticmethod
-    def _dictionary_value(dictionary, key, default=None):
-        """Returns a value from a Python or TopologicPy Dictionary."""
-        if dictionary is None or key is None:
-            return default
-        if isinstance(dictionary, dict):
-            value = dictionary.get(key, default)
-            return default if value is None else value
-        try:
-            from topologicpy.Dictionary import Dictionary
-            try:
-                value = Dictionary.ValueAtKey(dictionary, key=key, defaultValue=default)
-            except TypeError:
-                value = Dictionary.ValueAtKey(dictionary, key, default)
-            return default if value is None else value
-        except Exception:
-            return default
-
-    @staticmethod
-    def _dictionary_python(dictionary):
-        """Converts a TopologicPy Dictionary to a plain Python dictionary."""
-        if dictionary is None:
-            return {}
-        if isinstance(dictionary, dict):
-            return dict(dictionary)
-        try:
-            from topologicpy.Dictionary import Dictionary
-            result = Dictionary.PythonDictionary(dictionary)
-            return dict(result) if isinstance(result, dict) else {}
-        except Exception:
-            return {}
-
-    @staticmethod
-    def _format_hover(dictionary=None, label=None, fallback="", labelKey=None, excludeKeys=None):
-        """Creates concise, HTML-safe hover text from a topology dictionary.
-
-        The heading is shown once. The key used as the heading and visual-style keys
-        supplied in ``excludeKeys`` are omitted from the body, preventing the common
-        duplicate-label and implementation-detail hover output.
-        """
-        import html
-
-        data = Plotly._dictionary_python(dictionary)
-        excluded = {str(k) for k in (excludeKeys or []) if k is not None}
-        if labelKey is not None:
-            excluded.add(str(labelKey))
-
-        heading = label if label not in (None, "") else fallback
-        lines = []
-        if heading not in (None, ""):
-            lines.append("<b>" + html.escape(str(heading)) + "</b>")
-
-        def format_value(value):
-            if isinstance(value, dict):
-                return "; ".join(f"{k}: {v}" for k, v in value.items())
-            if isinstance(value, (list, tuple, set)):
-                return ", ".join(str(v) for v in value)
-            return str(value)
-
-        for key in sorted(data.keys(), key=lambda value: str(value).lower()):
-            try:
-                key_text = str(key)
-                if key_text.startswith("_") or key_text in excluded:
-                    continue
-                value = data[key]
-                if value is None or value == "":
-                    continue
-                lines.append(
-                    "<b>" + html.escape(key_text) + ":</b> " +
-                    html.escape(format_value(value))
-                )
-            except Exception:
-                continue
-
-        if lines:
-            return "<br>".join(lines)
-        return html.escape(str(fallback or ""))
-
-    @staticmethod
-    def _vertex_coordinates(vertex, mantissa=6):
-        """Returns [x, y, z] for a TopologicPy Vertex."""
-        from topologicpy.Vertex import Vertex
-        try:
-            values = Vertex.Coordinates(vertex, mantissa=mantissa)
-        except Exception:
-            try:
-                values = Vertex.Coordinates(vertex)
-            except Exception:
-                return None
-        if not isinstance(values, (list, tuple)) or len(values) < 3:
-            return None
-        try:
-            return [float(values[0]), float(values[1]), float(values[2])]
-        except Exception:
-            return None
-
-    @staticmethod
-    def _edge_render_points(edge, samples=32, mantissa=6, tolerance=0.0001):
-        """
-        Samples a TopologicPy Edge for rendering without changing its geometry.
-
-        Linear Edges yield two points. Curved analytic/Bezier/NURBS Edges yield
-        ``samples + 1`` points evaluated on the original curve. Degenerate
-        zero-length Edges are ignored.
-
-        Parameters
-        ----------
-        edge : topologicpy.Edge
-            The input Edge.
-        samples : int , optional
-            The number of sampling intervals for curved Edges. Default is 32.
-        mantissa : int , optional
-            The number of decimal places used for output coordinates. Default is 6.
-        tolerance : float , optional
-            The geometric tolerance. Default is 0.0001.
-
-        Returns
-        -------
-        list
-            The sampled XYZ coordinates.
-        """
-        from topologicpy.Edge import Edge
-        from topologicpy.Topology import Topology
-
-        try:
-            samples = max(4, int(samples))
-        except Exception:
-            samples = 32
-
-        try:
-            tolerance = max(abs(float(tolerance)), 1.0e-12)
-        except Exception:
-            tolerance = 0.0001
-
-        if not Topology.IsInstance(edge, "Edge"):
-            return []
-
-        # OCCT solids such as spheres and cones can contain degenerate
-        # topological Edges at singularities. These have no useful renderable
-        # 3D curve and should simply be omitted.
-        try:
-            length = Edge.Length(
-                edge,
-                mantissa=None,
-                tolerance=tolerance,
-                silent=True,
-            )
-        except TypeError:
-            try:
-                length = Edge.Length(edge)
-            except Exception:
-                length = None
-        except Exception:
-            length = None
-
-        if length is not None:
-            try:
-                if abs(float(length)) <= tolerance:
-                    return []
-            except Exception:
-                pass
-
-        try:
-            is_linear = Edge.IsLinear(
-                edge,
-                tolerance=tolerance,
-                silent=True,
-            )
-        except TypeError:
-            try:
-                is_linear = Edge.IsLinear(edge)
-            except Exception:
-                is_linear = None
-        except Exception:
-            is_linear = None
-
-        parameters = (
-            [0.0, 1.0]
-            if is_linear is True
-            else [i / float(samples) for i in range(samples + 1)]
-        )
-
-        points = []
-
-        for parameter in parameters:
-            try:
-                vertex = Edge.VertexByParameter(
-                    edge,
-                    parameter,
-                    tolerance=tolerance,
-                    silent=True,
-                )
-            except Exception:
-                vertex = None
-
-            point = Plotly._vertex_coordinates(
-                vertex,
-                mantissa=mantissa,
-            )
-
-            if point is None:
-                continue
-
-            if points:
-                dx = point[0] - points[-1][0]
-                dy = point[1] - points[-1][1]
-                dz = point[2] - points[-1][2]
-
-                if dx * dx + dy * dy + dz * dz <= tolerance * tolerance:
-                    continue
-
-            points.append(point)
-
-        if len(points) >= 2:
-            return points
-
-        # Defensive endpoint fallback.
-        try:
-            a = Plotly._vertex_coordinates(
-                Edge.StartVertex(edge, silent=True),
-                mantissa=mantissa,
-            )
-            b = Plotly._vertex_coordinates(
-                Edge.EndVertex(edge, silent=True),
-                mantissa=mantissa,
-            )
-
-            if a is None or b is None:
-                return []
-
-            dx = b[0] - a[0]
-            dy = b[1] - a[1]
-            dz = b[2] - a[2]
-
-            if dx * dx + dy * dy + dz * dz <= tolerance * tolerance:
-                return []
-
-            return [a, b]
-
-        except Exception:
-            return []
-
-    @staticmethod
-    def _polyline_midpoint(points):
-        """Returns the arc-length midpoint of a rendered polyline."""
-        import math
-        if not isinstance(points, list) or len(points) < 1:
-            return None
-        if len(points) == 1:
-            return list(points[0])
-        lengths = []
-        total = 0.0
-        for a, b in zip(points[:-1], points[1:]):
-            length = math.sqrt(
-                (b[0]-a[0])**2 +
-                (b[1]-a[1])**2 +
-                (b[2]-a[2])**2
-            )
-            lengths.append(length)
-            total += length
-        if total <= 1.0e-15:
-            return list(points[len(points)//2])
-        target = total * 0.5
-        cumulative = 0.0
-        for index, length in enumerate(lengths):
-            if cumulative + length >= target and length > 1.0e-15:
-                t = (target - cumulative) / length
-                a = points[index]
-                b = points[index + 1]
-                return [a[j] * (1.0 - t) + b[j] * t for j in range(3)]
-            cumulative += length
-        return list(points[-1])
-
-    @staticmethod
-    def _face_render_mesh(face, quality="medium", mantissa=6, tolerance=0.0001):
-        """Returns a Plotly-ready triangular render mesh for a Face.
-
-        The preferred path is ``Topology.Tessellate`` so curved and NURBS faces are
-        rendered from their actual supporting geometry. Polygonal tessellation cells
-        with more than three indices are triangulated as a fan instead of silently
-        discarding all indices after the first three.
-        """
-        from topologicpy.Face import Face
-        from topologicpy.Topology import Topology
-
-        if not Topology.IsInstance(face, "Face"):
-            return None
-
-        try:
-            tolerance = max(abs(float(tolerance)), 1.0e-12)
-        except Exception:
-            tolerance = 0.0001
-
-        try:
-            mesh = Topology.Tessellate(
-                face, quality=quality, weld=True, remesh=True,
-                mantissa=mantissa, silent=True,
-            )
-        except TypeError:
-            try:
-                mesh = Topology.Tessellate(face, quality=quality, silent=True)
-            except Exception:
-                mesh = None
-        except Exception:
-            mesh = None
-
-        if isinstance(mesh, dict):
-            raw_vertices = mesh.get("vertices", mesh.get("verts", []))
-            raw_faces = mesh.get("faces", mesh.get("tris", []))
-            if isinstance(raw_vertices, (list, tuple)) and isinstance(raw_faces, (list, tuple)) and raw_vertices and raw_faces:
-                vertices = []
-                valid = True
-                for vertex in raw_vertices:
-                    try:
-                        vertices.append([float(vertex[0]), float(vertex[1]), float(vertex[2])])
-                    except Exception:
-                        valid = False
-                        break
-                if valid:
-                    triangles = []
-                    n_vertices = len(vertices)
-                    for polygon in raw_faces:
-                        if not isinstance(polygon, (list, tuple)) or len(polygon) < 3:
-                            continue
-                        try:
-                            indices = [int(i) for i in polygon]
-                        except Exception:
-                            continue
-                        if any(i < 0 or i >= n_vertices for i in indices):
-                            continue
-                        a = indices[0]
-                        for k in range(1, len(indices) - 1):
-                            b, c = indices[k], indices[k + 1]
-                            if a != b and b != c and c != a:
-                                triangles.append([a, b, c])
-                    if triangles:
-                        return {"vertices": vertices, "faces": triangles}
-
-        try:
-            triangles = Face.Triangulate(face, tolerance=tolerance, silent=True)
-        except TypeError:
-            try:
-                triangles = Face.Triangulate(face, tolerance=tolerance)
-            except Exception:
-                triangles = None
-        except Exception:
-            triangles = None
-
-        if not isinstance(triangles, list):
-            return None
-
-        vertices, faces = [], []
-        for triangle in triangles:
-            try:
-                tv = Topology.Vertices(triangle, silent=True) or []
-            except TypeError:
-                try:
-                    tv = Topology.Vertices(triangle) or []
-                except Exception:
-                    tv = []
-            except Exception:
-                tv = []
-            if len(tv) < 3:
-                continue
-            coords = [Plotly._vertex_coordinates(v, mantissa=mantissa) for v in tv]
-            coords = [c for c in coords if c is not None]
-            if len(coords) < 3:
-                continue
-            base = len(vertices)
-            vertices.extend(coords)
-            for k in range(1, len(coords) - 1):
-                faces.append([base, base + k, base + k + 1])
-        return {"vertices": vertices, "faces": faces} if faces else None
+            return value if isinstance(value, str) and value else default
 
     @staticmethod
     def AddColorBar(figure, values=None, nTicks=5, xPosition=-0.15, width=15,
                     outlineWidth=0, title="", subTitle="", units="",
                     colorScale="viridis", mantissa: int = 6):
-        """Adds an independent scalar colour bar to a Plotly figure."""
-        import math
+        """
+        Adds a scalar colour bar to a Plotly figure without adding visible data.
 
-        if not Plotly._plotly_available(silent=True) or not isinstance(figure, go.Figure):
+        Parameters
+        ----------
+        figure : plotly.graph_objs._figure.Figure
+            The input Plotly figure.
+        values : list, optional
+            Numeric values used to derive the colour-bar range. If omitted or
+            empty, the method returns the input figure unchanged.
+        nTicks : int, optional
+            Number of tick labels to draw. Values below 2 are clamped to 2.
+        xPosition : float, optional
+            Horizontal colour-bar position in Plotly paper coordinates.
+        width : int, optional
+            Colour-bar thickness in pixels.
+        outlineWidth : int, optional
+            Colour-bar outline width in pixels.
+        title, subTitle, units : str, optional
+            Text displayed above the colour bar.
+        colorScale : str, optional
+            Plotly colour scale name or one of TopologicPy's colour-blind
+            friendly aliases: protanopia, deuteranopia, tritanopia.
+        mantissa : int, optional
+            Number of decimal places used for tick labels.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure or None
+            The updated figure, or None if the input is not a Plotly figure.
+        """
+        if not Plotly._plotly_available(silent=True):
             return None
-        if values is None:
-            return figure
-        if isinstance(values, (int, float)):
-            values = [values]
         try:
-            iterator = list(values)
+            figure_class = go.Figure
         except Exception:
+            return None
+        if not isinstance(figure, figure_class):
+            return None
+
+        if values is None:
             return figure
 
         clean_values = []
-        for value in iterator:
+        for value in values:
             try:
-                number = float(value)
-                if math.isfinite(number):
-                    clean_values.append(number)
+                clean_values.append(float(value))
             except Exception:
-                continue
+                pass
         if not clean_values:
             return figure
 
-        try:
-            nTicks = max(2, int(nTicks))
-        except Exception:
-            nTicks = 5
-        try:
-            mantissa = max(0, int(mantissa))
-        except Exception:
-            mantissa = 6
-
+        nTicks = max(2, int(nTicks or 2))
         minValue = min(clean_values)
         maxValue = max(clean_values)
         if maxValue == minValue:
@@ -476,6 +113,7 @@ class Plotly:
             step = (maxValue - minValue) / float(nTicks - 1)
             tickvals = [round(minValue + i * step, mantissa) for i in range(nTicks)]
             tickvals[-1] = round(maxValue, mantissa)
+        ticktext = [str(x) for x in tickvals]
 
         title_parts = []
         if title:
@@ -484,29 +122,36 @@ class Plotly:
             title_parts.append(str(subTitle))
         if units:
             title_parts.append("Units: " + str(units))
+        colorbar_title = "<br>".join(title_parts)
 
-        figure.add_trace(go.Scatter(
-            x=[None], y=[None], mode="markers", showlegend=False, hoverinfo="skip",
+        # Use a marker with transparent colour and no visible size. This is the
+        # lightest reliable way to attach an independent colour bar to a figure.
+        colorbar_trace = go.Scatter(
+            x=[None],
+            y=[None],
+            mode="markers",
+            showlegend=False,
+            hoverinfo="skip",
             marker=dict(
                 size=0,
-                color=[minValue],
                 colorscale=Plotly.ColorScale(colorScale),
                 cmin=minValue,
-                cmax=maxValue if maxValue != minValue else minValue + 1.0,
+                cmax=maxValue,
+                color=[minValue],
                 opacity=0,
-                showscale=True,
                 colorbar=dict(
-                    x=float(xPosition),
-                    title=dict(text="<br>".join(title_parts)),
+                    x=xPosition,
+                    title=colorbar_title,
                     ticks="outside",
                     tickvals=tickvals,
-                    ticktext=[str(x) for x in tickvals],
+                    ticktext=ticktext,
                     tickmode="array",
-                    thickness=max(1, int(width)),
-                    outlinewidth=max(0, int(outlineWidth)),
+                    thickness=width,
+                    outlinewidth=outlineWidth,
                 ),
             ),
-        ))
+        )
+        figure.add_trace(colorbar_trace)
         return figure
     
     @staticmethod
@@ -572,32 +217,55 @@ class Plotly:
 
     @staticmethod
     def ColorScale(colorScale: str = "viridis"):
-        """Returns a Plotly scale, including syntax (Depthmap Classic) and syntax_r."""
-        protanopia_colors = ["#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7"]
-        deuteranopia_colors = ["#377EB8", "#FF7F00", "#4DAF4A", "#F781BF", "#A65628", "#984EA3", "#999999"]
-        tritanopia_colors = ["#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7"]
+        
+        # Colors recommended by various sources for color-blind-friendly palettes
+        protanopia_colors = [
+            "#E69F00", # orange
+            "#56B4E9", # sky blue
+            "#009E73", # bluish green
+            "#F0E442", # yellow
+            "#0072B2", # blue
+            "#D55E00", # vermillion
+            "#CC79A7", # reddish purple
+        ]
 
+        deuteranopia_colors = [
+            "#377EB8", # blue
+            "#FF7F00", # orange
+            "#4DAF4A", # green
+            "#F781BF", # pink
+            "#A65628", # brown
+            "#984EA3", # purple
+            "#999999", # grey
+        ]
+
+        tritanopia_colors = [
+            "#E69F00", # orange
+            "#56B4E9", # sky blue
+            "#009E73", # bluish green
+            "#F0E442", # yellow
+            "#0072B2", # blue
+            "#D55E00", # vermillion
+            "#CC79A7", # reddish purple
+        ]
+
+        # Create colorscales for Plotly
         def create_colorscale(colors):
-            if len(colors) == 1:
-                return [[0.0, colors[0]], [1.0, colors[0]]]
-            return [[i / float(len(colors) - 1), color] for i, color in enumerate(colors)]
-
-        if colorScale is None:
-            return "viridis"
-        if isinstance(colorScale, (list, tuple)):
-            return list(colorScale)
-        name = str(colorScale).strip()
-        lower = name.lower()
-        if lower in ("syntax", "syntax_r"):
-            from topologicpy.Color import Color
-            return Color.ColorScale(lower)
-        if "prota" in lower:
+            colorscale = []
+            num_colors = len(colors)
+            for i, color in enumerate(colors):
+                position = i / (num_colors - 1)
+                colorscale.append((position, color))
+            return colorscale
+        
+        if "prota" in colorScale.lower():
             return create_colorscale(protanopia_colors)
-        if "deutera" in lower:
+        elif "deutera" in colorScale.lower():
             return create_colorscale(deuteranopia_colors)
-        if "trita" in lower:
+        elif "trita"in colorScale.lower():
             return create_colorscale(tritanopia_colors)
-        return name or "viridis"
+        else:
+            return colorScale
     
     @staticmethod
     def DataByGraph(graph,
@@ -618,15 +286,15 @@ class Plotly:
                     vertexBorderColorKey: str = None,
                     vertexBorderWidthKey: float = None,
                     vertexGroupKey: str = None,
-                    vertexGroups: list = None,
-                    vertexMinGroup=None,
-                    vertexMaxGroup=None,
+                    vertexGroups: list = [],
+                    vertexMinGroup = None,
+                    vertexMaxGroup = None,
                     showVertices: bool = True,
                     showVertexLabel: bool = False,
                     vertexLabelFontSize: int = 5,
                     showVertexLegend: bool = False,
                     vertexLegendLabel="Graph Vertices",
-                    vertexLegendRank=4,
+                    vertexLegendRank=4, 
                     vertexLegendGroup=4,
                     edgeColor: str = "red",
                     edgeColorKey: str = None,
@@ -636,68 +304,192 @@ class Plotly:
                     edgeDashKey: str = None,
                     edgeLabelKey: str = None,
                     edgeGroupKey: str = None,
-                    edgeGroups: list = None,
-                    edgeMinGroup=None,
-                    edgeMaxGroup=None,
+                    edgeGroups: list = [],
+                    edgeMinGroup = None,
+                    edgeMaxGroup = None,
                     showEdges: bool = True,
                     showEdgeLabel: bool = False,
                     showEdgeLegend: bool = False,
                     edgeLegendLabel="Graph Edges",
-                    edgeLegendRank=5,
+                    edgeLegendRank=5, 
                     edgeLegendGroup=5,
                     colorScale: str = "viridis",
                     mantissa: int = 6,
                     silent: bool = False):
-        """Render a TGraph; retained as a public plotting method name."""
-        return Plotly.DataByTGraph(graph,
-            sagitta=sagitta,
-            absolute=absolute,
-            sides=sides,
-            angle=angle,
-            directed=directed,
-            arrowSize=arrowSize,
-            arrowSizeKey=arrowSizeKey,
-            vertexColor=vertexColor,
-            vertexColorKey=vertexColorKey,
-            vertexSize=vertexSize,
-            vertexSizeKey=vertexSizeKey,
-            vertexLabelKey=vertexLabelKey,
-            vertexBorderColor=vertexBorderColor,
-            vertexBorderWidth=vertexBorderWidth,
-            vertexBorderColorKey=vertexBorderColorKey,
-            vertexBorderWidthKey=vertexBorderWidthKey,
-            vertexGroupKey=vertexGroupKey,
-            vertexGroups=vertexGroups,
-            vertexMinGroup=vertexMinGroup,
-            vertexMaxGroup=vertexMaxGroup,
-            showVertices=showVertices,
-            showVertexLabel=showVertexLabel,
-            vertexLabelFontSize=vertexLabelFontSize,
-            showVertexLegend=showVertexLegend,
-            vertexLegendLabel=vertexLegendLabel,
-            vertexLegendRank=vertexLegendRank,
-            vertexLegendGroup=vertexLegendGroup,
-            edgeColor=edgeColor,
-            edgeColorKey=edgeColorKey,
-            edgeWidth=edgeWidth,
-            edgeWidthKey=edgeWidthKey,
-            edgeDash=edgeDash,
-            edgeDashKey=edgeDashKey,
-            edgeLabelKey=edgeLabelKey,
-            edgeGroupKey=edgeGroupKey,
-            edgeGroups=edgeGroups,
-            edgeMinGroup=edgeMinGroup,
-            edgeMaxGroup=edgeMaxGroup,
-            showEdges=showEdges,
-            showEdgeLabel=showEdgeLabel,
-            showEdgeLegend=showEdgeLegend,
-            edgeLegendLabel=edgeLegendLabel,
-            edgeLegendRank=edgeLegendRank,
-            edgeLegendGroup=edgeLegendGroup,
-            colorScale=colorScale,
-            mantissa=mantissa,
-            silent=silent,
-        )
+        """
+        Creates plotly vertex and edge data from the input graph.
+
+        Parameters
+        ----------
+        graph : topologic_core.Graph
+            The input graph.
+        sagitta : float , optional
+            The length of the sagitta. In mathematics, the sagitta is the line connecting the center of a chord to the apex (or highest point) of the arc subtended by that chord. Default is 0 which means a straight edge is drawn instead of an arc. Default is 0.
+        absolute : bool , optional
+            If set to True, the sagitta length is treated as an absolute value. Otherwise, it is treated as a ratio based on the length of the edge. Default is False.
+            For example, if the length of the edge is 10, the sagitta is set to 0.5, and absolute is set to False, the sagitta length will be 5. Default is True.
+        sides : int , optional
+            The number of sides of the arc. Default is 8.
+        directed : bool , optional
+            If set to True, arrowheads are drawn to show direction. Default is False.
+        arrowSize : int, optional
+            The desired size of arrowheads for directed graphs. Default is 0.1.
+        arrowSizeKey: str , optional
+            The edge dictionary key under which to find the arrowhead size. Default is None.
+        vertexColor : str , optional
+            The desired color of the output vertices. This can be any plotly color string and may be specified as:
+            - A hex string (e.g. '#ff0000')
+            - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+            - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+            - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+            - A named CSS color.
+            The default is "black".
+        vertexColorKey : str , optional
+            The dictionary key under which to find the vertex color. Default is None.
+        vertexSize : float , optional
+            The desired size of the vertices. Default is 6.
+        vertexLabelKey : str , optional
+            The dictionary key to use to display the vertex label. Default is None.
+        vertexGroupKey : str , optional
+            The dictionary key to use to display the vertex group. Default is None.
+        vertexGroups : list , optional
+            The list of vertex groups against which to index the color of the vertex. Default is [].
+        vertexMinGroup : int or float , optional
+            For numeric vertexGroups, vertexMinGroup is the desired minimum value for the scaling of colors. This should match the type of value associated with the vertexGroupKey. If set to None, it is set to the minimum value in vertexGroups. Default is None.
+        vertexMaxGroup : int or float , optional
+            For numeric vertexGroups, vertexMaxGroup is the desired maximum value for the scaling of colors. This should match the type of value associated with the vertexGroupKey. If set to None, it is set to the maximum value in vertexGroups. Default is None.
+        showVertices : bool , optional
+            If set to True the vertices will be drawn. Otherwise, they will not be drawn. Default is True.
+        showVertexLabel : bool , optional
+            If set to True, the vertex labels are shown permenantely on screen. Otherwise, they are not. Default is False.
+        showVertexLegend : bool , optional
+            If set to True the vertex legend will be drawn. Otherwise, it will not be drawn. Default is False.
+        vertexLegendLabel : str , optional
+            The legend label string used to identify vertices. Default is "Topology Vertices".
+        vertexLegendRank : int , optional
+            The legend rank order of the vertices of this topology. Default is 1.
+        vertexLegendGroup : int , optional
+            The number of the vertex legend group to which the vertices of this topology belong. Default is 1.
+        edgeColor : str , optional
+            The desired color of the output edges. This can be any plotly color string and may be specified as:
+            - A hex string (e.g. '#ff0000')
+            - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+            - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+            - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+            - A named CSS color.
+            The default is "black".
+        edgeColorKey : str , optional
+            The dictionary key under which to find the edge color. Default is None.
+        edgeWidth : float , optional
+            The desired thickness of the output edges. Default is 1.
+        edgeWidthKey : str , optional
+            The dictionary key under which to find the edge width. Default is None.
+        edgeLabelKey : str , optional
+            The dictionary key to use to display the edge label. Default is None.
+        edgeDash : bool , optional
+            If set to True, the edges are drawn as dashed lines. Default is False.
+        edgeDashKey : str , optional
+            The key under which to find the boolean flag to draw edges as dashed lines. Default is None.
+        edgeGroupKey : str , optional
+            The dictionary key to use to display the edge group. Default is None.
+        edgeGroups : list , optional
+            The list of groups to use for indexing the color of edges. Default is None.
+        showEdges : bool , optional
+            If set to True the edges will be drawn. Otherwise, they will not be drawn. Default is True.
+        showEdgeLabels : bool , optional
+            If set to True, the edge labels are shown permenantely on screen. Otherwise, they are not. Default is False.
+        showEdgeLegend : bool , optional
+            If set to True the edge legend will be drawn. Otherwise, it will not be drawn. Default is False.
+        colorScale : str , optional
+            The desired type of plotly color scales to use (e.g. "Viridis", "Plasma"). Default is "Viridis". For a full list of names, see https://plotly.com/python/builtin-colorscales/.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+        
+        Returns
+        -------
+        list
+            The vertex and edge data list.
+
+        """
+        if graph is None:
+            return None
+        from topologicpy.Vertex import Vertex
+        from topologicpy.Edge import Edge
+        from topologicpy.Wire import Wire
+        from topologicpy.Cluster import Cluster
+        from topologicpy.Dictionary import Dictionary
+        from topologicpy.Topology import Topology
+        from topologicpy.Graph import Graph
+        from topologicpy.Color import Color
+        import plotly.graph_objs as go
+
+        if not Topology.IsInstance(graph, "Graph"):
+            return None
+        data = []
+        
+        if showEdges:
+            e_dictionaries = []
+            edges = Graph.Edges(graph)
+            new_edges = []
+            # if sagitta > 0:
+            for edge in edges:
+                d = Topology.Dictionary(edge)
+                if sagitta > 0:
+                    arc = Wire.ArcByEdge(edge, sagitta=sagitta, absolute=absolute, sides=sides, close=False, silent=silent)
+                    if Topology.IsInstance(arc, "Wire"):
+                        if not angle == 0:
+                            direc = Edge.Direction(edge)
+                            arc = Topology.Rotate(arc, origin=Topology.Centroid(edge), axis=direc, angle=angle)
+                        arc_edges = Topology.Edges(arc)
+                        for arc_edge in arc_edges:
+                            arc_edge = Topology.SetDictionary(arc_edge, d, silent=True)
+                            new_edges.append(arc_edge)
+                            e_dictionaries.append(d)
+                    else:
+                        new_edges.append(edge)
+                        e_dictionaries.append(d)
+
+                else:
+                    new_edges = edges
+                    e_dictionaries.append(d)
+            if len(new_edges) > 0:
+                e_cluster = Cluster.ByTopologies(new_edges)
+                geo = Topology.Geometry(e_cluster, mantissa=mantissa)
+                vertices = geo['vertices']
+                edges = geo['edges']
+                data.extend(Plotly.edgeData(vertices, edges, dictionaries=e_dictionaries, color=edgeColor, colorKey=edgeColorKey, width=edgeWidth, widthKey=edgeWidthKey, dash=edgeDash, dashKey=edgeDashKey, directed=directed, arrowSize=arrowSize, arrowSizeKey=arrowSizeKey, labelKey=edgeLabelKey, showEdgeLabel=showEdgeLabel, groupKey=edgeGroupKey, minGroup=edgeMinGroup, maxGroup=edgeMaxGroup, groups=edgeGroups, legendLabel=edgeLegendLabel, legendGroup=edgeLegendGroup, legendRank=edgeLegendRank, showLegend=showEdgeLegend, colorScale=colorScale))        
+        
+        if showVertices:
+            vertices = Graph.Vertices(graph)
+            v_dictionaries = [Topology.Dictionary(v) for v in vertices]
+            e_cluster = Cluster.ByTopologies(vertices)
+            geo = Topology.Geometry(e_cluster, mantissa=mantissa)
+            vertices = geo['vertices']
+            if len(vertices) > 0:
+                v_data = Plotly.vertexData(vertices,
+                                   dictionaries=v_dictionaries,
+                                   color=vertexColor,
+                                   colorKey=vertexColorKey,
+                                   size=vertexSize,
+                                   sizeKey=vertexSizeKey,
+                                   borderColor=vertexBorderColor,
+                                   borderWidth=vertexBorderWidth,
+                                   borderColorKey=vertexBorderColorKey,
+                                   borderWidthKey=vertexBorderWidthKey,
+                                   labelKey=vertexLabelKey,
+                                   showVertexLabel=showVertexLabel,
+                                   vertexLabelFontSize=vertexLabelFontSize,
+                                   groupKey=vertexGroupKey,
+                                   minGroup=vertexMinGroup,
+                                   maxGroup=vertexMaxGroup,
+                                   groups=vertexGroups,
+                                   legendLabel=vertexLegendLabel,
+                                   legendGroup=vertexLegendGroup,
+                                   legendRank=vertexLegendRank,
+                                   showLegend=showVertexLegend,
+                                   colorScale=colorScale)
+                data += v_data
+        return data
 
     @staticmethod
     def DataByTGraph(
@@ -762,6 +554,8 @@ class Plotly:
         mantissa: int = 6,
         tolerance: float = 0.0001,
         silent: bool = False,
+        showVertexInfo=True, vertexInfoKey=None,
+        showEdgeInfo=True, edgeInfoKey=None,
     ):
         """
         Creates Plotly traces from a ``topologicpy.TGraph``.
@@ -786,6 +580,12 @@ class Plotly:
         splitVertexTracesByStyle : bool, optional
             If True, vertices are split by marker symbol and border style. This
             enables per-style borders but creates more traces.
+
+        showVertexInfo, showEdgeInfo : bool, optional
+            Enable hover text. Default is True.
+        vertexInfoKey, edgeInfoKey : str or list, optional
+            Select dictionary keys or "*" for all. None preserves existing
+            graph hover behaviour.
 
         Returns
         -------
@@ -848,13 +648,23 @@ class Plotly:
                 return d.get(alt, default)
             return default
 
-        def _format_hover_dict(d, fallback="", label=None, label_key=None, exclude=None):
-            excluded = set(_INTERNAL_KEYS)
-            excluded.update(str(k) for k in (exclude or []) if k is not None)
-            return Plotly._format_hover(
-                d, label=label, fallback=fallback, labelKey=label_key,
-                excludeKeys=excluded,
-            )
+        def _format_hover_dict(d, fallback=""):
+            if not isinstance(d, dict) or not d:
+                return str(fallback)
+            parts = []
+            for k in sorted(d.keys(), key=lambda x: str(x)):
+                if str(k) in _INTERNAL_KEYS:
+                    continue
+                try:
+                    v = d[k]
+                    if isinstance(v, dict):
+                        v = "; ".join(f"{kk}: {vv}" for kk, vv in v.items())
+                    elif isinstance(v, (list, tuple, set)):
+                        v = ", ".join(str(x) for x in v)
+                    parts.append(f"{k}: {v}")
+                except Exception:
+                    pass
+            return "<br>".join(parts) if parts else str(fallback)
 
         def _number(value, default):
             try:
@@ -957,9 +767,6 @@ class Plotly:
                 mn = float(minGroup) if minGroup is not None else (min(numeric_groups) if numeric_groups else 0.0)
                 mx = float(maxGroup) if maxGroup is not None else (max(numeric_groups) if numeric_groups else 1.0)
                 t = 0.0 if abs(mx - mn) <= 1e-12 else (numeric_value - mn) / (mx - mn)
-                if isinstance(colorScale, str) and colorScale.strip().lower() in ("syntax", "syntax_r"):
-                    from topologicpy.Color import Color
-                    return Color.PlotlyColor(Color.ByValueInRange(t, colorScale=colorScale))
                 return pc.sample_colorscale(Plotly.ColorScale(colorScale), [max(0.0, min(1.0, t))])[0]
             except Exception:
                 pass
@@ -972,19 +779,6 @@ class Plotly:
 
         vertex_records = TGraph.Vertices(graph, asTopologic=False, active=True) or []
         edge_records = TGraph.Edges(graph, asTopologic=False, active=True) or []
-
-        if vertexGroupKey is not None and not vertexGroups:
-            for record in vertex_records:
-                d = record.get("dictionary", {}) if isinstance(record, dict) else {}
-                value = _value(d, vertexGroupKey, None)
-                if value is not None and value not in vertexGroups:
-                    vertexGroups.append(value)
-        if edgeGroupKey is not None and not edgeGroups:
-            for record in edge_records:
-                d = record.get("dictionary", {}) if isinstance(record, dict) else {}
-                value = _value(d, edgeGroupKey, None)
-                if value is not None and value not in edgeGroups:
-                    edgeGroups.append(value)
 
         coords_by_index = {}
         fallback_n = max(1, len(vertex_records))
@@ -1067,24 +861,6 @@ class Plotly:
             a, b = coords_by_index.get(src), coords_by_index.get(dst)
             if a is None or b is None:
                 return []
-            representation = record.get("representation")
-            if (representation is not None
-                    and not isinstance(representation, (dict, list, tuple, str))
-                    and abs(_number(d.get("sagitta", sagitta), 0.0)) <= tolerance):
-                try:
-                    points = Plotly._edge_render_points(
-                        representation, samples=max(16, int(sides) * 4),
-                        mantissa=mantissa, tolerance=tolerance,
-                    )
-                except Exception:
-                    # Non-geometric records remain renderable without a kernel.
-                    points = []
-                if len(points) >= 2:
-                    # Arrow direction follows incidence, independent of the
-                    # stored edge's traversal direction.
-                    if _distance(points[-1], a) < _distance(points[0], a):
-                        points.reverse()
-                    return points
             return _self_loop_points(a, d) if src == dst else _arc_points(a, b, d)
 
         def _direction(points, reverse=False):
@@ -1096,7 +872,6 @@ class Plotly:
         if showEdges:
             edge_buckets = {}
             arrow_buckets = {}
-            self_loop_markers = {"x": [], "y": [], "z": [], "color": [], "hover": []}
             label_x, label_y, label_z, label_text, label_color = [], [], [], [], []
             for record in edge_records:
                 d = record.get("dictionary", {}) if isinstance(record, dict) else {}
@@ -1115,21 +890,13 @@ class Plotly:
                 if this_dash:
                     x, y, z = _dashed_xyz(points if len(points) > 2 else _sample_line(points[0], points[1], max(8, int(sides) * 2)))
                 else:
-                    x, y, z = _solid_xyz(points)
+                    x, y, z = _solid_xyz(_sample_line(points[0], points[1], 5) if showEdgeInfo and len(points)==2 else points)
                 bucket["x"].extend(x); bucket["y"].extend(y); bucket["z"].extend(z)
                 edge_label = _label(d, edgeLabelKey, "")
-                edge_fallback = f"Edge {record.get('index', '')}"
-                edge_hover = _format_hover_dict(
-                    d, fallback=edge_fallback, label=edge_label or edge_fallback,
-                    label_key=edgeLabelKey,
-                    exclude=[edgeColorKey, edgeWidthKey, edgeDashKey, arrowSizeKey, edgeGroupKey],
-                )
+                edge_hover = (Plotly._InfoText(d, edgeInfoKey, f"Edge {record.get('index', '')}", valueGetter=_value)
+                              if edgeInfoKey is not None else
+                              (edge_label if edge_label else _format_hover_dict(d, fallback=f"edge {record.get('index', '')}"))) if showEdgeInfo else ""
                 bucket["text"].extend([edge_hover] * len(x))
-                if record.get("src") == record.get("dst") and float(selfLoopVertexSize or 0) > 0:
-                    anchor = coords_by_index.get(record.get("src"))
-                    if anchor is not None:
-                        self_loop_markers["x"].append(anchor[0]); self_loop_markers["y"].append(anchor[1]); self_loop_markers["z"].append(anchor[2])
-                        self_loop_markers["color"].append(this_color); self_loop_markers["hover"].append(edge_hover)
                 if showEdgeLabel and edgeLabelKey is not None and edge_label:
                     mp = points[len(points)//2]
                     label_x.append(mp[0]); label_y.append(mp[1]); label_z.append(mp[2]); label_text.append(edge_label); label_color.append(this_color)
@@ -1150,28 +917,19 @@ class Plotly:
                 data.append(go.Scatter3d(x=bucket["x"], y=bucket["y"], z=bucket["z"], mode="lines",
                                          line=dict(color=this_color, width=this_width), name=edgeLegendLabel,
                                          legendgroup=str(edgeLegendGroup), legendrank=edgeLegendRank,
-                                         showlegend=bool(showEdgeLegend and first),
-                                         hovertext=bucket["text"],
-                                         hovertemplate="%{hovertext}<extra></extra>",
-                                         hoverlabel=dict(align="left", namelength=-1)))
+                                         showlegend=bool(showEdgeLegend and first), hoverinfo="text" if showEdgeInfo else "skip",
+                                         hovertext=bucket["text"] if showEdgeInfo else None,
+                                         hovertemplate="%{hovertext}<extra></extra>" if showEdgeInfo else None))
                 first = False
             if showEdgeLabel and label_text:
                 data.append(go.Scatter3d(x=label_x, y=label_y, z=label_z, mode="text", text=label_text,
-                                         textfont=dict(size=max(1, int(edgeLabelFontSize))),
-                                         showlegend=False, hoverinfo="skip"))
+                                         textfont=dict(size=edgeLabelFontSize), showlegend=False, hoverinfo="skip"))
             for (this_color, this_arrow_size), bucket in arrow_buckets.items():
                 data.append(go.Cone(x=bucket["x"], y=bucket["y"], z=bucket["z"],
                                     u=bucket["u"], v=bucket["v"], w=bucket["w"],
                                     sizemode="absolute", sizeref=this_arrow_size, anchor="tip",
                                     showscale=False, colorscale=[[0, this_color], [1, this_color]],
                                     showlegend=False, hoverinfo="skip"))
-            if self_loop_markers["x"]:
-                data.append(go.Scatter3d(
-                    x=self_loop_markers["x"], y=self_loop_markers["y"], z=self_loop_markers["z"],
-                    mode="markers", marker=dict(size=max(0.1, float(selfLoopVertexSize)), color=self_loop_markers["color"]),
-                    hovertext=self_loop_markers["hover"], hovertemplate="%{hovertext}<extra></extra>",
-                    hoverlabel=dict(align="left", namelength=-1), showlegend=False,
-                ))
 
         if showVertices and vertex_records:
             vertex_items = []
@@ -1189,12 +947,7 @@ class Plotly:
                 vertex_items.append({
                     "x": c[0], "y": c[1], "z": c[2],
                     "label": _label(d, vertexLabelKey, str(idx) if vertexLabelKey is None else ""),
-                    "hover": _format_hover_dict(
-                        d, fallback=f"Vertex {idx}",
-                        label=_label(d, vertexLabelKey, f"Vertex {idx}"),
-                        label_key=vertexLabelKey,
-                        exclude=[vertexColorKey, vertexSizeKey, vertexShapeKey, vertexBorderColorKey, vertexBorderWidthKey, vertexGroupKey],
-                    ),
+                    "hover": (Plotly._InfoText(d, vertexInfoKey, f"Vertex {idx}", valueGetter=_value) if vertexInfoKey is not None else _format_hover_dict(d, fallback=str(idx))) if showVertexInfo else "",
                     "color": this_color,
                     "size": _number(_value(d, vertexSizeKey, None), vertexSize),
                     "symbol": _plotly_symbol(_value(d, vertexShapeKey, vertexShape)),
@@ -1208,8 +961,8 @@ class Plotly:
                     marker=dict(size=[i["size"] for i in vertex_items], color=[i["color"] for i in vertex_items],
                                 symbol=[i["symbol"] for i in vertex_items], line=dict(color=vertexBorderColor, width=vertexBorderWidth)),
                     text=[i["label"] for i in vertex_items] if showVertexLabel else None,
-                    textfont=dict(size=vertexLabelFontSize), hovertext=[i["hover"] for i in vertex_items],
-                    hovertemplate="%{hovertext}<extra></extra>", hoverlabel=dict(align="left", namelength=-1),
+                    textfont=dict(size=vertexLabelFontSize), hoverinfo="text" if showVertexInfo else "skip", hovertext=[i["hover"] for i in vertex_items] if showVertexInfo else None,
+                    hovertemplate="%{hovertext}<extra></extra>" if showVertexInfo else None,
                     name=vertexLegendLabel, legendgroup=str(vertexLegendGroup), legendrank=vertexLegendRank,
                     showlegend=showVertexLegend))
             elif vertex_items:
@@ -1224,8 +977,8 @@ class Plotly:
                         marker=dict(size=[i["size"] for i in items], color=[i["color"] for i in items], symbol=symbol,
                                     line=dict(color=border_color, width=border_width)),
                         text=[i["label"] for i in items] if showVertexLabel else None,
-                        textfont=dict(size=vertexLabelFontSize), hovertext=[i["hover"] for i in items],
-                        hovertemplate="%{hovertext}<extra></extra>", hoverlabel=dict(align="left", namelength=-1),
+                        textfont=dict(size=vertexLabelFontSize), hoverinfo="text" if showVertexInfo else "skip", hovertext=[i["hover"] for i in items] if showVertexInfo else None,
+                        hovertemplate="%{hovertext}<extra></extra>" if showVertexInfo else None,
                         name=vertexLegendLabel, legendgroup=str(vertexLegendGroup), legendrank=vertexLegendRank,
                         showlegend=bool(showVertexLegend and first)))
                     first = False
@@ -1542,13 +1295,23 @@ class Plotly:
             "relationship_predicate", "relationshipPredicate",
         }
 
-        def _hover(d, label=None, label_key=None, fallback=""):
+        def _hover(d):
             if not hover:
                 return ""
-            return Plotly._format_hover(
-                d, label=label, fallback=fallback, labelKey=label_key,
-                excludeKeys=_INTERNAL_PROOF_KEYS,
-            )
+            parts = []
+            for k in sorted(d.keys(), key=lambda x: str(x)):
+                if str(k) in _INTERNAL_PROOF_KEYS:
+                    continue
+                try:
+                    v = d[k]
+                    if isinstance(v, (list, tuple, set)):
+                        v = ", ".join(str(x) for x in v)
+                    elif isinstance(v, dict):
+                        v = "; ".join(f"{kk}: {vv}" for kk, vv in v.items())
+                    parts.append(f"<b>{k}</b>: {v}")
+                except Exception:
+                    pass
+            return "<br>".join(parts)
 
         node_palette = {
             "conclusion": "#D55E00",
@@ -1796,8 +1559,7 @@ class Plotly:
                 bucket["y"].extend([c1[1], c2[1], None])
                 bucket["z"].extend([c1[2], c2[2], None])
                 elabel = _display_label(e, edgeLabelKey, e.get("role", ""))
-                ehover = _hover(e, label=elabel or "Proof dependency", label_key=edgeLabelKey, fallback="Proof dependency")
-                bucket["text"].extend([ehover, ehover, None])
+                bucket["text"].extend([elabel, elabel, None])
                 if showEdgeLabel and elabel:
                     label_x.append((c1[0] + c2[0]) * 0.5)
                     label_y.append((c1[1] + c2[1]) * 0.5)
@@ -1810,10 +1572,8 @@ class Plotly:
                     x=bucket["x"], y=bucket["y"], z=bucket["z"],
                     mode="lines",
                     line=dict(color=this_color, width=this_width),
-                    hoverinfo="skip" if not hover else None,
+                    hoverinfo="text" if hover else "skip",
                     hovertext=bucket["text"],
-                    hovertemplate="%{hovertext}<extra></extra>" if hover else None,
-                    hoverlabel=dict(align="left", namelength=-1),
                     name="Proof dependencies",
                     legendgroup="proof_edges",
                     showlegend=bool(showLegend and first),
@@ -1846,9 +1606,8 @@ class Plotly:
                 for d in items:
                     c = coords[d["id"]]
                     xs.append(c[0]); ys.append(c[1]); zs.append(c[2])
-                    this_label = _display_label(d, nodeLabelKey, d["id"])
-                    labels.append(this_label)
-                    hovers.append(_hover(d, label=this_label, label_key=nodeLabelKey, fallback=str(d["id"])))
+                    labels.append(_display_label(d, nodeLabelKey, d["id"]))
+                    hovers.append(_hover(d))
                     sizes.append(_node_size(d))
                 traces.append(go.Scatter3d(
                     x=xs, y=ys, z=zs,
@@ -1862,10 +1621,8 @@ class Plotly:
                     text=labels if showNodeLabel else None,
                     textposition="top center",
                     textfont=dict(size=10),
-                    hoverinfo="skip" if not hover else None,
+                    hoverinfo="text" if hover else "skip",
                     hovertext=hovers,
-                    hovertemplate="%{hovertext}<extra></extra>" if hover else None,
-                    hoverlabel=dict(align="left", namelength=-1),
                     name=ntype.replace("_", " ").title(),
                     legendgroup="proof_nodes_" + ntype,
                     showlegend=showLegend,
@@ -2078,14 +1835,134 @@ class Plotly:
 
 
     @staticmethod
-    def vertexData(vertices, dictionaries=None, color="black", colorKey=None,
-                   size=1.1, sizeKey=None, borderColor="black", borderWidth=0,
-                   borderColorKey=None, borderWidthKey=None, labelKey=None,
-                   showVertexLabel=False, vertexLabelFontSize=5, groupKey=None,
-                   minGroup=None, maxGroup=None, groups=None,
-                   legendLabel="Topology Vertices", legendGroup=1, legendRank=1,
-                   showLegend=True, colorScale="Viridis"):
-        """Creates Plotly vertex traces with source-correct labels, styles, and hover text."""
+    def _InfoText(dictionary, key=None, fallback="", labelKey=None, valueGetter=None):
+        """Format escaped, entity-specific hover text; never mutate dictionaries.
+
+        None uses labelKey or the entity identifier. A string selects one key,
+        a sequence selects multiple keys, and '*' selects all available keys.
+        Missing keys are omitted; zero, False and empty strings are retained.
+        """
+        from html import escape
+        import json
+        if isinstance(dictionary, dict):
+            d = dictionary
+        elif dictionary is not None:
+            from topologicpy.Dictionary import Dictionary
+            d = Dictionary.PythonDictionary(dictionary, silent=True) or {}
+        else:
+            d = {}
+        if key is None:
+            key = labelKey
+        if key == "*":
+            keys = sorted(d, key=str)
+        elif isinstance(key, str):
+            keys = [key]
+        elif isinstance(key, (tuple, list)):
+            keys = list(dict.fromkeys(k for k in key if isinstance(k, str)))
+        else:
+            keys = []
+        parts = [escape(str(fallback))] if fallback else []
+        for k in keys:
+            v = valueGetter(d, k, None) if valueGetter is not None else d.get(k)
+            if v is None:
+                continue
+            if isinstance(v, (dict, list, tuple)):
+                v = json.dumps(v, ensure_ascii=False, default=str)
+            parts.append(escape(str(k)) + ": " + escape(str(v)).replace("\n", "<br>"))
+        return "<br>".join(parts)
+
+    @staticmethod
+    def _DisplayAttachments(topology, showApertures=False, showContents=False, silent=False):
+        """Collect distinct direct contents on the root and all its subtopologies.
+
+        Aperture classification is based on the native aperture tag, not on
+        dictionary keys or geometric coincidence. No geometry is modified.
+        """
+        from topologicpy.Topology import Topology
+        if not (showApertures or showContents):
+            return []
+        # The same native face can occur in multiple cells. Hash buckets are
+        # only an accelerator; exact native identity resolves collisions.
+        def add(buckets, item):
+            try:
+                shape = Topology.OCCTShape(item, silent=True)
+                key = hash(shape) if shape is not None else None
+            except Exception:
+                key = None
+            bucket = buckets.setdefault(key, [])
+            if any(item is other or Topology.IsSame(item, other, silent=True) for other in bucket):
+                return False
+            bucket.append(item)
+            return True
+        hosts = [topology]
+        for kind in ("cellcomplex", "cell", "shell", "face", "wire", "edge", "vertex", "cluster"):
+            try:
+                hosts.extend(Topology.SubTopologies(topology, kind, silent=True) or [])
+            except Exception as exc:
+                if not silent:
+                    print(f"Plotly.DataByTopology - Warning: Could not enumerate {kind} hosts: {exc}")
+        host_seen, attached_seen = {}, {}
+        result = []
+        for host in hosts:
+            if not add(host_seen, host):
+                continue
+            try:
+                children = Topology.Contents(host, silent=True) or []
+            except Exception as exc:
+                if not silent:
+                    print(f"Plotly.DataByTopology - Warning: Could not read host contents: {exc}")
+                continue
+            if not children:
+                continue
+            for child in children:
+                if not Topology.IsInstance(child, "Topology"):
+                    continue
+                # Use the public API, not an inferred semantic dictionary key.
+                # A content topology may have an ordinary geometry type even
+                # when it is tagged as an aperture.
+                is_aperture = bool(Topology.IsInstance(child, "Aperture", silent=True))
+                if not (showApertures if is_aperture else showContents):
+                    continue
+                if not add(attached_seen, child):
+                    continue
+                # Avoid redisplaying the root if an accidental cycle exists.
+                if child is topology or Topology.IsSame(child, topology, silent=True):
+                    continue
+                result.append((child, is_aperture))
+        return result
+
+    @staticmethod
+    def vertexData(vertices,
+                   dictionaries=None,
+                   color="black",
+                   colorKey=None,
+                   size=1.1,
+                   sizeKey=None,
+                   borderColor="black",
+                   borderWidth=0,
+                   borderColorKey=None,
+                   borderWidthKey=None,
+                   labelKey=None,
+                   showVertexLabel=False,
+                   vertexLabelFontSize=5,
+                   groupKey=None,
+                   minGroup=None,
+                   maxGroup=None,
+                   groups=None,
+                   legendLabel="Topology Vertices",
+                   legendGroup=1,
+                   legendRank=1,
+                   showLegend=True,
+                   colorScale="Viridis", showInfo=True, infoKey=None):
+        """
+        Creates efficient Plotly Scatter3d traces for vertices.
+
+        The method keeps the legacy API but avoids shared mutable defaults,
+        handles missing dictionaries safely, and guards against group values not
+        present in the supplied group list. When vertex borders are requested,
+        an underlay marker trace is emitted before the main marker trace.
+        """
+        from topologicpy.Dictionary import Dictionary
         from topologicpy.Color import Color
 
         if not vertices:
@@ -2093,112 +1970,117 @@ class Plotly:
         dictionaries = list(dictionaries) if dictionaries is not None else []
         groups = list(groups) if groups is not None else []
 
-        def as_float(value, default):
+        def _value(d, key, default=None):
+            if key is None or not d:
+                return default
             try:
-                number = float(value)
-                return number if number == number else default
+                return Dictionary.ValueAtKey(d, key=key, defaultValue=default)
+            except TypeError:
+                return Dictionary.ValueAtKey(d, key, default)
             except Exception:
                 return default
 
-        def as_hex(value, default="black"):
-            return Plotly._color_to_hex(value, Plotly._color_to_hex(default, "black"))
-
-        observed_groups = []
-        if groupKey is not None:
-            for d in dictionaries:
-                value = Plotly._dictionary_value(d, groupKey, None)
-                if value is not None and value not in observed_groups:
-                    observed_groups.append(value)
-        domain = groups if groups else observed_groups
-        numeric_domain = []
-        numeric = bool(domain)
-        for item in domain:
+        def _float(value, default):
             try:
-                numeric_domain.append(float(item))
+                return float(value)
             except Exception:
-                numeric = False
-                break
-
-        def group_color(value, default):
-            if value is None:
                 return default
-            if numeric:
+
+        def _hex(value, default="black"):
+            try:
+                return Color.AnyToHex(value)
+            except Exception:
                 try:
-                    number = float(value)
-                    lo = float(minGroup) if minGroup is not None else min(numeric_domain)
-                    hi = float(maxGroup) if maxGroup is not None else max(numeric_domain)
-                    if hi < lo:
-                        lo, hi = hi, lo
-                    if abs(hi - lo) <= 1.0e-15:
-                        mapped = Color.ByValueInRange(0.5, minValue=0.0, maxValue=1.0, colorScale=colorScale)
-                    else:
-                        mapped = Color.ByValueInRange(max(lo, min(hi, number)), minValue=lo, maxValue=hi, colorScale=colorScale)
-                    return as_hex(mapped, default)
+                    return Color.AnyToHex(default)
                 except Exception:
                     return default
-            categorical = domain
-            if categorical and value in categorical:
-                index = categorical.index(value)
-                hi = max(len(categorical) - 1, 1)
-                return as_hex(Color.ByValueInRange(index, minValue=0, maxValue=hi, colorScale=colorScale), default)
+
+        def _group_color(value, default):
+            if value is None:
+                return default
+            try:
+                numeric_value = float(value)
+                numeric_groups = []
+                for g in groups:
+                    try:
+                        numeric_groups.append(float(g))
+                    except Exception:
+                        pass
+                mn = float(minGroup) if minGroup is not None else (min(numeric_groups) if numeric_groups else 0.0)
+                mx = float(maxGroup) if maxGroup is not None else (max(numeric_groups) if numeric_groups else 1.0)
+                numeric_value = max(mn, min(mx, numeric_value))
+                return _hex(Color.ByValueInRange(numeric_value, minValue=mn, maxValue=mx, colorScale=colorScale), default)
+            except Exception:
+                pass
+            if groups and value in groups:
+                mn = 0 if minGroup is None else minGroup
+                mx = max(len(groups) - 1, 1) if maxGroup is None else maxGroup
+                return _hex(Color.ByValueInRange(groups.index(value), minValue=mn, maxValue=mx, colorScale=colorScale), default)
             return default
 
         x, y, z = [], [], []
-        sizes, labels, hovertexts, colors = [], [], [], []
-        border_colors, border_sizes, border_widths = [], [], []
-        default_color = as_hex(color)
-        default_border = as_hex(borderColor)
-        default_size = max(as_float(size, 1.1), 0.1)
-        default_border_width = max(as_float(borderWidth, 0.0), 0.0)
-        digits = len(str(max(1, len(vertices))))
-        exclude = [colorKey, sizeKey, borderColorKey, borderWidthKey, groupKey]
+        sizes, labels, colors, hovers = [], [], [], []
+        border_colors, border_sizes = [], []
+        default_color = _hex(color)
+        default_border_color = _hex(borderColor)
+        default_size = max(_float(size, 1.1), 0.1)
+        default_border_width = max(_float(borderWidth, 0), 0)
+        n = len(str(len(vertices)))
 
-        for index, vertex in enumerate(vertices):
+        for i, v in enumerate(vertices):
             try:
-                point = [float(vertex[0]), float(vertex[1]), float(vertex[2])]
+                x.append(v[0]); y.append(v[1]); z.append(v[2])
             except Exception:
                 continue
-            d = dictionaries[index] if index < len(dictionaries) else None
-            fallback = "Vertex " + str(index + 1).zfill(digits)
-            label_value = Plotly._dictionary_value(d, labelKey, None) if labelKey else None
-            label = fallback if label_value in (None, "") else str(label_value)
-            hover = Plotly._format_hover(d, label=label, fallback=fallback, labelKey=labelKey, excludeKeys=exclude)
-
-            this_size = max(as_float(Plotly._dictionary_value(d, sizeKey, default_size), default_size), 0.1) if sizeKey else default_size
-            this_color = as_hex(Plotly._dictionary_value(d, colorKey, default_color), default_color) if colorKey else default_color
+            d = dictionaries[i] if i < len(dictionaries) else None
+            if labelKey:
+                label = str(_value(d, labelKey, ""))
+            else:
+                label = ""
+            this_size = max(_float(_value(d, sizeKey, default_size), default_size), 0.1)
+            this_color = _hex(_value(d, colorKey, default_color), default_color) if colorKey else default_color
             if groupKey is not None:
-                this_color = group_color(Plotly._dictionary_value(d, groupKey, None), this_color)
-            this_border = as_hex(Plotly._dictionary_value(d, borderColorKey, default_border), default_border) if borderColorKey else default_border
-            this_border_width = max(as_float(Plotly._dictionary_value(d, borderWidthKey, default_border_width), default_border_width), 0.0) if borderWidthKey else default_border_width
-
-            x.append(point[0]); y.append(point[1]); z.append(point[2])
-            labels.append(label); hovertexts.append(hover); sizes.append(this_size); colors.append(this_color)
-            border_colors.append(this_border); border_widths.append(this_border_width)
-            border_sizes.append(this_size + this_border_width * 2.0 if this_border_width > 0 else 0.0)
+                this_color = _group_color(_value(d, groupKey, None), this_color)
+            this_border_color = _hex(_value(d, borderColorKey, default_border_color), default_border_color) if borderColorKey else default_border_color
+            this_border_width = max(_float(_value(d, borderWidthKey, default_border_width), default_border_width), 0)
+            labels.append(label)
+            hovers.append(Plotly._InfoText(d, infoKey, f"{legendLabel + ': ' if legendLabel in ('Apertures', 'Contents') else ''}Vertex {i+1}", labelKey) if showInfo else "")
+            sizes.append(this_size)
+            colors.append(this_color)
+            border_colors.append(this_border_color)
+            border_sizes.append(this_size + this_border_width * 2 if this_border_width > 0 else 0)
 
         if not x:
             return []
 
+        mode = "markers+text" if showVertexLabel else "markers"
         traces = []
-        if any(w > 0 for w in border_widths):
+        if borderWidth > 0 or borderWidthKey:
             traces.append(go.Scatter3d(
-                x=x, y=y, z=z, mode="markers",
+                x=x, y=y, z=z,
+                name=legendLabel,
+                showlegend=False,
                 marker=dict(color=border_colors, size=border_sizes, symbol="circle", opacity=1, line=dict(width=0), sizemode="diameter"),
-                name=legendLabel, showlegend=False, hoverinfo="skip",
-                legendgroup=str(legendGroup), legendrank=legendRank,
+                mode="markers",
+                hoverinfo="skip",
+                legendgroup=str(legendGroup),
+                legendrank=legendRank,
             ))
 
         traces.append(go.Scatter3d(
             x=x, y=y, z=z,
-            mode="markers+text" if showVertexLabel else "markers",
+            name=legendLabel,
+            showlegend=showLegend,
             marker=dict(color=colors, size=sizes, symbol="circle", opacity=1, line=dict(width=0), sizemode="diameter"),
-            name=legendLabel, showlegend=bool(showLegend),
-            legendgroup=str(legendGroup), legendrank=legendRank,
+            mode=mode,
+            customdata=labels,
+            legendgroup=str(legendGroup),
+            legendrank=legendRank,
             text=labels if showVertexLabel else None,
-            textfont=dict(size=max(1, int(vertexLabelFontSize))),
-            hovertext=hovertexts,
-            hovertemplate="%{hovertext}<extra></extra>",
-            hoverlabel=dict(align="left", namelength=-1),
+            textfont=dict(size=vertexLabelFontSize),
+            hoverinfo="text" if showInfo else "skip",
+            hovertext=hovers if showInfo else None,
+            hovertemplate="%{hovertext}<extra></extra>" if showInfo else None,
         ))
         return traces
 
@@ -2208,295 +2090,342 @@ class Plotly:
                  arrowSize=0.1, arrowSizeKey=None, labelKey=None,
                  showEdgeLabel=False, groupKey=None, minGroup=None, maxGroup=None,
                  groups=None, legendLabel="Topology Edges", legendGroup=2,
-                 legendRank=2, showLegend=True, colorScale="Viridis"):
-        """Creates Plotly line traces from indexed straight or sampled curved edges."""
+                 legendRank=2, showLegend=True, colorScale="Viridis", showInfo=True, infoKey=None):
+        """
+        Creates efficient Plotly Scatter3d traces for topology or graph edges.
+
+        Edges are grouped by visual style (colour, width, dash state, and arrow
+        size) so large graphs are drawn with far fewer traces. This greatly
+        improves browser-side rendering speed compared with one trace per edge.
+
+        Parameters are intentionally compatible with the legacy implementation.
+        """
         import math
         from topologicpy.Color import Color
+        from topologicpy.Dictionary import Dictionary
 
         if vertices is None or edges is None:
             return []
         groups = list(groups) if groups is not None else []
         dictionaries = list(dictionaries) if dictionaries is not None else []
 
-        def as_float(value, default):
+        def _value(d, key, default=None):
+            if key is None or not d:
+                return default
             try:
-                number = float(value)
-                return number if math.isfinite(number) else default
+                return Dictionary.ValueAtKey(d, key=key, defaultValue=default)
+            except TypeError:
+                return Dictionary.ValueAtKey(d, key, default)
             except Exception:
                 return default
 
-        def as_bool(value, default=False):
+        def _float(value, default):
+            try:
+                return float(value)
+            except Exception:
+                return default
+
+        def _bool(value, default=False):
             if isinstance(value, bool):
                 return value
             if isinstance(value, (int, float)):
                 return bool(value)
             if isinstance(value, str):
-                return value.strip().lower() in ("true", "1", "yes", "y", "t", "on")
+                return value.strip().lower() in ("true", "1", "yes", "y", "t")
             return default
 
-        def as_hex(value, default="black"):
-            return Plotly._color_to_hex(value, Plotly._color_to_hex(default, "black"))
-
-        observed_groups = []
-        if groupKey is not None:
-            for d in dictionaries:
-                value = Plotly._dictionary_value(d, groupKey, None)
-                if value is not None and value not in observed_groups:
-                    observed_groups.append(value)
-        domain = groups if groups else observed_groups
-        numeric_domain = []
-        numeric = bool(domain)
-        for item in domain:
+        def _hex(value, default="black"):
             try:
-                numeric_domain.append(float(item))
+                return Color.AnyToHex(value)
             except Exception:
-                numeric = False
-                break
-
-        def group_color(value, default):
-            if value is None:
-                return default
-            if numeric:
                 try:
-                    number = float(value)
-                    lo = float(minGroup) if minGroup is not None else min(numeric_domain)
-                    hi = float(maxGroup) if maxGroup is not None else max(numeric_domain)
-                    if hi < lo:
-                        lo, hi = hi, lo
-                    if abs(hi - lo) <= 1.0e-15:
-                        mapped = Color.ByValueInRange(0.5, minValue=0.0, maxValue=1.0, colorScale=colorScale)
-                    else:
-                        mapped = Color.ByValueInRange(max(lo, min(hi, number)), minValue=lo, maxValue=hi, colorScale=colorScale)
-                    return as_hex(mapped, default)
+                    return Color.AnyToHex(default)
                 except Exception:
                     return default
-            if domain and value in domain:
-                index = domain.index(value)
-                hi = max(len(domain)-1, 1)
-                return as_hex(Color.ByValueInRange(index, minValue=0, maxValue=hi, colorScale=colorScale), default)
+
+        def _group_color(value, default):
+            if value is None:
+                return default
+            try:
+                numeric_value = float(value)
+                numeric_groups = []
+                for item in groups:
+                    try:
+                        numeric_groups.append(float(item))
+                    except Exception:
+                        pass
+                mn = float(minGroup) if minGroup is not None else (min(numeric_groups) if numeric_groups else 0.0)
+                mx = float(maxGroup) if maxGroup is not None else (max(numeric_groups) if numeric_groups else 1.0)
+                numeric_value = max(mn, min(mx, numeric_value))
+                return _hex(Color.ByValueInRange(numeric_value, minValue=mn, maxValue=mx, colorScale=colorScale), default)
+            except Exception:
+                pass
+            if groups and value in groups:
+                mn = 0 if minGroup is None else minGroup
+                mx = max(len(groups) - 1, 1) if maxGroup is None else maxGroup
+                return _hex(Color.ByValueInRange(groups.index(value), minValue=mn, maxValue=mx, colorScale=colorScale), default)
             return default
 
-        def direction(points):
-            for a, b in zip(reversed(points[:-1]), reversed(points[1:])):
-                u, v, w = b[0]-a[0], b[1]-a[1], b[2]-a[2]
-                length = math.sqrt(u*u + v*v + w*w)
-                if length > 1.0e-12:
-                    return (u/length, v/length, w/length)
-            return None
+        def _dash_xyz(points):
+            x, y, z = [], [], []
+            for a, b in zip(points[:-1], points[1:]):
+                x.extend([a[0], b[0], None])
+                y.extend([a[1], b[1], None])
+                z.extend([a[2], b[2], None])
+            return x, y, z
 
-        buckets, arrow_buckets = {}, {}
-        label_x, label_y, label_z, label_text, label_hover = [], [], [], [], []
-        default_color = as_hex(color)
-        digits = len(str(max(1, len(edges))))
-        exclude = [colorKey, widthKey, dashKey, arrowSizeKey, groupKey]
+        def _unit(a, b):
+            u = b[0] - a[0]
+            v = b[1] - a[1]
+            w = b[2] - a[2]
+            length = math.sqrt(u*u + v*v + w*w)
+            if length <= 1e-12:
+                return None
+            return (u / length, v / length, w / length)
 
+        trace_buckets = {}
+        arrow_buckets = {}
+        label_x, label_y, label_z, label_text = [], [], [], []
+
+        default_color = _hex(color)
         for index, edge in enumerate(edges):
-            if not isinstance(edge, (list, tuple)) or len(edge) < 2:
-                continue
-            points = []
-            for vertex_index in edge:
-                try:
-                    p = vertices[int(vertex_index)]
-                    p = [float(p[0]), float(p[1]), float(p[2])]
-                except Exception:
-                    continue
-                if not points or p != points[-1]:
-                    points.append(p)
-            if len(points) < 2:
+            try:
+                sv = vertices[edge[0]]
+                ev = vertices[edge[1]]
+            except Exception:
                 continue
 
             d = dictionaries[index] if index < len(dictionaries) else None
-            fallback = "Edge " + str(index + 1).zfill(digits)
-            label_value = Plotly._dictionary_value(d, labelKey, None) if labelKey else None
-            label = fallback if label_value in (None, "") else str(label_value)
-            hover = Plotly._format_hover(d, label=label, fallback=fallback, labelKey=labelKey, excludeKeys=exclude)
-
-            this_color = as_hex(Plotly._dictionary_value(d, colorKey, default_color), default_color) if colorKey else default_color
+            this_color = _hex(_value(d, colorKey, default_color), default_color) if colorKey else default_color
             if groupKey is not None:
-                this_color = group_color(Plotly._dictionary_value(d, groupKey, None), this_color)
-            this_width = max(0.1, as_float(Plotly._dictionary_value(d, widthKey, width), width) if widthKey else as_float(width, 1.0))
-            this_dash = as_bool(Plotly._dictionary_value(d, dashKey, dash), dash) if dashKey else bool(dash)
-            this_arrow_size = max(0.0, as_float(Plotly._dictionary_value(d, arrowSizeKey, arrowSize), arrowSize) if arrowSizeKey else as_float(arrowSize, 0.1))
+                this_color = _group_color(_value(d, groupKey, None), this_color)
+            this_width = _float(_value(d, widthKey, width), width) if widthKey else _float(width, 1.0)
+            this_dash = _bool(_value(d, dashKey, dash), dash) if dashKey else bool(dash)
+            this_arrow_size = _float(_value(d, arrowSizeKey, arrowSize), arrowSize) if arrowSizeKey else _float(arrowSize, 0.1)
 
             key = (this_color, this_width, this_dash)
-            bucket = buckets.setdefault(key, {"x": [], "y": [], "z": [], "hover": []})
-            bucket["x"].extend([p[0] for p in points] + [None])
-            bucket["y"].extend([p[1] for p in points] + [None])
-            bucket["z"].extend([p[2] for p in points] + [None])
-            bucket["hover"].extend([hover] * len(points) + [None])
+            bucket = trace_buckets.setdefault(key, {"x": [], "y": [], "z": [], "text": []})
+            # Scatter3d line hover is point-based. Add intermediate points
+            # along the rendered edge, without adding any topology vertices.
+            fractions = (0, .25, .5, .75, 1) if showInfo else (0, 1)
+            for axis, k in enumerate(("x", "y", "z")):
+                bucket[k].extend([sv[axis]+(ev[axis]-sv[axis])*f for f in fractions]+[None])
+            edge_label = str(_value(d, labelKey, "")) if labelKey else ""
+            hover = Plotly._InfoText(d, infoKey, f"{legendLabel + ': ' if legendLabel in ('Apertures', 'Contents') else ''}Edge {index+1}", labelKey) if showInfo else ""
+            bucket["text"].extend([hover]*len(fractions)+[None])
 
-            midpoint = Plotly._polyline_midpoint(points)
-            if showEdgeLabel and midpoint is not None:
-                label_x.append(midpoint[0]); label_y.append(midpoint[1]); label_z.append(midpoint[2])
-                label_text.append(label); label_hover.append(hover)
+            if showEdgeLabel and edge_label:
+                label_x.append((sv[0] + ev[0]) * 0.5)
+                label_y.append((sv[1] + ev[1]) * 0.5)
+                label_z.append((sv[2] + ev[2]) * 0.5)
+                label_text.append(edge_label)
 
-            if directed and this_arrow_size > 0:
-                vector = direction(points)
-                if vector is not None:
-                    end = points[-1]
+            if directed:
+                direction = _unit(sv, ev)
+                if direction:
                     akey = (this_color, this_arrow_size)
                     ab = arrow_buckets.setdefault(akey, {"x": [], "y": [], "z": [], "u": [], "v": [], "w": []})
-                    ab["x"].append(end[0]); ab["y"].append(end[1]); ab["z"].append(end[2])
-                    ab["u"].append(vector[0]); ab["v"].append(vector[1]); ab["w"].append(vector[2])
+                    ab["x"].append(ev[0]); ab["y"].append(ev[1]); ab["z"].append(ev[2])
+                    ab["u"].append(direction[0]); ab["v"].append(direction[1]); ab["w"].append(direction[2])
 
         traces = []
-        first = True
-        for (this_color, this_width, this_dash), bucket in buckets.items():
+        first_trace = True
+        for (this_color, this_width, this_dash), bucket in trace_buckets.items():
+            line = dict(color=this_color, width=this_width)
+            # Scatter3d does not reliably support line.dash across Plotly
+            # versions, so dashed lines are represented as dotted markers plus
+            # line segments where possible.
+            mode = "lines+markers" if this_dash else "lines"
+            marker = dict(size=max(1, this_width * 0.25), color=this_color) if this_dash else None
             traces.append(go.Scatter3d(
                 x=bucket["x"], y=bucket["y"], z=bucket["z"],
-                mode="lines+markers" if this_dash else "lines",
-                line=dict(color=this_color, width=this_width, dash="dash" if this_dash else "solid"),
-                marker=dict(
-                    color=this_color,
-                    size=max(1.0, float(this_width)),
-                    opacity=1 if this_dash else 0,
-                ),
-                name=legendLabel, showlegend=bool(showLegend and first),
-                legendgroup=str(legendGroup), legendrank=legendRank,
-                hovertext=bucket["hover"], hovertemplate="%{hovertext}<extra></extra>",
-                hoverlabel=dict(align="left", namelength=-1), connectgaps=False,
+                mode=mode,
+                line=line,
+                marker=marker,
+                name=legendLabel,
+                showlegend=bool(showLegend and first_trace),
+                legendgroup=str(legendGroup),
+                legendrank=legendRank,
+                hoverinfo="text" if showInfo else "skip",
+                hovertext=bucket["text"] if showInfo else None,
+                hovertemplate="%{hovertext}<extra></extra>" if showInfo else None,
             ))
-            first = False
+            first_trace = False
 
         if showEdgeLabel and label_text:
             traces.append(go.Scatter3d(
-                x=label_x, y=label_y, z=label_z, mode="text", text=label_text,
-                textfont=dict(size=10), hovertext=label_hover,
-                hovertemplate="%{hovertext}<extra></extra>", hoverlabel=dict(align="left", namelength=-1),
+                x=label_x, y=label_y, z=label_z,
+                mode="text",
+                text=label_text,
                 showlegend=False,
+                hoverinfo="skip",
             ))
 
         for (this_color, this_arrow_size), bucket in arrow_buckets.items():
             traces.append(go.Cone(
                 x=bucket["x"], y=bucket["y"], z=bucket["z"],
                 u=bucket["u"], v=bucket["v"], w=bucket["w"],
-                sizemode="absolute", sizeref=this_arrow_size, anchor="tip",
-                showscale=False, colorscale=[[0, this_color], [1, this_color]],
-                showlegend=False, hoverinfo="skip",
+                sizemode="absolute",
+                sizeref=this_arrow_size,
+                anchor="tip",
+                showscale=False,
+                colorscale=[[0, this_color], [1, this_color]],
+                showlegend=False,
+                hoverinfo="skip",
             ))
+
         return traces
 
     @staticmethod
     def DataByTopology(topology,
-                       showVertices=True,
-                       vertexSize=2.8,
-                       vertexSizeKey=None,
-                       vertexColor="black",
-                       vertexColorKey=None,
-                       vertexLabelKey=None,
-                       vertexBorderColor="black",
-                       vertexBorderWidth=0,
-                       vertexBorderColorKey=None,
-                       vertexBorderWidthKey=None,
-                       showVertexLabel=False,
-                       vertexLabelFontSize=5,
-                       vertexGroupKey=None,
-                       vertexGroups=None,
-                       vertexMinGroup=None,
-                       vertexMaxGroup=None,
-                       showVertexLegend=False,
-                       vertexLegendLabel="Topology Vertices",
-                       vertexLegendRank=1,
-                       vertexLegendGroup=1,
-                       directed=False,
-                       arrowSize=0.1,
-                       arrowSizeKey=None,
-                       showEdges=True,
-                       edgeWidth=1,
-                       edgeWidthKey=None,
-                       edgeColor="black",
-                       edgeColorKey=None,
-                       edgeDash=False,
-                       edgeDashKey=None,
-                       edgeLabelKey=None,
-                       showEdgeLabel=False,
-                       edgeGroupKey=None,
-                       edgeGroups=None,
-                       edgeMinGroup=None,
-                       edgeMaxGroup=None,
-                       showEdgeLegend=False,
-                       edgeLegendLabel="Topology Edges",
-                       edgeLegendRank=2,
-                       edgeLegendGroup=2,
-                       showFaces=True,
-                       faceOpacity=0.5,
-                       faceOpacityKey=None,
-                       faceColor="#FAFAFA",
-                       faceColorKey=None,
-                       faceLabelKey=None,
-                       faceGroupKey=None,
-                       faceGroups=None,
-                       faceMinGroup=None,
-                       faceMaxGroup=None,
-                       showFaceLegend=False,
-                       faceLegendLabel="Topology Faces",
-                       faceLegendRank=3,
-                       faceLegendGroup=3,
-                       intensityKey=None,
-                       intensities=None,
-                       material="default",
-                       materialKey=None,
-                       flatShading=False,
-                       ambient=None,
-                       ambientKey=None,
-                       diffuse=None,
-                       diffuseKey=None,
-                       specular=None,
-                       specularKey=None,
-                       roughness=None,
-                       roughnessKey=None,
-                       colorScale="viridis",
-                       mantissa=6,
-                       tolerance=0.0001,
-                       silent=False):
-        """Creates Plotly data from a Topologic topology.
+                    showVertices=True,
+                    vertexSize=2.8,
+                    vertexSizeKey=None,
+                    vertexColor="black",
+                    vertexColorKey=None,
+                    vertexLabelKey=None,
+                    vertexBorderColor: str = "black",
+                    vertexBorderWidth: float = 0,
+                    vertexBorderColorKey: str = None,
+                    vertexBorderWidthKey: float = None,
+                    showVertexLabel=False,
+                    vertexLabelFontSize=5,
+                    vertexGroupKey=None,
+                    vertexGroups=[],
+                    vertexMinGroup=None,
+                    vertexMaxGroup=None,
+                    showVertexLegend=False,
+                    vertexLegendLabel="Topology Vertices",
+                    vertexLegendRank=1,
+                    vertexLegendGroup=1,
+                    directed=False,
+                    arrowSize=0.1,
+                    arrowSizeKey=None,
+                    showEdges=True,
+                    edgeWidth=1,
+                    edgeWidthKey=None,
+                    edgeColor="black",
+                    edgeColorKey=None,
+                    edgeDash=False,
+                    edgeDashKey=None,
+                    edgeLabelKey=None,
+                    showEdgeLabel=False,
+                    edgeGroupKey=None,
+                    edgeGroups=[],
+                    edgeMinGroup=None,
+                    edgeMaxGroup=None,
+                    showEdgeLegend=False,
+                    edgeLegendLabel="Topology Edges",
+                    edgeLegendRank=2,
+                    edgeLegendGroup=2,
+                    showFaces=True,
+                    faceOpacity=0.5,
+                    faceOpacityKey=None,
+                    faceColor="#FAFAFA",
+                    faceColorKey=None,
+                    faceLabelKey=None,
+                    faceGroupKey=None,
+                    faceGroups=[],
+                    faceMinGroup=None,
+                    faceMaxGroup=None,
+                    showFaceLegend=False,
+                    faceLegendLabel="Topology Faces",
+                    faceLegendRank=3,
+                    faceLegendGroup=3,
+                    intensityKey=None,
+                    intensities=[],
+                    material="default",
+                    materialKey=None,
+                    flatShading=True,
+                    ambient=None,
+                    ambientKey=None,
+                    diffuse=None,
+                    diffuseKey=None,
+                    specular=None,
+                    specularKey=None,
+                    roughness=None,
+                    roughnessKey=None,
+                    colorScale="viridis",
+                    mantissa=6,
+                    tolerance=0.0001,
+                    silent=False,
+                    showFaceInfo=True, faceInfoKey=None,
+             showEdgeInfo=True, edgeInfoKey=None,
+             showVertexInfo=True, vertexInfoKey=None,
+             showApertures=False, showContents=False):
+        """Creates Plotly vertex, edge, and face data from a Topologic topology.
 
-        Curved edges are sampled for display and faces are tessellated from their
-        actual geometry. Visual dictionary keys are resolved on each source
-        sub-topology, with the root topology dictionary acting only as a fallback.
+        Parameters
+        ----------
+        showFaceInfo, showEdgeInfo, showVertexInfo : bool, optional
+            Enable hover information independently of permanent labels and
+            geometry visibility. Default is True for each.
+        faceInfoKey, edgeInfoKey, vertexInfoKey : str or list of str, optional
+            One dictionary key, multiple keys, or "*" for all keys. None
+            uses the corresponding LabelKey when provided, otherwise the
+            original entity's display index. Missing values are omitted.
+        showApertures, showContents : bool, optional
+            Display tagged apertures and non-aperture contents independently
+            on the root and all its subtopologies. Both default to False.
+            Attachments use their own geometry dimension and color/opacity
+            dictionaries (cyan for apertures, orange for other contents).
         """
-        import math
-        from topologicpy.Color import Color
+
+        from topologicpy.Vertex import Vertex
+        from topologicpy.Edge import Edge
+        from topologicpy.Face import Face
+        from topologicpy.Wire import Wire
         from topologicpy.Topology import Topology
+        from topologicpy.Dictionary import Dictionary
+        from topologicpy.Color import Color
+
+        try:
+            import plotly.graph_objects as go
+        except Exception:
+            try:
+                from plotly import graph_objects as go
+            except Exception:
+                if not silent:
+                    print("Plotly.DataByTopology - Error: Could not import plotly.graph_objects. Returning None.")
+                return None
 
         if not Topology.IsInstance(topology, "Topology"):
             if not silent:
                 print("Plotly.DataByTopology - Error: The input is not a valid topology. Returning None.")
             return None
-        if not Plotly._plotly_available(silent=silent):
-            return None
 
-        vertexGroups = list(vertexGroups) if vertexGroups is not None else []
-        edgeGroups = list(edgeGroups) if edgeGroups is not None else []
-        faceGroups = list(faceGroups) if faceGroups is not None else []
-        intensities = list(intensities) if intensities is not None else []
-        curve_samples = 32
-        face_quality = "medium"
+        if not isinstance(colorScale, str):
+            colorScale = "viridis"
 
-        try:
-            tolerance = max(abs(float(tolerance)), 1.0e-12)
-        except Exception:
-            tolerance = 0.0001
+        materials = {
+            "chalk": (1.0, 0.4, 0.0, 1.0),
+            "concrete": (0.85, 0.75, 0.05, 0.9),
+            "eggshell": (0.65, 0.85, 0.25, 0.45),
+            "glossy": (0.5, 0.9, 0.6, 0.1),
+            "matte": (0.9, 0.7, 0.0, 1.0),
+            "metallic": (0.3, 0.8, 0.9, 0.2),
+            "plastic": (0.6, 0.9, 0.2, 0.4),
+            "default": (None, None, None, None),
+        }
 
-        def get(kind):
-            singular = {"Vertices": "Vertex", "Edges": "Edge", "Faces": "Face"}.get(kind, kind[:-1] if kind.endswith("s") else kind)
-            if Topology.IsInstance(topology, singular):
-                return [topology]
-            method = getattr(Topology, kind, None)
-            if method is None:
-                return []
+        def dvalue(d, key, default=None):
+            if d is None or key is None:
+                return default
+            if isinstance(d, dict):
+                v = d.get(key, default)
+                return default if v is None else v
             try:
-                result = method(topology, silent=True)
+                v = Dictionary.ValueAtKey(d, key=key, defaultValue=default)
             except TypeError:
                 try:
-                    result = method(topology)
+                    v = Dictionary.ValueAtKey(d, key)
                 except Exception:
-                    result = []
+                    return default
             except Exception:
-                result = []
-            return result if isinstance(result, list) else []
+                return default
+            return default if v is None else v
 
-        def dictionary(tp):
+        def tdict(tp):
             try:
                 return Topology.Dictionary(tp, silent=True)
             except TypeError:
@@ -2507,260 +2436,2518 @@ class Plotly:
             except Exception:
                 return None
 
-        def finite_number(value, default=None, lo=None, hi=None):
+        def vcoord(v):
             try:
-                number = float(value)
-                if not math.isfinite(number):
-                    return default
-                if lo is not None:
-                    number = max(float(lo), number)
-                if hi is not None:
-                    number = min(float(hi), number)
-                return number
-            except Exception:
-                return default
-
-        root_dictionary = dictionary(topology)
-        data = []
-
-        if showVertices:
-            vertex_coordinates, vertex_dictionaries = [], []
-            for vertex in get("Vertices"):
-                point = Plotly._vertex_coordinates(vertex, mantissa=mantissa)
-                if point is None:
-                    continue
-                vertex_coordinates.append(point)
-                vertex_dictionaries.append(dictionary(vertex))
-            data.extend(Plotly.vertexData(
-                vertex_coordinates, dictionaries=vertex_dictionaries,
-                color=vertexColor, colorKey=vertexColorKey,
-                size=vertexSize, sizeKey=vertexSizeKey,
-                borderColor=vertexBorderColor, borderWidth=vertexBorderWidth,
-                borderColorKey=vertexBorderColorKey, borderWidthKey=vertexBorderWidthKey,
-                labelKey=vertexLabelKey, showVertexLabel=showVertexLabel,
-                vertexLabelFontSize=vertexLabelFontSize,
-                groupKey=vertexGroupKey, minGroup=vertexMinGroup, maxGroup=vertexMaxGroup,
-                groups=vertexGroups, legendLabel=vertexLegendLabel,
-                legendGroup=vertexLegendGroup, legendRank=vertexLegendRank,
-                showLegend=showVertexLegend, colorScale=colorScale,
-            ))
-
-        if showEdges:
-            render_vertices, render_edges, edge_dictionaries = [], [], []
-            for edge in get("Edges"):
-                points = Plotly._edge_render_points(edge, samples=curve_samples, mantissa=mantissa, tolerance=tolerance)
-                if len(points) < 2:
-                    continue
-                base = len(render_vertices)
-                render_vertices.extend(points)
-                render_edges.append(list(range(base, base + len(points))))
-                edge_dictionaries.append(dictionary(edge))
-            data.extend(Plotly.edgeData(
-                render_vertices, render_edges, dictionaries=edge_dictionaries,
-                color=edgeColor, colorKey=edgeColorKey,
-                width=edgeWidth, widthKey=edgeWidthKey,
-                dash=edgeDash, dashKey=edgeDashKey,
-                directed=directed, arrowSize=arrowSize, arrowSizeKey=arrowSizeKey,
-                labelKey=edgeLabelKey, showEdgeLabel=showEdgeLabel,
-                groupKey=edgeGroupKey, minGroup=edgeMinGroup, maxGroup=edgeMaxGroup,
-                groups=edgeGroups, legendLabel=edgeLegendLabel,
-                legendGroup=edgeLegendGroup, legendRank=edgeLegendRank,
-                showLegend=showEdgeLegend, colorScale=colorScale,
-            ))
-
-        if not showFaces:
-            return data
-
-        source_faces = get("Faces")
-        if not source_faces:
-            return data
-        face_dicts = [dictionary(face) for face in source_faces]
-
-        source_intensity_samples = []
-        if intensityKey is not None:
-            for vertex in get("Vertices"):
-                point = Plotly._vertex_coordinates(vertex, mantissa=mantissa)
-                value = finite_number(Plotly._dictionary_value(dictionary(vertex), intensityKey, None), None)
-                if point is not None and value is not None:
-                    source_intensity_samples.append((point, value))
-
-        observed_groups = []
-        if faceGroupKey is not None:
-            for d in face_dicts:
-                value = Plotly._dictionary_value(d, faceGroupKey, None)
-                if value is not None and value not in observed_groups:
-                    observed_groups.append(value)
-        group_domain = faceGroups if faceGroups else observed_groups
-        numeric_domain = []
-        numeric_groups = bool(group_domain)
-        for value in group_domain:
-            try:
-                numeric_domain.append(float(value))
-            except Exception:
-                numeric_groups = False
-                break
-
-        try:
-            default_face_color = Color.AnyToHex(faceColor)
-        except Exception:
-            default_face_color = "#FAFAFA"
-
-        def group_color(group, default):
-            if group is None:
-                return default
-            try:
-                if numeric_groups:
-                    value = float(group)
-                    lo = float(faceMinGroup) if faceMinGroup is not None else min(numeric_domain)
-                    hi = float(faceMaxGroup) if faceMaxGroup is not None else max(numeric_domain)
-                    if hi < lo:
-                        lo, hi = hi, lo
-                    if abs(hi - lo) <= 1.0e-15:
-                        mapped = Color.ByValueInRange(0.5, minValue=0.0, maxValue=1.0, colorScale=colorScale)
-                    else:
-                        mapped = Color.ByValueInRange(max(lo, min(hi, value)), minValue=lo, maxValue=hi, colorScale=colorScale)
-                    return Plotly._color_to_hex(mapped, default)
-                if group_domain and group in group_domain:
-                    index = group_domain.index(group)
-                    mapped = Color.ByValueInRange(index, minValue=0, maxValue=max(1, len(group_domain)-1), colorScale=colorScale)
-                    return Plotly._color_to_hex(mapped, default)
+                c = Vertex.Coordinates(v, mantissa=mantissa)
+                if isinstance(c, (list, tuple)) and len(c) >= 3:
+                    k = (float(c[0]), float(c[1]), float(c[2]))
+                    return [k[0], k[1], k[2]], k
             except Exception:
                 pass
-            return default
+            try:
+                k = (float(Vertex.X(v, mantissa=mantissa)),
+                     float(Vertex.Y(v, mantissa=mantissa)),
+                     float(Vertex.Z(v, mantissa=mantissa)))
+                return [k[0], k[1], k[2]], k
+            except Exception:
+                return None, None
 
-        def inherited_value(face_dictionary, key, fallback):
-            if key is None:
-                return fallback
-            value = Plotly._dictionary_value(face_dictionary, key, None)
-            if value is None:
-                value = Plotly._dictionary_value(root_dictionary, key, None)
-            return fallback if value is None else value
-
-        presets = {
-            "chalk": (1.0, 0.4, 0.0, 1.0),
-            "concrete": (0.85, 0.75, 0.05, 0.9),
-            "eggshell": (0.65, 0.85, 0.25, 0.45),
-            "glossy": (0.5, 0.9, 0.6, 0.1),
-            "matte": (0.9, 0.7, 0.0, 1.0),
-            "metallic": (0.3, 0.8, 0.9, 0.2),
-            "plastic": (0.6, 0.9, 0.2, 0.4),
-        }
-
-        def face_style(face_dictionary):
-            this_color = default_face_color
-            if faceColorKey is not None:
-                candidate = inherited_value(face_dictionary, faceColorKey, None)
-                if candidate is not None:
-                    try:
-                        this_color = Plotly._color_to_hex(candidate, this_color)
-                    except Exception:
-                        pass
-            if faceGroupKey is not None:
-                this_color = group_color(Plotly._dictionary_value(face_dictionary, faceGroupKey, None), this_color)
-
-            this_opacity = finite_number(inherited_value(face_dictionary, faceOpacityKey, faceOpacity), finite_number(faceOpacity, 0.5), 0.0, 1.0)
-
-            material_name = str(inherited_value(face_dictionary, materialKey, material) or "default").lower()
-            base = presets.get(material_name)
-            lighting = {"facenormalsepsilon": 0}
-            if base is not None:
-                lighting.update(ambient=base[0], diffuse=base[1], specular=base[2], roughness=base[3])
-
-            parameters = (
-                ("ambient", ambient, ambientKey, 0.0, 1.0),
-                ("diffuse", diffuse, diffuseKey, 0.0, 1.0),
-                ("specular", specular, specularKey, 0.0, 2.0),
-                ("roughness", roughness, roughnessKey, 0.0, 1.0),
-            )
-            for name, explicit, key, lo, hi in parameters:
-                candidate = inherited_value(face_dictionary, key, explicit)
-                number = finite_number(candidate, None, lo, hi)
-                if number is not None:
-                    lighting[name] = number
-
-            lighting_key = tuple(sorted((k, float(v)) for k, v in lighting.items()))
-            return this_color, this_opacity, lighting, lighting_key
-
-        scale_values = []
-        for value in intensities:
-            number = finite_number(value, None)
-            if number is not None:
-                scale_values.append(number)
-        if not scale_values:
-            scale_values = [item[1] for item in source_intensity_samples]
-        cmin = min(scale_values) if scale_values else None
-        cmax = max(scale_values) if scale_values else None
-        if cmin is not None and cmax == cmin:
-            cmax = cmin + 1.0
-
-        buckets = {}
-        face_digits = len(str(max(1, len(source_faces))))
-        hover_exclude = [faceColorKey, faceOpacityKey, faceGroupKey, materialKey, ambientKey, diffuseKey, specularKey, roughnessKey]
-
-        for face_index, (face, face_dictionary) in enumerate(zip(source_faces, face_dicts)):
-            fallback = "Face " + str(face_index + 1).zfill(face_digits)
-            label_value = Plotly._dictionary_value(face_dictionary, faceLabelKey, None) if faceLabelKey else None
-            label = fallback if label_value in (None, "") else str(label_value)
-            hover = Plotly._format_hover(face_dictionary, label=label, fallback=fallback, labelKey=faceLabelKey, excludeKeys=hover_exclude)
-            render_mesh = Plotly._face_render_mesh(face, quality=face_quality, mantissa=mantissa, tolerance=tolerance)
-            if not render_mesh:
-                if not silent:
-                    print(f"Plotly.DataByTopology - Warning: Could not tessellate {fallback}. Skipping face.")
-                continue
-            local_vertices = render_mesh.get("vertices", [])
-            local_faces = render_mesh.get("faces", [])
-            this_color, this_opacity, lighting, lighting_key = face_style(face_dictionary)
-            bucket_key = (round(float(this_opacity), 12), lighting_key)
-            bucket = buckets.setdefault(bucket_key, {
-                "vertices": [], "faces": [], "facecolors": [], "hover": [], "intensity": [],
-                "opacity": this_opacity, "lighting": lighting,
-            })
-
-            for triangle in local_faces:
+        def get_vertices(tp):
+            if Topology.IsInstance(tp, "Vertex"):
+                return [tp]
+            try:
+                r = Topology.Vertices(tp, silent=True)
+            except TypeError:
                 try:
-                    coords = [local_vertices[int(triangle[q])] for q in range(3)]
-                    coords = [[float(p[0]), float(p[1]), float(p[2])] for p in coords]
+                    r = Topology.Vertices(tp)
                 except Exception:
+                    r = []
+            except Exception:
+                r = []
+            return r if isinstance(r, list) else []
+
+        def get_edges(tp):
+            if Topology.IsInstance(tp, "Edge"):
+                return [tp]
+            try:
+                r = Topology.Edges(tp, silent=True)
+            except TypeError:
+                try:
+                    r = Topology.Edges(tp)
+                except Exception:
+                    r = []
+            except Exception:
+                r = []
+            return r if isinstance(r, list) else []
+
+        def get_faces(tp):
+            if Topology.IsInstance(tp, "Face"):
+                return [tp]
+            try:
+                r = Topology.Faces(tp, silent=True)
+            except TypeError:
+                try:
+                    r = Topology.Faces(tp)
+                except Exception:
+                    r = []
+            except Exception:
+                r = []
+            return r if isinstance(r, list) else []
+
+        def wire_vertices(w):
+            try:
+                r = Wire.Vertices(w)
+                return r if isinstance(r, list) else []
+            except Exception:
+                return get_vertices(w)
+
+        def external_vertices(f):
+            try:
+                return wire_vertices(Face.ExternalBoundary(f))
+            except Exception:
+                return []
+
+        def boundary_loops(f):
+            loops = []
+            ev = external_vertices(f)
+            if len(ev) >= 3:
+                loops.append(ev)
+            try:
+                ib = Face.InternalBoundaries(f)
+                if isinstance(ib, list):
+                    for w in ib:
+                        vv = wire_vertices(w)
+                        if len(vv) >= 3:
+                            loops.append(vv)
+            except Exception:
+                pass
+            return loops
+
+        def edge_ends(e):
+            try:
+                a = Edge.StartVertex(e)
+                b = Edge.EndVertex(e)
+                if a is not None and b is not None:
+                    return a, b
+            except Exception:
+                pass
+            vv = get_vertices(e)
+            return (vv[0], vv[-1]) if len(vv) >= 2 else (None, None)
+
+        tol2 = tolerance * tolerance
+
+        def tri_area2(vertices, tri):
+            a, b, c = vertices[tri[0]], vertices[tri[1]], vertices[tri[2]]
+            ux, uy, uz = b[0]-a[0], b[1]-a[1], b[2]-a[2]
+            vx, vy, vz = c[0]-a[0], c[1]-a[1], c[2]-a[2]
+            cx = uy*vz - uz*vy
+            cy = uz*vx - ux*vz
+            cz = ux*vy - uy*vx
+            return cx*cx + cy*cy + cz*cz
+
+        def clean(indices):
+            out = []
+            for i in indices:
+                if i is not None and (not out or out[-1] != i):
+                    out.append(i)
+            if len(out) > 1 and out[0] == out[-1]:
+                out.pop()
+            return out
+
+        def triangulate_polygon(indices, vertices):
+            indices = clean(indices)
+            n = len(indices)
+            if n < 3:
+                return None
+            if n == 3:
+                tri = [indices[0], indices[1], indices[2]]
+                return [tri] if len(set(tri)) == 3 and tri_area2(vertices, tri) > tol2 else None
+
+            nx = ny = nz = 0.0
+            for p in range(n):
+                a = vertices[indices[p]]
+                b = vertices[indices[(p+1) % n]]
+                nx += (a[1]-b[1])*(a[2]+b[2])
+                ny += (a[2]-b[2])*(a[0]+b[0])
+                nz += (a[0]-b[0])*(a[1]+b[1])
+            if nx*nx + ny*ny + nz*nz <= 1e-24:
+                return None
+
+            if abs(nx) >= abs(ny) and abs(nx) >= abs(nz):
+                pts = [(vertices[i][1], vertices[i][2]) for i in indices]
+            elif abs(ny) >= abs(nz):
+                pts = [(vertices[i][0], vertices[i][2]) for i in indices]
+            else:
+                pts = [(vertices[i][0], vertices[i][1]) for i in indices]
+
+            area = 0.0
+            for p in range(n):
+                x1, y1 = pts[p]
+                x2, y2 = pts[(p+1) % n]
+                area += x1*y2 - x2*y1
+            if abs(area) <= 1e-18:
+                return None
+
+            sign = 1.0 if area > 0 else -1.0
+            eps = 1e-12
+
+            def cross(a, b, c):
+                return (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0])
+
+            if all(sign*cross(pts[p-1], pts[p], pts[(p+1) % n]) >= -eps for p in range(n)):
+                tris = []
+                root = indices[0]
+                for p in range(1, n-1):
+                    tri = [root, indices[p], indices[p+1]]
+                    if tri_area2(vertices, tri) > tol2:
+                        tris.append(tri)
+                return tris or None
+
+            wi = list(indices)
+            wp = list(pts)
+            tris = []
+
+            def inside(p, a, b, c):
+                c1 = ((b[0]-a[0])*(p[1]-a[1]) - (b[1]-a[1])*(p[0]-a[0]))*sign
+                c2 = ((c[0]-b[0])*(p[1]-b[1]) - (c[1]-b[1])*(p[0]-b[0]))*sign
+                c3 = ((a[0]-c[0])*(p[1]-c[1]) - (a[1]-c[1])*(p[0]-c[0]))*sign
+                return c1 >= -eps and c2 >= -eps and c3 >= -eps
+
+            guard = n*n
+            while len(wi) > 3 and guard > 0:
+                guard -= 1
+                found = False
+                m = len(wi)
+                for p in range(m):
+                    a, b, c = (p-1) % m, p, (p+1) % m
+                    if sign*cross(wp[a], wp[b], wp[c]) <= eps:
+                        continue
+                    tri = [wi[a], wi[b], wi[c]]
+                    if tri_area2(vertices, tri) <= tol2:
+                        continue
+                    if any(q not in (a, b, c) and inside(wp[q], wp[a], wp[b], wp[c]) for q in range(m)):
+                        continue
+                    tris.append(tri)
+                    del wi[b]
+                    del wp[b]
+                    found = True
+                    break
+                if not found:
+                    return None
+
+            if len(wi) == 3:
+                tri = [wi[0], wi[1], wi[2]]
+                if tri_area2(vertices, tri) > tol2:
+                    tris.append(tri)
+
+            return tris or None
+
+        def make_face_trace(vertices, faces, dictionaries, source_ids, intensities_data):
+            if not vertices or not faces:
+                return None
+
+            try:
+                base_color = Color.AnyToHex(faceColor)
+            except Exception:
+                base_color = "#FAFAFA"
+
+            use_meta = faceColorKey is not None or faceLabelKey is not None or faceGroupKey is not None
+
+            if faceGroups:
+                if isinstance(faceGroups[0], (int, float)):
+                    lo = min(faceGroups) if faceMinGroup is None else faceMinGroup
+                    hi = max(faceGroups) if faceMaxGroup is None else faceMaxGroup
+                else:
+                    lo = 0 if faceMinGroup is None else faceMinGroup
+                    hi = max(1, len(faceGroups)-1) if faceMaxGroup is None else faceMaxGroup
+            else:
+                lo = 0 if faceMinGroup is None else faceMinGroup
+                hi = 1 if faceMaxGroup is None else faceMaxGroup
+
+            ii = []
+            jj = []
+            kk = []
+            labels = []
+            colors = [] if use_meta else None
+            # Mesh3d text is per mesh vertex, not per triangle. Duplicate
+            # vertices only across source faces, keeping a single batched mesh.
+            mesh_vertices, mesh_intensities, mesh_map = [], [], {}
+            source_hover = {}
+
+            for m, f in enumerate(faces):
+                if len(f) < 3 or f[0] == f[1] or f[1] == f[2] or f[2] == f[0]:
                     continue
-                base = len(bucket["vertices"])
-                bucket["vertices"].extend(coords)
-                bucket["faces"].append([base, base + 1, base + 2])
-                bucket["facecolors"].append(this_color)
-                bucket["hover"].extend([hover, hover, hover])
 
-                if source_intensity_samples:
-                    for point in coords:
-                        nearest = min(source_intensity_samples, key=lambda item: (
-                            (point[0]-item[0][0])**2 + (point[1]-item[0][1])**2 + (point[2]-item[0][2])**2
-                        ))
-                        bucket["intensity"].append(nearest[1])
+                source_id = source_ids[m]
+                label = f"Face {source_id}"
+                fc = base_color
+                d = dictionaries[m] if dictionaries and m < len(dictionaries) else None
 
-        first = True
-        for bucket in buckets.values():
-            if not bucket["faces"]:
-                continue
-            vertices = bucket["vertices"]
-            faces = bucket["faces"]
-            intensity_values = bucket["intensity"] if source_intensity_samples else None
-            data.append(go.Mesh3d(
-                x=[p[0] for p in vertices], y=[p[1] for p in vertices], z=[p[2] for p in vertices],
-                i=[f[0] for f in faces], j=[f[1] for f in faces], k=[f[2] for f in faces],
+                if use_meta and d is not None:
+                    if faceColorKey is not None:
+                        v = dvalue(d, faceColorKey, None)
+                        if v is not None:
+                            try:
+                                fc = Color.AnyToHex(v)
+                            except Exception:
+                                pass
+
+                    if faceLabelKey is not None:
+                        v = dvalue(d, faceLabelKey, None)
+                        if v is not None:
+                            label = str(v)
+
+                    if faceGroupKey is not None:
+                        g = dvalue(d, faceGroupKey, None)
+                        if g is not None:
+                            try:
+                                if isinstance(g, (int, float)):
+                                    g = min(max(float(g), lo), hi)
+                                    fc = Color.AnyToHex(
+                                        Color.ByValueInRange(
+                                            g,
+                                            minValue=lo,
+                                            maxValue=hi,
+                                            colorScale=colorScale
+                                        )
+                                    )
+                                elif faceGroups and g in faceGroups:
+                                    gi = faceGroups.index(g)
+                                    fc = Color.AnyToHex(
+                                        Color.ByValueInRange(
+                                            gi,
+                                            minValue=lo,
+                                            maxValue=hi,
+                                            colorScale=colorScale
+                                        )
+                                    )
+                            except Exception:
+                                pass
+
+                if showFaceInfo:
+                    if source_id not in source_hover:
+                        source_hover[source_id] = Plotly._InfoText(d, faceInfoKey, f"{faceLegendLabel + ': ' if faceLegendLabel in ('Apertures', 'Contents') else ''}Face {source_id}", faceLabelKey)
+                    new_indices = []
+                    for vi in f[:3]:
+                        key = (source_id, vi)
+                        if key not in mesh_map:
+                            mesh_map[key] = len(mesh_vertices)
+                            mesh_vertices.append(vertices[vi])
+                            labels.append(source_hover[source_id])
+                            if intensities_data is not None:
+                                mesh_intensities.append(intensities_data[vi])
+                        new_indices.append(mesh_map[key])
+                    a, b, c = new_indices
+                else:
+                    a, b, c = f[:3]
+                ii.append(a); jj.append(b); kk.append(c)
+                if colors is not None:
+                    colors.append(fc)
+
+            if not ii:
+                return None
+
+            lighting = {"facenormalsepsilon": 0} if material == "default" else {
+                "ambient": ambient,
+                "diffuse": diffuse,
+                "specular": specular,
+                "roughness": roughness,
+            }
+
+            if showFaceInfo:
+                vertices = mesh_vertices
+                if intensities_data is not None:
+                    intensities_data = mesh_intensities
+            return go.Mesh3d(
+                x=[v[0] for v in vertices],
+                y=[v[1] for v in vertices],
+                z=[v[2] for v in vertices],
+                i=ii,
+                j=jj,
+                k=kk,
                 name=faceLegendLabel,
-                showlegend=bool(showFaceLegend and first),
-                legendgroup=str(faceLegendGroup), legendrank=faceLegendRank,
-                color=default_face_color,
-                facecolor=None if intensity_values is not None else bucket["facecolors"],
-                intensity=intensity_values,
-                intensitymode="vertex" if intensity_values is not None else None,
-                colorscale=Plotly.ColorScale(colorScale), cmin=cmin, cmax=cmax,
-                opacity=bucket["opacity"], flatshading=bool(flatShading), lighting=bucket["lighting"],
-                hovertext=bucket["hover"], hovertemplate="%{hovertext}<extra></extra>",
-                hoverlabel=dict(align="left", namelength=-1), showscale=False,
-            ))
-            first = False
+                showlegend=showFaceLegend,
+                legendgroup=faceLegendGroup,
+                legendrank=faceLegendRank,
+                color=base_color,
+                facecolor=colors,
+                colorscale=Plotly.ColorScale(colorScale),
+                cmin=0,
+                cmax=1,
+                intensity=intensities_data,
+                opacity=faceOpacity,
+                hoverinfo="text" if showFaceInfo else "skip",
+                text=labels if showFaceInfo else None,
+                hovertext=labels if showFaceInfo else None,
+                hovertemplate="%{text}<extra></extra>" if showFaceInfo else None,
+                showscale=False,
+                flatshading=flatShading,
+                lighting=lighting,
+            )
 
+        topology_type = Topology.Type(topology)
+        vertex_type = Topology.TypeID("Vertex")
+        edge_type = Topology.TypeID("Edge")
+        wire_type = Topology.TypeID("Wire")
+        face_type = Topology.TypeID("Face")
+        shell_type = Topology.TypeID("Shell")
+        cell_type = Topology.TypeID("Cell")
+        cellcomplex_type = Topology.TypeID("CellComplex")
+
+        face_container = topology_type in (
+            face_type,
+            shell_type,
+            cell_type,
+            cellcomplex_type
+        )
+
+        vertex_meta = any(k is not None for k in (
+            vertexColorKey,
+            vertexSizeKey,
+            vertexBorderColorKey,
+            vertexBorderWidthKey,
+            vertexLabelKey,
+            vertexGroupKey,
+            vertexInfoKey if showVertexInfo else None
+        ))
+
+        edge_meta = any(k is not None for k in (
+            edgeColorKey,
+            edgeWidthKey,
+            edgeLabelKey,
+            edgeGroupKey,
+            edgeDashKey,
+            arrowSizeKey,
+            edgeInfoKey if showEdgeInfo else None
+        ))
+
+        face_meta = any(k is not None for k in (
+            faceColorKey,
+            faceLabelKey,
+            faceGroupKey,
+            faceInfoKey if showFaceInfo else None
+        ))
+
+        g_vertices = []
+        g_vmap = {}
+        source_vertex_indices = []
+        source_seen = set()
+        g_faces = []
+        g_face_dicts = []
+        g_face_source_ids = []
+        derived_edges = []
+        derived_edge_seen = set()
+        face_edges_complete = True
+
+        def add_gv(v, source=False):
+            c, k = vcoord(v)
+            if k is None:
+                return None
+
+            idx = g_vmap.get(k)
+            if idx is None:
+                idx = len(g_vertices)
+                g_vmap[k] = idx
+                g_vertices.append(c)
+
+            if source and idx not in source_seen:
+                source_seen.add(idx)
+                source_vertex_indices.append(idx)
+
+            return idx
+
+        def add_derived_edge(a, b):
+            if a is None or b is None or a == b:
+                return
+
+            k = (a, b) if a < b else (b, a)
+
+            if k not in derived_edge_seen:
+                derived_edge_seen.add(k)
+                derived_edges.append([a, b])
+
+        need_face_pass = (
+            topology_type >= face_type and
+            (
+                showFaces or
+                (face_container and (showEdges or showVertices))
+            )
+        )
+
+        if need_face_pass:
+            for source_id, f in enumerate(get_faces(topology), 1):
+                fd = tdict(f) if face_meta else None
+                loops = boundary_loops(f)
+                loop_indices = []
+
+                if loops:
+                    for loop in loops:
+                        ids = clean([add_gv(v, source=True) for v in loop])
+
+                        if len(ids) >= 2:
+                            loop_indices.append(ids)
+
+                            if showEdges and face_container:
+                                for p in range(len(ids)):
+                                    add_derived_edge(
+                                        ids[p],
+                                        ids[(p+1) % len(ids)]
+                                    )
+                else:
+                    face_edges_complete = False
+
+                    try:
+                        fv = Face.Vertices(f)
+                    except Exception:
+                        fv = get_vertices(f)
+
+                    for v in fv if isinstance(fv, list) else []:
+                        add_gv(v, source=True)
+
+                if not showFaces:
+                    continue
+
+                tris = (
+                    triangulate_polygon(loop_indices[0], g_vertices)
+                    if len(loop_indices) == 1
+                    else None
+                )
+
+                if tris:
+                    g_faces.extend(tris)
+                    g_face_source_ids.extend([source_id]*len(tris))
+
+                    if face_meta:
+                        g_face_dicts.extend([fd] * len(tris))
+
+                    continue
+
+                try:
+                    tf = Face.Triangulate(
+                        f,
+                        tolerance=tolerance,
+                        silent=True
+                    )
+                except Exception as e:
+                    if not silent:
+                        print("Plotly.DataByTopology - Warning: Face triangulation failed. Skipping face.")
+                        print("Error:", e)
+                    continue
+
+                if not isinstance(tf, list):
+                    continue
+
+                for t in tf:
+                    vv = external_vertices(t)
+
+                    if not vv:
+                        try:
+                            vv = Face.Vertices(t)
+                        except Exception:
+                            vv = get_vertices(t)
+
+                    ids = clean([
+                        add_gv(v)
+                        for v in vv
+                        if v is not None
+                    ])
+
+                    ttris = triangulate_polygon(ids, g_vertices)
+
+                    if ttris:
+                        g_faces.extend(ttris)
+                        g_face_source_ids.extend([source_id]*len(ttris))
+
+                        if face_meta:
+                            g_face_dicts.extend([fd] * len(ttris))
+
+        e_vertices = None
+        e_indices = None
+        e_dicts = []
+
+        use_derived = (
+            showEdges and
+            face_container and
+            face_edges_complete and
+            not edge_meta and
+            not showEdgeInfo and
+            not directed
+        )
+
+        if showEdges and topology_type > vertex_type:
+            if use_derived:
+                e_vertices = g_vertices
+                e_indices = derived_edges
+            else:
+                e_vertices = []
+                e_indices = []
+                emap = {}
+
+                for e in get_edges(topology):
+                    sv, ev = edge_ends(e)
+
+                    if sv is None or ev is None:
+                        continue
+
+                    pair = []
+
+                    for v in (sv, ev):
+                        c, k = vcoord(v)
+
+                        if k is None:
+                            pair = []
+                            break
+
+                        idx = emap.get(k)
+
+                        if idx is None:
+                            idx = len(e_vertices)
+                            emap[k] = idx
+                            e_vertices.append(c)
+
+                        pair.append(idx)
+
+                    if len(pair) == 2 and pair[0] != pair[1]:
+                        e_indices.append(pair)
+
+                        if edge_meta:
+                            e_dicts.append(tdict(e))
+
+        v_coords = []
+        v_dicts = []
+        vertex_records = None
+
+        def records():
+            nonlocal vertex_records
+
+            if vertex_records is None:
+                need_d = (
+                    vertex_meta or
+                    (showFaces and intensityKey is not None)
+                )
+
+                vertex_records = []
+
+                for v in get_vertices(topology):
+                    c, k = vcoord(v)
+
+                    if k is not None:
+                        vertex_records.append(
+                            (
+                                c,
+                                k,
+                                tdict(v) if need_d else None
+                            )
+                        )
+
+            return vertex_records
+
+        if showVertices:
+            if (
+                face_container and
+                source_vertex_indices and
+                not vertex_meta and
+                not showVertexInfo
+            ):
+                v_coords = [
+                    g_vertices[i]
+                    for i in source_vertex_indices
+                ]
+
+            elif (
+                not vertex_meta and
+                not showVertexInfo and
+                e_vertices is not None and
+                topology_type in (edge_type, wire_type)
+            ):
+                v_coords = e_vertices
+
+            else:
+                for c, _, d in records():
+                    v_coords.append(c)
+
+                    if vertex_meta:
+                        v_dicts.append(d)
+
+        mesh_intensities = None
+
+        if (
+            showFaces and
+            intensityKey is not None and
+            g_faces and
+            g_vertices
+        ):
+            imap = {}
+            vals = []
+
+            for _, k, d in records():
+                v = dvalue(d, intensityKey, 0)
+
+                try:
+                    v = float(v)
+                except Exception:
+                    v = 0.0
+
+                imap[k] = v
+                vals.append(v)
+
+            if vals:
+                scale = []
+
+                if isinstance(intensities, list) and intensities:
+                    for v in intensities:
+                        try:
+                            scale.append(float(v))
+                        except Exception:
+                            pass
+                else:
+                    scale = sorted(set(vals))
+
+                if scale:
+                    lo = min(scale)
+                    hi = max(scale)
+
+                    if hi != lo:
+                        mesh_intensities = []
+
+                        for c in g_vertices:
+                            raw = imap.get(tuple(c), 0.0)
+                            nearest = min(
+                                scale,
+                                key=lambda x: abs(x-raw)
+                            )
+                            mesh_intensities.append(
+                                (nearest-lo)/(hi-lo)
+                            )
+
+                        if all(v == 0 for v in mesh_intensities):
+                            mesh_intensities = None
+
+        if showFaces and g_faces:
+            need_top_dict = any(k is not None for k in (
+                faceColorKey,
+                faceOpacityKey,
+                materialKey,
+                ambientKey,
+                diffuseKey,
+                specularKey,
+                roughnessKey
+            ))
+
+            td = tdict(topology) if need_top_dict else None
+
+            if faceColorKey is not None:
+                faceColor = dvalue(
+                    td,
+                    faceColorKey,
+                    faceColor
+                )
+
+            if faceOpacityKey is not None:
+                v = dvalue(
+                    td,
+                    faceOpacityKey,
+                    None
+                )
+
+                if (
+                    isinstance(v, (int, float)) and
+                    0 <= v <= 1
+                ):
+                    faceOpacity = v
+
+            if materialKey is not None:
+                v = dvalue(
+                    td,
+                    materialKey,
+                    None
+                )
+
+                if (
+                    isinstance(v, str) and
+                    v.lower() in materials
+                ):
+                    material = v.lower()
+
+            material = (
+                material.lower()
+                if isinstance(material, str)
+                else "default"
+            )
+
+            if material not in materials:
+                material = "plastic"
+
+            for key, name in (
+                (ambientKey, "ambient"),
+                (diffuseKey, "diffuse"),
+                (specularKey, "specular"),
+                (roughnessKey, "roughness")
+            ):
+                if key is None:
+                    continue
+
+                v = dvalue(
+                    td,
+                    key,
+                    None
+                )
+
+                if (
+                    isinstance(v, (int, float)) and
+                    0 <= v <= 1
+                ):
+                    if name == "ambient":
+                        ambient = v
+                    elif name == "diffuse":
+                        diffuse = v
+                    elif name == "specular":
+                        specular = v
+                    else:
+                        roughness = v
+
+            ma, md, ms, mr = materials[material]
+
+            if ambient is None:
+                ambient = ma
+            if diffuse is None:
+                diffuse = md
+            if specular is None:
+                specular = ms
+            if roughness is None:
+                roughness = mr
+
+        data = []
+
+        if showVertices and v_coords:
+            data.extend(
+                Plotly.vertexData(
+                    v_coords,
+                    dictionaries=v_dicts,
+                    color=vertexColor,
+                    colorKey=vertexColorKey,
+                    size=vertexSize,
+                    sizeKey=vertexSizeKey,
+                    borderColor=vertexBorderColor,
+                    borderWidth=vertexBorderWidth,
+                    borderColorKey=vertexBorderColorKey,
+                    borderWidthKey=vertexBorderWidthKey,
+                    labelKey=vertexLabelKey,
+                    showVertexLabel=showVertexLabel,
+                    vertexLabelFontSize=vertexLabelFontSize,
+                    groupKey=vertexGroupKey,
+                    minGroup=vertexMinGroup,
+                    maxGroup=vertexMaxGroup,
+                    groups=vertexGroups,
+                    legendLabel=vertexLegendLabel,
+                    legendGroup=vertexLegendGroup,
+                    legendRank=vertexLegendRank,
+                    showLegend=showVertexLegend,
+                    colorScale=colorScale,
+                    showInfo=showVertexInfo, infoKey=vertexInfoKey
+                )
+            )
+
+        if showEdges and e_vertices and e_indices:
+            try:
+                data.extend(
+                    Plotly.edgeData(
+                        e_vertices,
+                        e_indices,
+                        dictionaries=e_dicts,
+                        color=edgeColor,
+                        colorKey=edgeColorKey,
+                        width=edgeWidth,
+                        widthKey=edgeWidthKey,
+                        dash=edgeDash,
+                        dashKey=edgeDashKey,
+                        directed=directed,
+                        arrowSize=arrowSize,
+                        arrowSizeKey=arrowSizeKey,
+                        labelKey=edgeLabelKey,
+                        showEdgeLabel=showEdgeLabel,
+                        groupKey=edgeGroupKey,
+                        minGroup=edgeMinGroup,
+                        maxGroup=edgeMaxGroup,
+                        groups=edgeGroups,
+                        legendLabel=edgeLegendLabel,
+                        legendGroup=edgeLegendGroup,
+                        legendRank=edgeLegendRank,
+                        showLegend=showEdgeLegend,
+                        colorScale=colorScale,
+                        showInfo=showEdgeInfo, infoKey=edgeInfoKey
+                    )
+                )
+            except Exception as e:
+                if not silent:
+                    print("Plotly.DataByTopology - Warning: Could not create edge data. Skipping edges.")
+                    print("Error:", e)
+
+        if showFaces and g_faces:
+            fd = make_face_trace(
+                g_vertices,
+                g_faces,
+                g_face_dicts,
+                g_face_source_ids,
+                mesh_intensities
+            )
+
+            if fd is not None:
+                data.append(fd)
+
+        # Direct attachments are rendered independently of host dimension
+        # visibility. Never cluster or mutate them (identity/provenance matters).
+        for child, is_aperture in Plotly._DisplayAttachments(topology, showApertures, showContents, silent):
+            try:
+                child_dict = tdict(child)
+                kind = "Apertures" if is_aperture else "Contents"
+                default_color = "cyan" if is_aperture else "orange"
+                child_color = dvalue(child_dict, "color", default_color)
+                child_opacity = dvalue(child_dict, "opacity", 1.0)
+                if not isinstance(child_opacity, (float, int)) or not 0 <= child_opacity <= 1:
+                    child_opacity = 1.0
+                has_faces = bool(get_faces(child))
+                has_edges = bool(get_edges(child))
+                has_vertices = bool(get_vertices(child))
+                child_data = Plotly.DataByTopology(
+                    child, showVertices=has_vertices and not (has_edges or has_faces),
+                    vertexColor=child_color, vertexSize=vertexSize,
+                    vertexColorKey=vertexColorKey, vertexSizeKey=vertexSizeKey,
+                    vertexLabelKey=vertexLabelKey, showVertexLabel=showVertexLabel,
+                    vertexLabelFontSize=vertexLabelFontSize,
+                    showEdges=has_edges, edgeColor=child_color, edgeWidth=max(2, edgeWidth or 1),
+                    edgeColorKey=edgeColorKey, edgeWidthKey=edgeWidthKey,
+                    edgeLabelKey=edgeLabelKey, showEdgeLabel=showEdgeLabel,
+                    showFaces=has_faces, faceColor=child_color, faceOpacity=child_opacity,
+                    faceColorKey=faceColorKey, faceOpacityKey=faceOpacityKey,
+                    faceLabelKey=faceLabelKey, material=material, flatShading=flatShading,
+                    vertexLegendLabel=kind, edgeLegendLabel=kind, faceLegendLabel=kind,
+                    showVertexLegend=False, showEdgeLegend=False, showFaceLegend=False,
+                    showFaceInfo=showFaceInfo, faceInfoKey=faceInfoKey,
+                    showEdgeInfo=showEdgeInfo, edgeInfoKey=edgeInfoKey,
+                    showVertexInfo=showVertexInfo, vertexInfoKey=vertexInfoKey,
+                    showApertures=False, showContents=False,
+                    colorScale=colorScale, mantissa=mantissa, tolerance=tolerance, silent=silent)
+                data.extend(child_data or [])
+            except Exception as exc:
+                if not silent:
+                    print(f"Plotly.DataByTopology - Warning: Could not display attachment: {exc}")
         return data
     
+    # @staticmethod
+    # def DataByTopology_old(topology,
+    #                 showVertices=True,
+    #                 vertexSize=2.8,
+    #                 vertexSizeKey=None,
+    #                 vertexColor="black",
+    #                 vertexColorKey=None,
+    #                 vertexLabelKey=None,
+    #                 vertexBorderColor: str = "black",
+    #                 vertexBorderWidth: float = 0,
+    #                 vertexBorderColorKey: str = None,
+    #                 vertexBorderWidthKey: float = None,
+    #                 showVertexLabel=False,
+    #                 vertexLabelFontSize=5,
+    #                 vertexGroupKey=None,
+    #                 vertexGroups=[],
+    #                 vertexMinGroup=None,
+    #                 vertexMaxGroup=None,
+    #                 showVertexLegend=False,
+    #                 vertexLegendLabel="Topology Vertices",
+    #                 vertexLegendRank=1,
+    #                 vertexLegendGroup=1,
+    #                 directed=False,
+    #                 arrowSize=0.1,
+    #                 arrowSizeKey=None,
+    #                 showEdges=True,
+    #                 edgeWidth=1,
+    #                 edgeWidthKey=None,
+    #                 edgeColor="black",
+    #                 edgeColorKey=None,
+    #                 edgeDash=False,
+    #                 edgeDashKey=None,
+    #                 edgeLabelKey=None,
+    #                 showEdgeLabel=False,
+    #                 edgeGroupKey=None,
+    #                 edgeGroups=[],
+    #                 edgeMinGroup=None,
+    #                 edgeMaxGroup=None,
+    #                 showEdgeLegend=False,
+    #                 edgeLegendLabel="Topology Edges",
+    #                 edgeLegendRank=2,
+    #                 edgeLegendGroup=2,
+    #                 showFaces=True,
+    #                 faceOpacity=0.5,
+    #                 faceOpacityKey=None,
+    #                 faceColor="#FAFAFA",
+    #                 faceColorKey=None,
+    #                 faceLabelKey=None,
+    #                 faceGroupKey=None,
+    #                 faceGroups=[],
+    #                 faceMinGroup=None,
+    #                 faceMaxGroup=None,
+    #                 showFaceLegend=False,
+    #                 faceLegendLabel="Topology Faces",
+    #                 faceLegendRank=3,
+    #                 faceLegendGroup=3,
+    #                 intensityKey=None,
+    #                 intensities=[],
+    #                 material="default",
+    #                 materialKey=None,
+    #                 flatShading=True,
+    #                 ambient=None,
+    #                 ambientKey=None,
+    #                 diffuse=None,
+    #                 diffuseKey=None,
+    #                 specular=None,
+    #                 specularKey=None,
+    #                 roughness=None,
+    #                 roughnessKey=None,
+    #                 colorScale="viridis",
+    #                 mantissa=6,
+    #                 tolerance=0.0001,
+    #                 silent=False):
+    #     """
+    #     Creates Plotly vertex, edge, and face data from a Topologic topology.
+
+    #     This replacement keeps the original public API, but improves performance and
+    #     robustness for large face-heavy topologies.
+
+    #     Main changes
+    #     ------------
+    #     1. Vertices are extracted only when needed.
+    #     2. Edges are extracted only when showEdges is True.
+    #     3. Face rendering avoids the expensive generated-triangles -> Cluster ->
+    #     Topology.Geometry pathway.
+    #     4. Direct fast triangulation is used only for triangles and convex quads.
+    #     5. Arbitrary n-gons, concave faces, faces with holes, and problematic faces
+    #     fall back to Face.Triangulate.
+    #     6. Face dictionaries are fetched once per source face and assigned to the
+    #     generated Plotly triangles.
+    #     7. Failed triangulations are skipped instead of failing the whole render.
+    #     """
+
+    #     from topologicpy.Vertex import Vertex
+    #     from topologicpy.Face import Face
+    #     from topologicpy.Wire import Wire
+    #     from topologicpy.Cluster import Cluster
+    #     from topologicpy.Topology import Topology
+    #     from topologicpy.Dictionary import Dictionary
+    #     from topologicpy.Color import Color
+
+    #     try:
+    #         import plotly.graph_objects as go
+    #     except Exception:
+    #         try:
+    #             from plotly import graph_objects as go
+    #         except Exception:
+    #             if not silent:
+    #                 print("Plotly.DataByTopology - Error: Could not import plotly.graph_objects. Returning None.")
+    #             return None
+
+    #     if not Topology.IsInstance(topology, "Topology"):
+    #         if not silent:
+    #             print("Plotly.DataByTopology - Error: The input is not a valid topology. Returning None.")
+    #         return None
+
+    #     materials = {
+    #         "chalk": {"ambient": 1.0, "diffuse": 0.4, "specular": 0.0, "roughness": 1.0},
+    #         "concrete": {"ambient": 0.85, "diffuse": 0.75, "specular": 0.05, "roughness": 0.9},
+    #         "eggshell": {"ambient": 0.65, "diffuse": 0.85, "specular": 0.25, "roughness": 0.45},
+    #         "glossy": {"ambient": 0.5, "diffuse": 0.9, "specular": 0.6, "roughness": 0.1},
+    #         "matte": {"ambient": 0.9, "diffuse": 0.7, "specular": 0.0, "roughness": 1.0},
+    #         "metallic": {"ambient": 0.3, "diffuse": 0.8, "specular": 0.9, "roughness": 0.2},
+    #         "plastic": {"ambient": 0.6, "diffuse": 0.9, "specular": 0.2, "roughness": 0.4},
+    #         "default": {"ambient": None, "diffuse": None, "specular": None, "roughness": None},
+    #     }
+
+    #     # -------------------------------------------------------------------------
+    #     # Basic helpers
+    #     # -------------------------------------------------------------------------
+
+    #     def _dict_value(d, key, default=None):
+    #         if d is None or key is None:
+    #             return default
+
+    #         if isinstance(d, dict):
+    #             value = d.get(key, default)
+    #             return default if value is None else value
+
+    #         try:
+    #             value = Dictionary.ValueAtKey(d, key=key, defaultValue=default)
+    #             return default if value is None else value
+    #         except TypeError:
+    #             try:
+    #                 value = Dictionary.ValueAtKey(d, key)
+    #                 return default if value is None else value
+    #             except Exception:
+    #                 return default
+    #         except Exception:
+    #             return default
+
+    #     def _topology_dictionary(tp):
+    #         try:
+    #             return Topology.Dictionary(tp, silent=True)
+    #         except TypeError:
+    #             try:
+    #                 return Topology.Dictionary(tp)
+    #             except Exception:
+    #                 return None
+    #         except Exception:
+    #             return None
+
+    #     def _vertex_coordinates(v):
+    #         try:
+    #             c = Vertex.Coordinates(v, mantissa=mantissa)
+    #             if isinstance(c, (list, tuple)) and len(c) >= 3:
+    #                 return [float(c[0]), float(c[1]), float(c[2])]
+    #         except Exception:
+    #             pass
+
+    #         try:
+    #             return [
+    #                 float(Vertex.X(v, mantissa=mantissa)),
+    #                 float(Vertex.Y(v, mantissa=mantissa)),
+    #                 float(Vertex.Z(v, mantissa=mantissa)),
+    #             ]
+    #         except Exception:
+    #             return None
+
+    #     def _point_key_from_vertex(v):
+    #         c = _vertex_coordinates(v)
+
+    #         if c is None:
+    #             return None
+
+    #         try:
+    #             return (
+    #                 round(float(c[0]), mantissa),
+    #                 round(float(c[1]), mantissa),
+    #                 round(float(c[2]), mantissa),
+    #             )
+    #         except Exception:
+    #             return None
+
+    #     def _clean_polygon_indices(indices):
+    #         if not indices:
+    #             return []
+
+    #         clean = []
+
+    #         for idx in indices:
+    #             if idx is None:
+    #                 continue
+
+    #             if not clean or clean[-1] != idx:
+    #                 clean.append(idx)
+
+    #         if len(clean) > 1 and clean[0] == clean[-1]:
+    #             clean.pop()
+
+    #         return clean
+
+    #     def _triangle_area_squared_from_indices(vertices, tri):
+    #         try:
+    #             a = vertices[tri[0]]
+    #             b = vertices[tri[1]]
+    #             c = vertices[tri[2]]
+    #         except Exception:
+    #             return 0.0
+
+    #         ux = b[0] - a[0]
+    #         uy = b[1] - a[1]
+    #         uz = b[2] - a[2]
+
+    #         vx = c[0] - a[0]
+    #         vy = c[1] - a[1]
+    #         vz = c[2] - a[2]
+
+    #         cx = uy * vz - uz * vy
+    #         cy = uz * vx - ux * vz
+    #         cz = ux * vy - uy * vx
+
+    #         return cx * cx + cy * cy + cz * cz
+
+    #     def _polygon_normal(points):
+    #         """
+    #         Computes an approximate polygon normal using Newell's method.
+    #         """
+    #         if not isinstance(points, list) or len(points) < 3:
+    #             return None
+
+    #         nx = 0.0
+    #         ny = 0.0
+    #         nz = 0.0
+    #         n = len(points)
+
+    #         for i in range(n):
+    #             x1, y1, z1 = points[i]
+    #             x2, y2, z2 = points[(i + 1) % n]
+
+    #             nx += (y1 - y2) * (z1 + z2)
+    #             ny += (z1 - z2) * (x1 + x2)
+    #             nz += (x1 - x2) * (y1 + y2)
+
+    #         length = (nx * nx + ny * ny + nz * nz) ** 0.5
+
+    #         if length <= 1e-12:
+    #             return None
+
+    #         return (nx / length, ny / length, nz / length)
+
+    #     def _is_convex_quad(points, eps=1e-9):
+    #         """
+    #         Returns True only if the four ordered points form a simple convex quad.
+    #         """
+    #         if not isinstance(points, list) or len(points) != 4:
+    #             return False
+
+    #         normal = _polygon_normal(points)
+
+    #         if normal is None:
+    #             return False
+
+    #         signs = []
+
+    #         for i in range(4):
+    #             p0 = points[i]
+    #             p1 = points[(i + 1) % 4]
+    #             p2 = points[(i + 2) % 4]
+
+    #             ux = p1[0] - p0[0]
+    #             uy = p1[1] - p0[1]
+    #             uz = p1[2] - p0[2]
+
+    #             vx = p2[0] - p1[0]
+    #             vy = p2[1] - p1[1]
+    #             vz = p2[2] - p1[2]
+
+    #             cx = uy * vz - uz * vy
+    #             cy = uz * vx - ux * vz
+    #             cz = ux * vy - uy * vx
+
+    #             dot = cx * normal[0] + cy * normal[1] + cz * normal[2]
+
+    #             if abs(dot) <= eps:
+    #                 return False
+
+    #             signs.append(dot > 0)
+
+    #         return all(signs) or not any(signs)
+
+    #     def _safe_direct_triangles(indices, vertices, tolerance=0.0001):
+    #         """
+    #         Conservative direct triangulation.
+
+    #         Accepts only:
+    #         - true triangles
+    #         - convex quads
+
+    #         Returns None for all arbitrary n-gons, concave faces, or degenerate
+    #         cases so that the caller can fall back to Face.Triangulate.
+    #         """
+    #         indices = _clean_polygon_indices(indices)
+
+    #         if len(indices) < 3:
+    #             return None
+
+    #         tol2 = tolerance * tolerance
+
+    #         if len(indices) == 3:
+    #             tri = [indices[0], indices[1], indices[2]]
+
+    #             if len(set(tri)) != 3:
+    #                 return None
+
+    #             if _triangle_area_squared_from_indices(vertices, tri) <= tol2:
+    #                 return None
+
+    #             return [tri]
+
+    #         if len(indices) == 4:
+    #             if len(set(indices)) != 4:
+    #                 return None
+
+    #             points = [vertices[i] for i in indices]
+
+    #             if not _is_convex_quad(points):
+    #                 return None
+
+    #             tri1 = [indices[0], indices[1], indices[2]]
+    #             tri2 = [indices[0], indices[2], indices[3]]
+
+    #             if _triangle_area_squared_from_indices(vertices, tri1) <= tol2:
+    #                 return None
+
+    #             if _triangle_area_squared_from_indices(vertices, tri2) <= tol2:
+    #                 return None
+
+    #             return [tri1, tri2]
+
+    #         return None
+
+    #     def _face_has_internal_boundaries(face):
+    #         try:
+    #             ib = Face.InternalBoundaries(face)
+    #             return isinstance(ib, list) and len(ib) > 0
+    #         except Exception:
+    #             return False
+
+    #     def _face_external_vertices_ordered(face):
+    #         """
+    #         Returns ordered external-boundary vertices.
+
+    #         This is safer than Face.Vertices(face), because Face.Vertices may return
+    #         a set-like collection that is not always boundary ordered.
+    #         """
+    #         try:
+    #             eb = Face.ExternalBoundary(face)
+    #             if eb is not None:
+    #                 verts = Wire.Vertices(eb)
+    #                 if isinstance(verts, list) and len(verts) > 0:
+    #                     return verts
+    #         except Exception:
+    #             pass
+
+    #         try:
+    #             verts = Face.Vertices(face)
+    #             if isinstance(verts, list) and len(verts) > 0:
+    #                 return verts
+    #         except Exception:
+    #             pass
+
+    #         try:
+    #             verts = Topology.Vertices(face, silent=True)
+    #             if isinstance(verts, list):
+    #                 return verts
+    #         except TypeError:
+    #             try:
+    #                 verts = Topology.Vertices(face)
+    #                 if isinstance(verts, list):
+    #                     return verts
+    #             except Exception:
+    #                 pass
+    #         except Exception:
+    #             pass
+
+    #         return []
+
+    #     def _closest_index(input_value, values):
+    #         return int(min(range(len(values)), key=lambda i: abs(values[i] - input_value)))
+
+    #     # -------------------------------------------------------------------------
+    #     # Plotly face trace helper
+    #     # -------------------------------------------------------------------------
+
+    #     def faceData(vertices, faces, dictionaries=None,
+    #                 color="#FAFAFA",
+    #                 colorKey=None,
+    #                 opacity=0.5,
+    #                 opacityKey=None,
+    #                 ambient=0.6,
+    #                 diffuse=0.9,
+    #                 specular=0.2,
+    #                 roughness=0.4,
+    #                 labelKey=None,
+    #                 groupKey=None,
+    #                 minGroup=None,
+    #                 maxGroup=None,
+    #                 groups=[],
+    #                 legendLabel="Topology Faces",
+    #                 legendGroup=3,
+    #                 legendRank=3,
+    #                 showLegend=True,
+    #                 intensities=None,
+    #                 colorScale="viridis"):
+
+    #         if dictionaries is None:
+    #             dictionaries = []
+
+    #         if not isinstance(vertices, list) or not isinstance(faces, list):
+    #             return None
+
+    #         if len(vertices) == 0 or len(faces) == 0:
+    #             return None
+
+    #         x = []
+    #         y = []
+    #         z = []
+
+    #         for v in vertices:
+    #             x.append(v[0])
+    #             y.append(v[1])
+    #             z.append(v[2])
+
+    #         i = []
+    #         j = []
+    #         k = []
+
+    #         labels = []
+    #         groupList = []
+
+    #         try:
+    #             base_color = Color.AnyToHex(color)
+    #         except Exception:
+    #             base_color = "#FAFAFA"
+
+    #         use_face_metadata = (
+    #             colorKey is not None or
+    #             labelKey is not None or
+    #             groupKey is not None or
+    #             opacityKey is not None
+    #         )
+
+    #         if groups and len(groups) > 0:
+    #             if isinstance(groups[0], (int, float)):
+    #                 if minGroup is None:
+    #                     minGroup = min(groups)
+    #                 if maxGroup is None:
+    #                     maxGroup = max(groups)
+    #             else:
+    #                 if minGroup is None:
+    #                     minGroup = 0
+    #                 if maxGroup is None:
+    #                     maxGroup = max(1, len(groups) - 1)
+    #         else:
+    #             if minGroup is None:
+    #                 minGroup = 0
+    #             if maxGroup is None:
+    #                 maxGroup = 1
+
+    #         n_digits = len(str(max(1, len(faces))))
+
+    #         for m, f in enumerate(faces):
+    #             if not isinstance(f, (list, tuple)) or len(f) < 3:
+    #                 continue
+
+    #             if f[0] == f[1] or f[1] == f[2] or f[2] == f[0]:
+    #                 continue
+
+    #             i.append(f[0])
+    #             j.append(f[1])
+    #             k.append(f[2])
+
+    #             label = "Face_" + str(m + 1).zfill(n_digits)
+    #             face_color = base_color
+
+    #             d = dictionaries[m] if m < len(dictionaries) else None
+
+    #             if use_face_metadata and d is not None:
+    #                 if colorKey is not None:
+    #                     d_color = _dict_value(d, colorKey, None)
+    #                     if d_color is not None:
+    #                         try:
+    #                             face_color = Color.AnyToHex(d_color)
+    #                         except Exception:
+    #                             face_color = base_color
+
+    #                 if labelKey is not None:
+    #                     d_label = _dict_value(d, labelKey, None)
+    #                     if d_label is not None:
+    #                         label = str(d_label)
+
+    #                 if groupKey is not None:
+    #                     group = _dict_value(d, groupKey, None)
+
+    #                     if group is not None:
+    #                         try:
+    #                             if isinstance(group, (int, float)):
+    #                                 g = float(group)
+
+    #                                 if g < minGroup:
+    #                                     g = minGroup
+    #                                 if g > maxGroup:
+    #                                     g = maxGroup
+
+    #                                 face_color = Color.AnyToHex(
+    #                                     Color.ByValueInRange(
+    #                                         g,
+    #                                         minValue=minGroup,
+    #                                         maxValue=maxGroup,
+    #                                         colorScale=colorScale,
+    #                                     )
+    #                                 )
+    #                             else:
+    #                                 if groups and group in groups:
+    #                                     g_index = groups.index(group)
+    #                                     face_color = Color.AnyToHex(
+    #                                         Color.ByValueInRange(
+    #                                             g_index,
+    #                                             minValue=minGroup,
+    #                                             maxValue=maxGroup,
+    #                                             colorScale=colorScale,
+    #                                         )
+    #                                     )
+    #                         except Exception:
+    #                             pass
+
+    #             labels.append(label)
+    #             groupList.append(face_color)
+
+    #         if len(i) == 0:
+    #             return None
+
+    #         facecolor = groupList if (use_face_metadata or groupKey is not None) else None
+    #         text = labels if len(labels) > 0 else ""
+
+    #         if material == "default":
+    #             lighting = {"facenormalsepsilon": 0}
+    #         else:
+    #             lighting = dict(
+    #                 ambient=ambient,
+    #                 diffuse=diffuse,
+    #                 specular=specular,
+    #                 roughness=roughness,
+    #             )
+
+    #         return go.Mesh3d(
+    #             x=x,
+    #             y=y,
+    #             z=z,
+    #             i=i,
+    #             j=j,
+    #             k=k,
+    #             name=legendLabel,
+    #             showlegend=showLegend,
+    #             legendgroup=legendGroup,
+    #             legendrank=legendRank,
+    #             color=base_color,
+    #             facecolor=facecolor,
+    #             colorscale=Plotly.ColorScale(colorScale),
+    #             cmin=0,
+    #             cmax=1,
+    #             intensity=intensities,
+    #             opacity=opacity,
+    #             hoverinfo="text",
+    #             text=text,
+    #             hovertext=text,
+    #             showscale=False,
+    #             flatshading=flatShading,
+    #             lighting=lighting,
+    #         )
+
+    #     # -------------------------------------------------------------------------
+    #     # Conservative face mesh extraction
+    #     # -------------------------------------------------------------------------
+
+    #     def _mesh_from_faces_fast(tp_faces, mantissa=6, tolerance=0.0001, silent=False):
+    #         """
+    #         Builds Plotly-ready vertices/faces from Topologic faces.
+
+    #         Fast path:
+    #             - boundary-ordered triangles
+    #             - boundary-ordered convex quads
+
+    #         Fallback:
+    #             - Face.Triangulate for n-gons, concave faces, faces with holes,
+    #             malformed faces, or anything not confidently handled by the fast
+    #             path.
+
+    #         This keeps most of the speed benefit by avoiding Cluster.ByTopologies
+    #         and Topology.Geometry on generated triangles.
+    #         """
+    #         vertices = []
+    #         faces = []
+    #         dictionaries = []
+    #         vertex_map = {}
+
+    #         def add_vertex(v):
+    #             key = _point_key_from_vertex(v)
+
+    #             if key is None:
+    #                 return None
+
+    #             if key in vertex_map:
+    #                 return vertex_map[key]
+
+    #             idx = len(vertices)
+    #             vertex_map[key] = idx
+    #             vertices.append([key[0], key[1], key[2]])
+    #             return idx
+
+    #         def add_triangle_from_vertices(tri_vertices, source_dictionary):
+    #             if not isinstance(tri_vertices, list) or len(tri_vertices) < 3:
+    #                 return
+
+    #             indices = [add_vertex(v) for v in tri_vertices]
+
+    #             if any(idx is None for idx in indices):
+    #                 return
+
+    #             indices = _clean_polygon_indices(indices)
+
+    #             if len(indices) != 3:
+    #                 tris = _safe_direct_triangles(indices, vertices, tolerance=tolerance)
+    #                 if not tris:
+    #                     return
+    #             else:
+    #                 tris = [indices]
+
+    #             tol2 = tolerance * tolerance
+
+    #             for tri in tris:
+    #                 if len(set(tri)) != 3:
+    #                     continue
+
+    #                 if _triangle_area_squared_from_indices(vertices, tri) <= tol2:
+    #                     continue
+
+    #                 faces.append(tri)
+    #                 dictionaries.append(source_dictionary)
+
+    #         for tp_face in tp_faces:
+    #             d = _topology_dictionary(tp_face)
+
+    #             use_fallback = _face_has_internal_boundaries(tp_face)
+
+    #             if not use_fallback:
+    #                 ordered_vertices = _face_external_vertices_ordered(tp_face)
+    #                 indices = [add_vertex(v) for v in ordered_vertices]
+
+    #                 if not any(idx is None for idx in indices):
+    #                     direct_tris = _safe_direct_triangles(indices, vertices, tolerance=tolerance)
+
+    #                     if direct_tris:
+    #                         for tri in direct_tris:
+    #                             faces.append(tri)
+    #                             dictionaries.append(d)
+    #                         continue
+
+    #             # Fallback path for anything not safely handled above.
+    #             try:
+    #                 triangles = Face.Triangulate(tp_face, tolerance=tolerance, silent=True)
+    #             except Exception as e:
+    #                 if not silent:
+    #                     print("Plotly.DataByTopology - Warning: Face triangulation failed. Skipping face.")
+    #                     print("Error:", e)
+    #                 continue
+
+    #             if not isinstance(triangles, list):
+    #                 continue
+
+    #             for tri in triangles:
+    #                 try:
+    #                     tri_vertices = Topology.Vertices(tri, silent=True)
+    #                 except TypeError:
+    #                     try:
+    #                         tri_vertices = Topology.Vertices(tri)
+    #                     except Exception:
+    #                         tri_vertices = []
+    #                 except Exception:
+    #                     tri_vertices = []
+
+    #                 add_triangle_from_vertices(tri_vertices, d)
+
+    #         return vertices, faces, dictionaries
+
+    #     # -------------------------------------------------------------------------
+    #     # Start processing
+    #     # -------------------------------------------------------------------------
+
+    #     data = []
+
+    #     if not isinstance(colorScale, str):
+    #         colorScale = "viridis"
+
+    #     if isinstance(intensities, list) and len(intensities) == 0:
+    #         intensities = None
+
+    #     topology_type = Topology.Type(topology)
+    #     vertex_type = Topology.TypeID("Vertex")
+    #     edge_type = Topology.TypeID("Edge")
+    #     face_type = Topology.TypeID("Face")
+
+    #     # -------------------------------------------------------------------------
+    #     # Vertex data
+    #     # -------------------------------------------------------------------------
+
+    #     intensityList = None
+    #     tp_vertices = []
+
+    #     needs_vertices = bool(showVertices or intensityKey is not None)
+
+    #     if needs_vertices:
+    #         if topology_type == vertex_type:
+    #             tp_vertices = [topology]
+    #         else:
+    #             try:
+    #                 tp_vertices = Topology.Vertices(topology, silent=True)
+    #             except TypeError:
+    #                 try:
+    #                     tp_vertices = Topology.Vertices(topology)
+    #                 except Exception:
+    #                     tp_vertices = []
+    #             except Exception:
+    #                 tp_vertices = []
+
+    #         if tp_vertices is None:
+    #             tp_vertices = []
+
+    #     if len(tp_vertices) > 0:
+    #         vertices = []
+    #         v_dictionaries = []
+    #         alt_intensities = []
+    #         v_list = []
+
+    #         if intensityKey is not None:
+    #             for tp_v in tp_vertices:
+    #                 c = _vertex_coordinates(tp_v)
+    #                 if c is not None:
+    #                     vertices.append(c)
+
+    #                 d = _topology_dictionary(tp_v)
+    #                 v = _dict_value(d, intensityKey, 0)
+
+    #                 try:
+    #                     v = float(v)
+    #                 except Exception:
+    #                     v = 0
+
+    #                 alt_intensities.append(v)
+    #                 v_list.append(v)
+
+    #             alt_intensities = list(set(alt_intensities))
+    #             alt_intensities.sort()
+
+    #             if isinstance(intensities, list) and len(intensities) > 0:
+    #                 alt_intensities = intensities
+
+    #             if len(alt_intensities) > 0:
+    #                 min_i = min(alt_intensities)
+    #                 max_i = max(alt_intensities)
+    #                 intensityList = []
+
+    #                 for v in v_list:
+    #                     ci = _closest_index(v, alt_intensities)
+    #                     value = (
+    #                         intensities[ci]
+    #                         if isinstance(intensities, list) and len(intensities) > ci
+    #                         else alt_intensities[ci]
+    #                     )
+
+    #                     if (max_i - min_i) == 0:
+    #                         value = 0
+    #                     else:
+    #                         value = (value - min_i) / (max_i - min_i)
+
+    #                     intensityList.append(value)
+
+    #                 if all(x == 0 for x in intensityList):
+    #                     intensityList = None
+
+    #         if showVertices:
+    #             if len(vertices) == 0:
+    #                 for tp_v in tp_vertices:
+    #                     if (
+    #                         vertexColorKey is not None or
+    #                         vertexSizeKey is not None or
+    #                         vertexBorderColorKey is not None or
+    #                         vertexBorderWidthKey is not None or
+    #                         vertexLabelKey is not None or
+    #                         vertexGroupKey is not None
+    #                     ):
+    #                         v_dictionaries.append(_topology_dictionary(tp_v))
+
+    #                     c = _vertex_coordinates(tp_v)
+    #                     if c is not None:
+    #                         vertices.append(c)
+
+    #             if len(vertices) > 0:
+    #                 data.extend(
+    #                     Plotly.vertexData(
+    #                         vertices,
+    #                         dictionaries=v_dictionaries,
+    #                         color=vertexColor,
+    #                         colorKey=vertexColorKey,
+    #                         size=vertexSize,
+    #                         sizeKey=vertexSizeKey,
+    #                         borderColor=vertexBorderColor,
+    #                         borderWidth=vertexBorderWidth,
+    #                         borderColorKey=vertexBorderColorKey,
+    #                         borderWidthKey=vertexBorderWidthKey,
+    #                         labelKey=vertexLabelKey,
+    #                         showVertexLabel=showVertexLabel,
+    #                         vertexLabelFontSize=vertexLabelFontSize,
+    #                         groupKey=vertexGroupKey,
+    #                         minGroup=vertexMinGroup,
+    #                         maxGroup=vertexMaxGroup,
+    #                         groups=vertexGroups,
+    #                         legendLabel=vertexLegendLabel,
+    #                         legendGroup=vertexLegendGroup,
+    #                         legendRank=vertexLegendRank,
+    #                         showLegend=showVertexLegend,
+    #                         colorScale=colorScale,
+    #                     )
+    #                 )
+
+    #     # -------------------------------------------------------------------------
+    #     # Edge data
+    #     # -------------------------------------------------------------------------
+
+    #     if showEdges and topology_type > vertex_type:
+    #         if topology_type == edge_type:
+    #             tp_edges = [topology]
+    #         else:
+    #             try:
+    #                 tp_edges = Topology.Edges(topology, silent=True)
+    #             except TypeError:
+    #                 try:
+    #                     tp_edges = Topology.Edges(topology)
+    #                 except Exception:
+    #                     tp_edges = []
+    #             except Exception:
+    #                 tp_edges = []
+
+    #         if tp_edges is None:
+    #             tp_edges = []
+
+    #         if len(tp_edges) > 0:
+    #             e_dictionaries = []
+
+    #             if (
+    #                 edgeColorKey is not None or
+    #                 edgeWidthKey is not None or
+    #                 edgeLabelKey is not None or
+    #                 edgeGroupKey is not None or
+    #                 edgeDashKey is not None or
+    #                 arrowSizeKey is not None
+    #             ):
+    #                 for tp_edge in tp_edges:
+    #                     e_dictionaries.append(_topology_dictionary(tp_edge))
+
+    #             try:
+    #                 e_cluster = Cluster.ByTopologies(tp_edges)
+    #                 geo = Topology.Geometry(e_cluster, mantissa=mantissa)
+
+    #                 e_vertices = geo.get("vertices", [])
+    #                 e_edges = geo.get("edges", [])
+
+    #                 if len(e_edges) > 0:
+    #                     data.extend(
+    #                         Plotly.edgeData(
+    #                             e_vertices,
+    #                             e_edges,
+    #                             dictionaries=e_dictionaries,
+    #                             color=edgeColor,
+    #                             colorKey=edgeColorKey,
+    #                             width=edgeWidth,
+    #                             widthKey=edgeWidthKey,
+    #                             dash=edgeDash,
+    #                             dashKey=edgeDashKey,
+    #                             directed=directed,
+    #                             arrowSize=arrowSize,
+    #                             arrowSizeKey=arrowSizeKey,
+    #                             labelKey=edgeLabelKey,
+    #                             showEdgeLabel=showEdgeLabel,
+    #                             groupKey=edgeGroupKey,
+    #                             minGroup=edgeMinGroup,
+    #                             maxGroup=edgeMaxGroup,
+    #                             groups=edgeGroups,
+    #                             legendLabel=edgeLegendLabel,
+    #                             legendGroup=edgeLegendGroup,
+    #                             legendRank=edgeLegendRank,
+    #                             showLegend=showEdgeLegend,
+    #                             colorScale=colorScale,
+    #                         )
+    #                     )
+    #             except Exception as e:
+    #                 if not silent:
+    #                     print("Plotly.DataByTopology - Warning: Could not create edge data. Skipping edges.")
+    #                     print("Error:", e)
+
+    #     # -------------------------------------------------------------------------
+    #     # Face data
+    #     # -------------------------------------------------------------------------
+
+    #     if showFaces and topology_type >= face_type:
+    #         d_topology = _topology_dictionary(topology)
+
+    #         if faceColorKey is not None:
+    #             faceColor = _dict_value(d_topology, faceColorKey, faceColor)
+
+    #         if faceOpacityKey is not None:
+    #             d_opacity = _dict_value(d_topology, faceOpacityKey, None)
+    #             if isinstance(d_opacity, (int, float)) and 0 <= d_opacity <= 1:
+    #                 faceOpacity = d_opacity
+
+    #         if materialKey is not None:
+    #             d_material = _dict_value(d_topology, materialKey, None)
+    #             if isinstance(d_material, str) and d_material.lower() in materials:
+    #                 material = d_material.lower()
+
+    #         if material is not None and isinstance(material, str):
+    #             material = material.lower()
+
+    #         if material not in materials:
+    #             material = "plastic"
+
+    #         if ambientKey is not None:
+    #             d_ambient = _dict_value(d_topology, ambientKey, None)
+    #             if isinstance(d_ambient, (int, float)) and 0 <= d_ambient <= 1:
+    #                 ambient = d_ambient
+
+    #         if diffuseKey is not None:
+    #             d_diffuse = _dict_value(d_topology, diffuseKey, None)
+    #             if isinstance(d_diffuse, (int, float)) and 0 <= d_diffuse <= 1:
+    #                 diffuse = d_diffuse
+
+    #         if specularKey is not None:
+    #             d_specular = _dict_value(d_topology, specularKey, None)
+    #             if isinstance(d_specular, (int, float)) and 0 <= d_specular <= 1:
+    #                 specular = d_specular
+
+    #         if roughnessKey is not None:
+    #             d_roughness = _dict_value(d_topology, roughnessKey, None)
+    #             if isinstance(d_roughness, (int, float)) and 0 <= d_roughness <= 1:
+    #                 roughness = d_roughness
+
+    #         if ambient is None:
+    #             ambient = materials[material]["ambient"]
+    #         if diffuse is None:
+    #             diffuse = materials[material]["diffuse"]
+    #         if specular is None:
+    #             specular = materials[material]["specular"]
+    #         if roughness is None:
+    #             roughness = materials[material]["roughness"]
+
+    #         if Topology.IsInstance(topology, "Face"):
+    #             tp_faces = [topology]
+    #         else:
+    #             try:
+    #                 tp_faces = Topology.Faces(topology, silent=True)
+    #             except TypeError:
+    #                 try:
+    #                     tp_faces = Topology.Faces(topology)
+    #                 except Exception:
+    #                     tp_faces = []
+    #             except Exception:
+    #                 tp_faces = []
+
+    #         if tp_faces is None:
+    #             tp_faces = []
+
+    #         if len(tp_faces) > 0:
+    #             f_vertices, f_faces, f_dictionaries = _mesh_from_faces_fast(
+    #                 tp_faces,
+    #                 mantissa=mantissa,
+    #                 tolerance=tolerance,
+    #                 silent=silent,
+    #             )
+
+    #             if len(f_faces) > 0:
+    #                 f_data = faceData(
+    #                     f_vertices,
+    #                     f_faces,
+    #                     dictionaries=f_dictionaries,
+    #                     color=faceColor,
+    #                     colorKey=faceColorKey,
+    #                     opacity=faceOpacity,
+    #                     opacityKey=faceOpacityKey,
+    #                     ambient=ambient,
+    #                     diffuse=diffuse,
+    #                     specular=specular,
+    #                     roughness=roughness,
+    #                     labelKey=faceLabelKey,
+    #                     groupKey=faceGroupKey,
+    #                     minGroup=faceMinGroup,
+    #                     maxGroup=faceMaxGroup,
+    #                     groups=faceGroups,
+    #                     legendLabel=faceLegendLabel,
+    #                     legendGroup=faceLegendGroup,
+    #                     legendRank=faceLegendRank,
+    #                     showLegend=showFaceLegend,
+    #                     intensities=None,
+    #                     colorScale=colorScale,
+    #                 )
+
+    #                 if f_data is not None:
+    #                     data.append(f_data)
+
+    #     return data
+
+    # @staticmethod
+    # def DataByTopolog_orig(topology,
+    #                    showVertices=True,
+    #                    vertexSize=2.8,
+    #                    vertexSizeKey=None,
+    #                    vertexColor="black",
+    #                    vertexColorKey=None,
+    #                    vertexLabelKey=None,
+    #                    vertexBorderColor: str = "black",
+    #                    vertexBorderWidth: float = 0,
+    #                    vertexBorderColorKey: str = None,
+    #                    vertexBorderWidthKey: float = None,
+    #                    showVertexLabel=False,
+    #                    vertexLabelFontSize = 5,
+    #                    vertexGroupKey=None,
+    #                    vertexGroups=[], 
+    #                    vertexMinGroup=None,
+    #                    vertexMaxGroup=None, 
+    #                    showVertexLegend=False,
+    #                    vertexLegendLabel="Topology Vertices",
+    #                    vertexLegendRank=1,
+    #                    vertexLegendGroup=1,
+    #                    directed=False,
+    #                    arrowSize=0.1,
+    #                    arrowSizeKey=None,
+    #                    showEdges=True,
+    #                    edgeWidth=1,
+    #                    edgeWidthKey=None,
+    #                    edgeColor="black",
+    #                    edgeColorKey=None,
+    #                    edgeDash=False,
+    #                    edgeDashKey=None,
+    #                    edgeLabelKey=None,
+    #                    showEdgeLabel=False,
+    #                    edgeGroupKey=None,
+    #                    edgeGroups=[], 
+    #                    edgeMinGroup=None,
+    #                    edgeMaxGroup=None, 
+    #                    showEdgeLegend=False,
+    #                    edgeLegendLabel="Topology Edges",
+    #                    edgeLegendRank=2, 
+    #                    edgeLegendGroup=2,
+    #                    showFaces=True,
+    #                    faceOpacity=0.5,
+    #                    faceOpacityKey=None,
+    #                    faceColor="#FAFAFA",
+    #                    faceColorKey=None,
+    #                    faceLabelKey=None,
+    #                    faceGroupKey=None,
+    #                    faceGroups=[], 
+    #                    faceMinGroup=None,
+    #                    faceMaxGroup=None, 
+    #                    showFaceLegend=False,
+    #                    faceLegendLabel="Topology Faces",
+    #                    faceLegendRank=3,
+    #                    faceLegendGroup=3, 
+    #                    intensityKey=None,
+    #                    intensities=[],
+    #                    material = "default",
+    #                    materialKey=None,
+    #                    flatShading = True,
+    #                    ambient = None,
+    #                    ambientKey=None,
+    #                    diffuse = None,
+    #                    diffuseKey=None,
+    #                    specular = None,
+    #                    specularKey=None,
+    #                    roughness = None,
+    #                    roughnessKey=None,
+    #                    colorScale="viridis",
+    #                    mantissa=6,
+    #                    tolerance=0.0001,
+    #                    silent=False):
+    #     """
+    #     Creates plotly face, edge, and vertex data.
+
+    #     Parameters
+    #     ----------
+    #     topology : topologic_core.Topology
+    #         The input topology. This must contain faces and or edges.
+
+    #     showVertices : bool , optional
+    #         If set to True the vertices will be drawn. Otherwise, they will not be drawn. Default is True.
+    #     vertexSize : float , optional
+    #         The desired size of the output vertices. Default is 1.1.
+    #     vertexSizeKey : str , optional
+    #         The dictionary key under which to find the vertex size.The default is None.
+    #     vertexColor : str , optional
+    #         The desired color of the output vertices. This can be any plotly color string and may be specified as:
+    #         - A hex string (e.g. '#ff0000')
+    #         - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+    #         - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+    #         - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+    #         - A named CSS color.
+    #         The default is "black".
+    #     vertexColorKey : str , optional
+    #         The dictionary key under which to find the vertex color.The default is None.
+    #     vertexBorderWidth : float , optional
+    #         The desired width of the border of the output vertices. Default is 0.
+    #     vertexBorderColor : str , optional
+    #         The desired color of the border of the output vertices. This can be any plotly color string and may be specified as:
+    #         - A hex string (e.g. '#ff0000')
+    #         - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+    #         - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+    #         - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+    #         - A named CSS color.
+    #         The default is "black".
+    #     vertexLabelKey : str , optional
+    #         The dictionary key to use to display the vertex label. Default is None.
+    #     vertexLabelFontSize : int , optional
+    #         The font size to use for vertex labels. Default is 5.
+    #     vertexGroupKey : str , optional
+    #         The dictionary key to use to display the vertex group. Default is None.
+    #     vertexGroups : list , optional
+    #         The list of vertex groups against which to index the color of the vertex. Default is [].
+    #     vertexMinGroup : int or float , optional
+    #         For numeric vertexGroups, vertexMinGroup is the desired minimum value for the scaling of colors. This should match the type of value associated with the vertexGroupKey. If set to None, it is set to the minimum value in vertexGroups. Default is None.
+    #     vertexMaxGroup : int or float , optional
+    #         For numeric vertexGroups, vertexMaxGroup is the desired maximum value for the scaling of colors. This should match the type of value associated with the vertexGroupKey. If set to None, it is set to the maximum value in vertexGroups. Default is None.
+    #     showVertexLegend : bool, optional
+    #         If set to True, the legend for the vertices of this topology is shown. Otherwise, it isn't. Default is False.
+    #     vertexLegendLabel : str , optional
+    #         The legend label string used to identify vertices. Default is "Topology Vertices".
+    #     vertexLegendRank : int , optional
+    #         The legend rank order of the vertices of this topology. Default is 1.
+    #     vertexLegendGroup : int , optional
+    #         The number of the vertex legend group to which the vertices of this topology belong. Default is 1.
+    #     directed : bool , optional
+    #         If set to True, arrowheads are drawn to show direction. Default is False.
+    #     arrowSize : int, optional
+    #         The desired size of arrowheads for directed graphs. Default is 0.1.
+    #     arrowSizeKey: str , optional
+    #         The edge dictionary key under which to find the arrowhead size. Default is None.
+    #     showEdges : bool , optional
+    #         If set to True the edges will be drawn. Otherwise, they will not be drawn. Default is True.
+    #     edgeWidth : float , optional
+    #         The desired thickness of the output edges. Default is 1.
+    #     edgeWidthKey : str , optional
+    #         The dictionary key under which to find the edge width.The default is None.
+    #     edgeColor : str , optional
+    #         The desired color of the output edges. This can be any plotly color string and may be specified as:
+    #         - A hex string (e.g. '#ff0000')
+    #         - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+    #         - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+    #         - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+    #         - A named CSS color.
+    #         The default is "black".
+    #     edgeColorKey : str , optional
+    #         The dictionary key under which to find the edge color.The default is None.
+    #     edgeDash : bool , optional
+    #         If set to True, the edges are drawn as dashed lines. Default is False.
+    #     edgeDashKey : str , optional
+    #         The key under which to find the boolean flag to draw edges as dashed lines. Default is None.
+    #     edgeLabelKey : str , optional
+    #         The dictionary key to use to display the edge label. Default is None.
+    #     edgeGroupKey : str , optional
+    #         The dictionary key to use to display the edge group. Default is None.
+    #     edgeGroups : list , optional
+    #         The list of edge groups against which to index the color of the edge. Default is [].
+    #     edgeMinGroup : int or float , optional
+    #         For numeric edgeGroups, edgeMinGroup is the desired minimum value for the scaling of colors. This should match the type of value associated with the edgeGroupKey. If set to None, it is set to the minimum value in edgeGroups. Default is None.
+    #     edgeMaxGroup : int or float , optional
+    #         For numeric edgeGroups, edgeMaxGroup is the desired maximum value for the scaling of colors. This should match the type of value associated with the edgeGroupKey. If set to None, it is set to the maximum value in edgeGroups. Default is None.
+    #     showEdgeLegend : bool, optional
+    #         If set to True, the legend for the edges of this topology is shown. Otherwise, it isn't. Default is False.
+    #     edgeLegendLabel : str , optional
+    #         The legend label string used to identify edges. Default is "Topology Edges".
+    #     edgeLegendRank : int , optional
+    #         The legend rank order of the edges of this topology. Default is 2.
+    #     edgeLegendGroup : int , optional
+    #         The number of the edge legend group to which the edges of this topology belong. Default is 2.
+    #     showFaces : bool , optional
+    #         If set to True the faces will be drawn. Otherwise, they will not be drawn. Default is True.
+    #     faceOpacity : float , optional
+    #         The desired opacity of the output faces (0=transparent, 1=opaque). Default is 0.5.
+    #     faceOpacityKey : str , optional
+    #         The dictionary key under which to find the face opacity.The default is None.
+    #     faceColor : str , optional
+    #         The desired color of the output faces. This can be any plotly color string and may be specified as:
+    #         - A hex string (e.g. '#ff0000')
+    #         - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+    #         - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+    #         - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+    #         - A named CSS color.
+    #         The default is "#FAFAFA".
+    #     faceColorKey : str , optional
+    #         The dictionary key under which to find the face color.The default is None.
+    #     faceLabelKey : str , optional
+    #         The dictionary key to use to display the face label. Default is None.
+    #     faceGroupKey : str , optional
+    #         The dictionary key to use to display the face group. Default is None.
+    #     faceGroups : list , optional
+    #         The list of face groups against which to index the color of the face. This can bhave numeric or string values. This should match the type of value associated with the faceGroupKey. Default is [].
+    #     faceMinGroup : int or float , optional
+    #         For numeric faceGroups, minGroup is the desired minimum value for the scaling of colors. This should match the type of value associated with the faceGroupKey. If set to None, it is set to the minimum value in faceGroups. Default is None.
+    #     faceMaxGroup : int or float , optional
+    #         For numeric faceGroups, maxGroup is the desired maximum value for the scaling of colors. This should match the type of value associated with the faceGroupKey. If set to None, it is set to the maximum value in faceGroups. Default is None.
+    #     showFaceLegend : bool, optional
+    #         If set to True, the legend for the faces of this topology is shown. Otherwise, it isn't. Default is False.
+    #     faceLegendLabel : str , optional
+    #         The legend label string used to idenitfy edges. Default is "Topology Faces".
+    #     faceLegendRank : int , optional
+    #         The legend rank order of the faces of this topology. Default is 3.
+    #     faceLegendGroup : int , optional
+    #         The number of the face legend group to which the faces of this topology belong. Default is 3.
+    #     intensityKey : str, optional
+    #         If not None, the dictionary of each vertex is searched for the value associated with the intensity key. This value is then used to color-code the vertex based on the colorScale. Default is None.
+    #     intensities : list , optional
+    #         The list of intensities against which to index the intensity of the vertex. Default is [].
+    #     material : str , optional
+    #         The type of object material. Supported pre-built materials are:
+    #         Preset     Ambient  Diffuse  Specular  Roughness  Description
+    #         --------------------------------------------------------------
+    #         chalk        1.0      0.4       0.0        1.0     Very soft shading, low contrast
+    #         concrete     0.85     0.75      0.05       0.9     Highly matte, micro-rough surface, minimal specular reflection
+    #         eggshell     0.65     0.85      0.25       0.45    Slight sheen, soft highlights without gloss
+    #         glossy       0.5      0.9       0.6        0.1     Highly polished appearance
+    #         matte        0.9      0.7       0.0        1.0     Flat, non-reflective surfaces
+    #         metallic     0.3      0.8       0.9        0.2     Strong, sharp reflections
+    #         plastic      0.6      0.9       0.2        0.4     Soft highlights, good shape readability
+    #         default      N/A      N/A       N/A        N/A     Flat shading is applied.
+    #         Default is plastic.
+    #     materialKey : str , optional
+    #         The dictionary key under which the material string is stored. Default is None.
+    #     flatShading : bool , optional
+    #         If set to True, the model is rendered with flat shading with no clear light source. Default is True.
+    #     ambient : float , optional
+    #         Controls the strength of ambient light applied uniformly to the surface.
+    #         Higher values reduce shading contrast by increasing overall brightness.
+    #         Typical range is [0, 1]. This over-rides the material pre-sets. Default is 0.6.
+    #     ambientKey : str , optional
+    #         The dictionary key under which the ambient value (float) is stored. Default is None.
+    #     diffuse : float , optional
+    #         Controls the strength of diffuse (Lambertian) lighting based on the angle
+    #         between the light direction and the surface normal.
+    #         Higher values enhance shape perception through shading.
+    #         Typical range is [0, 1]. This over-rides the material pre-sets. Default is None.
+    #     diffuseKey : str , optional
+    #         The dictionary key under which the diffuse value (float) is stored. Default is None.
+    #     specular : float , optional
+    #         Controls the intensity of specular (mirror-like) highlights on the surface.
+    #         Higher values produce sharper and brighter highlights, giving a glossy appearance.
+    #         Typical range is [0, 1]. This over-rides the material pre-sets. Default is None.
+    #     specularKey : str , optional
+    #         The dictionary key under which the specular value (float) is stored. Default is None.
+    #     roughness : float , optional
+    #         Controls the spread of specular highlights on the surface.
+    #         Lower values result in sharp, concentrated highlights (smooth surfaces),
+    #         while higher values produce broader, softer highlights (rough surfaces).
+    #         Typical range is [0, 1]. This over-rides the material pre-sets. Default is None.
+    #     roughnessKey : str , optional
+    #         The dictionary key under which the roughness value (float) is stored. Default is None.
+    #     colorScale : str , optional
+    #         The desired type of plotly color scales to use (e.g. "Viridis", "Plasma"). Default is "Viridis". For a full list of names, see https://plotly.com/python/builtin-colorscales/.
+    #     mantissa : int , optional
+    #         The number of decimal places to round the result to. Default is 6.
+    #     tolerance : float , optional
+    #         The desired tolerance. Default is 0.0001.
+        
+    #     Returns
+    #     -------
+    #     list
+    #         The vertex, edge, and face data list.
+
+    #     """
+    #     from topologicpy.Vertex import Vertex
+    #     from topologicpy.Face import Face
+    #     from topologicpy.Cluster import Cluster
+    #     from topologicpy.Topology import Topology
+    #     from topologicpy.Dictionary import Dictionary
+    #     from topologicpy.Color import Color
+    #     from topologicpy.Helper import Helper
+    #     from time import time
+        
+    #     materials = {
+    #         "chalk": {"ambient":1.0, "diffuse":0.4, "specular":0.0, "roughness":1.0},
+    #         "concrete": {"ambient":0.85, "diffuse":0.75, "specular":0.05, "roughness":0.9},
+    #         "eggshell": {"ambient":0.65, "diffuse":0.85, "specular":0.25, "roughness":0.45},
+    #         "glossy": {"ambient":0.5, "diffuse":0.9, "specular":0.6, "roughness":0.1},
+    #         "matte": {"ambient":0.9, "diffuse":0.7, "specular":0.0, "roughness":1.0},
+    #         "metallic": {"ambient":0.3, "diffuse":0.8, "specular":0.9, "roughness":0.2},
+    #         "plastic": {"ambient":0.6, "diffuse":0.9, "specular":0.2, "roughness":0.4},
+    #         "default": {"ambient":None, "diffuse":None, "specular":None, "roughness":None}
+    #     }
+    #     def closest_index(input_value, values):
+    #         return int(min(range(len(values)), key=lambda i: abs(values[i] - input_value)))
+
+
+    #     def faceData(vertices, faces, dictionaries=None,
+    #                  color="#FAFAFA",
+    #                  colorKey=None,
+    #                  opacity=0.5,
+    #                  opacityKey=None,
+    #                  ambient=0.6,
+    #                  diffuse=0.9,
+    #                  specular=0.2,
+    #                  roughness=0.4,
+    #                  labelKey=None, groupKey=None,
+    #                  minGroup=None, maxGroup=None, groups=[], legendLabel="Topology Faces",
+    #                  legendGroup=3, legendRank=3, showLegend=True, intensities=None, colorScale="viridis"):
+    #         x = []
+    #         y = []
+    #         z = []
+    #         for v in vertices:
+    #             x.append(v[0])
+    #             y.append(v[1])
+    #             z.append(v[2])
+    #         i = []
+    #         j = []
+    #         k = []
+    #         labels = []
+    #         groupList = []
+    #         label = ""
+    #         group = ""
+    #         color = Color.AnyToHex(color)
+    #         if colorKey or labelKey or groupKey:
+    #             if groups:
+    #                 if len(groups) > 0:
+    #                     if type(groups[0]) == int or type(groups[0]) == float:
+    #                         if not minGroup:
+    #                             minGroup = min(groups)
+    #                         if not maxGroup:
+    #                             maxGroup = max(groups)
+    #                     else:
+    #                         minGroup = 0
+    #                         maxGroup = len(groups) - 1
+    #             else:
+    #                 minGroup = 0
+    #                 maxGroup = 1
+    #             n = len(str(len(faces)))
+    #             for m, f in enumerate(faces):
+    #                 i.append(f[0])
+    #                 j.append(f[1])
+    #                 k.append(f[2])
+    #                 label = ""
+    #                 group = None
+    #                 groupList.append(Color.AnyToHex(color)) # Store a default color for that face
+    #                 labels.append("Face_"+str(m+1).zfill(n))
+    #                 if len(dictionaries) > 0:
+    #                     d = dictionaries[m]
+    #                     if d:
+    #                         if not colorKey == None:
+    #                             d_color = Dictionary.ValueAtKey(d, key=colorKey) or color
+    #                             groupList[m] = Color.AnyToHex(d_color) #Replace the default color by the dictionary color.
+    #                         if not labelKey == None:
+    #                             label = Dictionary.ValueAtKey(d, key=labelKey)
+    #                             if not label == None:
+    #                                 labels[m] = str(label) # Replace the default label with the dictionary label
+    #                         if not groupKey == None:
+    #                             group = Dictionary.ValueAtKey(d, key=groupKey) or None
+                        
+    #                     if group == None:
+    #                         pass # do nothing because the default color will be used.
+    #                     elif type(group) == int or type(group) == float:
+    #                         if group < minGroup:
+    #                             group = minGroup
+    #                         if group > maxGroup:
+    #                             group = maxGroup
+    #                         f_color = Color.ByValueInRange(group, minValue=minGroup, maxValue=maxGroup, colorScale=colorScale)
+    #                         groupList[m] = Color.AnyToHex(f_color) # Replace the default color by the group value.
+    #                     else:
+    #                         f_color = Color.ByValueInRange(groups.index(group), minValue=minGroup, maxValue=maxGroup, colorScale=colorScale)
+    #                         groupList[m] = Color.AnyToHex(f_color)
+    #         else:
+    #             for f in faces:
+    #                 i.append(f[0])
+    #                 j.append(f[1])
+    #                 k.append(f[2])
+
+    #         if len(groupList) == 0:
+    #             groupList = None
+    #         if len(labels) == 0:
+    #             labels = ""
+    #         if material == "default":
+    #             lighting = {"facenormalsepsilon": 0}
+    #         else:
+    #             lighting = dict(ambient=ambient, diffuse=diffuse, specular=specular, roughness=roughness)
+    #         fData = go.Mesh3d(
+    #                 x = x,
+    #                 y = y,
+    #                 z = z,
+    #                 i = i,
+    #                 j = j,
+    #                 k = k,
+    #                 name = legendLabel,
+    #                 showlegend = showLegend,
+    #                 legendgroup = legendGroup,
+    #                 legendrank = legendRank,
+    #                 color = color,
+    #                 facecolor = groupList,
+    #                 colorscale = Plotly.ColorScale(colorScale),
+    #                 cmin = 0,
+    #                 cmax = 1,
+    #                 intensity = intensities,
+    #                 opacity = opacity,
+    #                 hoverinfo = 'text',
+    #                 text = labels,
+    #                 hovertext = labels,
+    #                 showscale = False,
+    #                 flatshading = flatShading,
+    #                 lighting = lighting
+    #             )
+    #         return fData
+
+    #     if not Topology.IsInstance(topology, "Topology"):
+    #         return None
+    
+    #     intensityList = []
+    #     alt_intensities = []
+    #     data = []
+    #     v_list = []
+        
+    #     if not isinstance(colorScale, str):
+    #         colorScale = "viridis"
+    #     if Topology.Type(topology) == Topology.TypeID("Vertex"):
+    #         tp_vertices = [topology]
+    #     else:
+    #         tp_vertices = Topology.Vertices(topology, silent=True)
+        
+    #     if isinstance(intensities, list):
+    #         if len(intensities) == 0:
+    #             intensities = None
+    
+    #     if not (tp_vertices == None or tp_vertices == []):
+    #         vertices = []
+    #         v_dictionaries = []
+    #         intensityList = []
+            
+    #         if intensityKey:
+    #             for i, tp_v in enumerate(tp_vertices):
+    #                 vertices.append([Vertex.X(tp_v, mantissa=mantissa), Vertex.Y(tp_v, mantissa=mantissa), Vertex.Z(tp_v, mantissa=mantissa)])
+    #                 d = Topology.Dictionary(tp_v)
+    #                 if d:
+    #                     v = Dictionary.ValueAtKey(d, key=intensityKey)
+    #                     if not v == None:
+    #                         alt_intensities.append(v)
+    #                         v_list.append(v)
+    #                     else:
+    #                         alt_intensities.append(0)
+    #                         v_list.append(0)
+    #                 else:
+    #                     alt_intensities.append(0)
+    #                     v_list.append(0)
+    #             alt_intensities = list(set(alt_intensities))
+    #             alt_intensities.sort()
+    #             if isinstance(intensities, list):
+    #                 if len(intensities) > 0:
+    #                     alt_intensities = intensities
+    #             min_i = min(alt_intensities)
+    #             max_i = max(alt_intensities)
+    #             for i, tp_v in enumerate(tp_vertices):
+    #                 v = v_list[i]      
+    #                 ci = closest_index(v_list[i], alt_intensities)
+    #                 value = (intensities[ci] if isinstance(intensities, list) and len(intensities) > ci else alt_intensities[ci])
+    #                 if (max_i - min_i) == 0:
+    #                     value = 0
+    #                 else:
+    #                     value = (value - min_i)/(max_i - min_i)
+    #                 intensityList.append(value)
+    #         if all(x == 0 for x in intensityList):
+    #             intensityList = None
+    #         if showVertices:
+    #             if len(vertices) == 0:
+    #                 for i, tp_v in enumerate(tp_vertices):
+    #                     if vertexColorKey or vertexSizeKey or vertexBorderColorKey or vertexBorderWidthKey or vertexLabelKey or vertexGroupKey:
+    #                         d = Topology.Dictionary(tp_v)
+    #                         v_dictionaries.append(d)
+    #                     vertices.append([Vertex.X(tp_v, mantissa=mantissa), Vertex.Y(tp_v, mantissa=mantissa), Vertex.Z(tp_v, mantissa=mantissa)])
+    #             data.extend(Plotly.vertexData(vertices,
+    #                                           dictionaries=v_dictionaries,
+    #                                           color=vertexColor,
+    #                                           colorKey=vertexColorKey,
+    #                                           size=vertexSize,
+    #                                           sizeKey=vertexSizeKey,
+    #                                           borderColor=vertexBorderColor,
+    #                                           borderWidth=vertexBorderWidth,
+    #                                           borderColorKey=vertexBorderColorKey,
+    #                                           borderWidthKey=vertexBorderWidthKey,
+    #                                           labelKey=vertexLabelKey,
+    #                                           showVertexLabel=showVertexLabel,
+    #                                           vertexLabelFontSize=vertexLabelFontSize,
+    #                                           groupKey=vertexGroupKey,
+    #                                           minGroup=vertexMinGroup,
+    #                                           maxGroup=vertexMaxGroup,
+    #                                           groups=vertexGroups,
+    #                                           legendLabel=vertexLegendLabel,
+    #                                           legendGroup=vertexLegendGroup,
+    #                                           legendRank=vertexLegendRank,
+    #                                           showLegend=showVertexLegend,
+    #                                           colorScale=colorScale))
+            
+    #     if showEdges and Topology.Type(topology) > Topology.TypeID("Vertex"):
+    #         if Topology.Type(topology) == Topology.TypeID("Edge"):
+    #             tp_edges = [topology]
+    #         else:
+    #             tp_edges = Topology.Edges(topology)
+    #         if not (tp_edges == None or tp_edges == []):
+    #             e_dictionaries = []
+    #             if edgeColorKey or edgeWidthKey or edgeLabelKey or edgeGroupKey:
+    #                 for tp_edge in tp_edges:
+    #                     e_dictionaries.append(Topology.Dictionary(tp_edge))
+                        
+    #             e_cluster = Cluster.ByTopologies(tp_edges)
+    #             geo = Topology.Geometry(e_cluster, mantissa=mantissa)
+    #             vertices = geo['vertices']
+    #             edges = geo['edges']
+    #             if len(edges) > 0:
+    #                 data.extend(Plotly.edgeData(vertices, edges, dictionaries=e_dictionaries, color=edgeColor, colorKey=edgeColorKey, width=edgeWidth, widthKey=edgeWidthKey, dash=edgeDash, dashKey=edgeDashKey, directed=directed, arrowSize=arrowSize, arrowSizeKey=arrowSizeKey, labelKey=edgeLabelKey, showEdgeLabel=showEdgeLabel, groupKey=edgeGroupKey, minGroup=edgeMinGroup, maxGroup=edgeMaxGroup, groups=edgeGroups, legendLabel=edgeLegendLabel, legendGroup=edgeLegendGroup, legendRank=edgeLegendRank, showLegend=showEdgeLegend, colorScale=colorScale))
+        
+    #     if showFaces and Topology.Type(topology) >= Topology.TypeID("Face"):
+    #         d = Topology.Dictionary(topology)
+    #         if not faceColorKey == None:
+    #             faceColor = Dictionary.ValueAtKey(d, faceColorKey, faceColor)
+    #         if not faceOpacityKey == None:
+    #             d_opacity = Dictionary.ValueAtKey(d, key=faceOpacityKey)
+    #             if not d_opacity == None:
+    #                 if 0 <= d_opacity <= 1:
+    #                     faceOpacity = d_opacity
+
+    #         if not materialKey == None:
+    #             d_material = Dictionary.ValueAtKey(d, key=materialKey)
+    #             if not d_material == None and isinstance(d_material, str):
+    #                 if d_material.lower() in list(materials.keys()):
+    #                     material = d_material
+    #         if not material == None and isinstance(material, str):
+    #             material = material.lower()
+    #         if not material in list(materials.keys()):
+    #             material = "plastic"
+    #         if not ambientKey == None:
+    #             d_ambient = Dictionary.ValueAtKey(d, key=ambientKey)
+    #             if not d_ambient == None:
+    #                 if 0 <= d_ambient <= 1:
+    #                     ambient = d_ambient
+    #         if not diffuseKey == None:
+    #             d_diffuse = Dictionary.ValueAtKey(d, key=diffuseKey)
+    #             if not d_diffuse == None:
+    #                 if 0 <= d_diffuse <= 1:
+    #                     diffuse = d_diffuse
+    #         if not specularKey == None:
+    #             d_specular = Dictionary.ValueAtKey(d, key=specularKey)
+    #             if not d_specular == None:
+    #                 if 0 <= d_specular <= 1:
+    #                     specular = d_specular
+    #         if not roughnessKey == None:
+    #             d_roughness = Dictionary.ValueAtKey(d, key=roughnessKey)
+    #             if not d_roughness == None:
+    #                 if 0 <= d_roughness <= 1:
+    #                     roughness = d_roughness
+    #         if ambient == None:
+    #             ambient = materials[material]['ambient']
+    #         if diffuse == None:
+    #             diffuse = materials[material]['diffuse']
+    #         if specular == None:
+    #             specular = materials[material]['specular']
+    #         if roughness == None:
+    #             roughness = materials[material]['roughness']
+    #         if Topology.IsInstance(topology, "Face"):
+    #             tp_faces = [topology]
+    #         else:
+    #             tp_faces = Topology.Faces(topology)
+    #         if not(tp_faces == None or tp_faces == []):
+    #             f_dictionaries = []
+    #             all_triangles = []
+    #             for tp_face in tp_faces:
+    #                 triangles = Face.Triangulate(tp_face, tolerance=tolerance, silent=silent)
+    #                 if isinstance(triangles, list):
+    #                     for tri in triangles:
+    #                         d = Topology.Dictionary(tp_face)
+    #                         f_dictionaries.append(d)
+    #                         if d:
+    #                             tri = Topology.SetDictionary(tri, d, silent=True)
+    #                         all_triangles.append(tri)
+    #             if len(all_triangles) > 0:
+    #                 f_cluster = Cluster.ByTopologies(all_triangles)
+    #                 geo = Topology.Geometry(f_cluster, mantissa=mantissa)
+    #                 vertices = geo['vertices']
+    #                 faces = geo['faces']
+    #                 if len(faces) > 0:
+    #                     data.append(faceData(vertices, faces, dictionaries=f_dictionaries, color=faceColor, colorKey=faceColorKey, opacity=faceOpacity, opacityKey=faceOpacityKey,
+    #                                          ambient=ambient, diffuse=diffuse, specular=specular, roughness=roughness,
+    #                                          labelKey=faceLabelKey, groupKey=faceGroupKey, minGroup=faceMinGroup, maxGroup=faceMaxGroup, groups=faceGroups, legendLabel=faceLegendLabel, legendGroup=faceLegendGroup, legendRank=faceLegendRank, showLegend=showFaceLegend, intensities=intensityList, colorScale=colorScale))
+    #     return data
+
     @staticmethod
     def FigureByConfusionMatrix(matrix,
             categories=None,
@@ -2843,18 +5030,22 @@ class Plotly:
         # Local imports (TopologicPy style)
         from topologicpy.Color import Color
 
+        # Ensure Plotly class is accessible in this scope
+        # (This method lives inside topologicpy.Plotly.Plotly)
+        try:
+            Plotly  # noqa: B018
+        except NameError:
+            # Fallback import if called from elsewhere
+            from topologicpy.Plotly import Plotly as Plotly  # type: ignore
+
         # --- Validate matrix
         if not isinstance(matrix, (list, np.ndarray)):
             warnings.warn("Plotly.FigureByConfusionMatrix - Error: The input matrix is not a list or numpy array. Returning None.")
             return None
 
-        try:
-            m = np.asarray(matrix, dtype=float)
-        except Exception:
-            warnings.warn("Plotly.FigureByConfusionMatrix - Error: The matrix must contain numeric values. Returning None.")
-            return None
-        if m.ndim != 2 or m.shape[0] == 0 or m.shape[1] == 0:
-            warnings.warn("Plotly.FigureByConfusionMatrix - Error: The input matrix must be a non-empty 2D matrix. Returning None.")
+        m = np.array(matrix)
+        if m.ndim != 2:
+            warnings.warn("Plotly.FigureByConfusionMatrix - Error: The input matrix is not 2D. Returning None.")
             return None
 
         n_rows, n_cols = int(m.shape[0]), int(m.shape[1])
@@ -2876,13 +5067,10 @@ class Plotly:
             cats = cats[:needed]
 
         # --- Derive min/max if needed
-        finite_values = m[np.isfinite(m)]
         if minValue is None:
-            minValue = float(np.min(finite_values)) if finite_values.size else 0.0
+            minValue = float(np.nanmin(m)) if m.size else 0.0
         if maxValue is None:
-            maxValue = float(np.max(finite_values)) if finite_values.size else 1.0
-        if maxValue < minValue:
-            minValue, maxValue = maxValue, minValue
+            maxValue = float(np.nanmax(m)) if m.size else 1.0
 
         # --- Build the figure using existing robust matrix plotter
         figure = Plotly.FigureByMatrix(
@@ -2898,7 +5086,7 @@ class Plotly:
             showScale=showScale,
             colorScale=Plotly.ColorScale(colorScale),
             colorSamples=colorSamples,
-            backgroundColor=Plotly._color_to_hex(backgroundColor),
+            backgroundColor=Color.AnyToHex(backgroundColor),
             marginLeft=marginLeft,
             marginRight=marginRight,
             marginTop=marginTop,
@@ -3022,17 +5210,18 @@ class Plotly:
             warnings.warn("Plotly.FigureByMatrix - Error: Could not import numpy. Please install numpy manually. Returning None.")
             return None
 
+        try:
+            Plotly  # noqa: B018
+        except NameError:
+            from topologicpy.Plotly import Plotly as Plotly  # type: ignore
+
         if not isinstance(matrix, (list, np.ndarray)):
             warnings.warn("Plotly.FigureByMatrix - Error: The input matrix is not a list or numpy array. Returning None.")
             return None
 
-        try:
-            m = np.asarray(matrix, dtype=float)
-        except Exception:
-            warnings.warn("Plotly.FigureByMatrix - Error: The matrix must contain numeric values. Returning None.")
-            return None
-        if m.ndim != 2 or m.shape[0] == 0 or m.shape[1] == 0:
-            warnings.warn("Plotly.FigureByMatrix - Error: The input matrix must be a non-empty 2D matrix. Returning None.")
+        m = np.array(matrix)
+        if m.ndim != 2:
+            warnings.warn("Plotly.FigureByMatrix - Error: The input matrix is not 2D. Returning None.")
             return None
 
         n_rows, n_cols = int(m.shape[0]), int(m.shape[1])
@@ -3064,25 +5253,12 @@ class Plotly:
         # -----------------------------
         # Min/Max (None-safe; allow 0)
         # -----------------------------
-        finite_values = m[np.isfinite(m)]
         if minValue is None:
-            minValue = float(np.min(finite_values)) if finite_values.size else 0.0
-        else:
-            try:
-                minValue = float(minValue)
-            except Exception:
-                minValue = float(np.min(finite_values)) if finite_values.size else 0.0
+            minValue = float(np.nanmin(m)) if m.size else 0.0
         if maxValue is None:
-            maxValue = float(np.max(finite_values)) if finite_values.size else 1.0
-        else:
-            try:
-                maxValue = float(maxValue)
-            except Exception:
-                maxValue = float(np.max(finite_values)) if finite_values.size else 1.0
-        if maxValue < minValue:
-            minValue, maxValue = maxValue, minValue
+            maxValue = float(np.nanmax(m)) if m.size else 1.0
 
-        denom = (maxValue - minValue) if abs(maxValue - minValue) > 1.0e-15 else 1.0
+        denom = (maxValue - minValue) if (maxValue - minValue) != 0 else 1.0
 
         # -----------------------------
         # Grayscale "publication" mode
@@ -3101,8 +5277,8 @@ class Plotly:
             forced_color_scale = "Greys"
             forced_samples = max(int(colorSamples), 2)
         else:
-            paper_bg = Plotly._color_to_hex(backgroundColor)
-            plot_bg = Plotly._color_to_hex(backgroundColor)
+            paper_bg = Color.AnyToHex(backgroundColor)
+            plot_bg = Color.AnyToHex(backgroundColor)
             template_name = "plotly_white"
             forced_color_scale = None
             forced_samples = None
@@ -3182,8 +5358,7 @@ class Plotly:
         for i in range(n_rows):
             for j in range(n_cols):
                 val = m[i, j]
-                t = float((val - minValue) / denom) if np.isfinite(val) else 0.5
-                t = max(0.0, min(1.0, t))
+                t = float((val - minValue) / denom)
                 rgb = _interp_color(t)
                 lum = _rel_luminance(rgb)
 
@@ -3288,182 +5463,435 @@ class Plotly:
         return fig
     
     @staticmethod
-    def FigureByCorrelation(actual, predicted,
+    def FigureByCorrelation(actual,
+                            predicted,
                             title="Correlation between Actual and Predicted Values",
-                            xTitle="Actual Values", yTitle="Predicted Values",
-                            showIdentity=True, showBestFit=True,
-                            dotSize=6, dotColor="blue", lineColor="red",
-                            width=800, height=600, theme="default",
-                            backgroundColor="rgba(0,0,0,0)",
-                            marginLeft=0, marginRight=0, marginTop=40, marginBottom=0):
-        """Creates a parity/correlation plot for paired actual and predicted values."""
+                            xTitle="Actual Values",
+                            yTitle="Predicted Values",
+                            showIdentity=True,
+                            showBestFit=True,
+                            dotSize=6,
+                            dotColor="blue",
+                            lineColor="red",
+                            width=800,
+                            height=600,
+                            theme='default',
+                            backgroundColor='rgba(0,0,0,0)',
+                            marginLeft=0,
+                            marginRight=0,
+                            marginTop=40,
+                            marginBottom=0,
+                            ):
+        """
+        Returns a Plotly Figure showing the correlation between the input actual and predicted values. Actual values are displayed on the X-Axis, Predicted values are displayed on the Y-Axis.
+
+        Parameters
+        ----------
+        actual : list
+            The actual values to display.
+        predicted : list
+            The predicted values to display.
+        title : str , optional
+            The desired title to display. Default is "Correlation between Actual and Predicted Values".
+        xTitle : str , optional
+            The desired X-axis title to display. Default is "Actual Values".
+        yTitle : str , optional
+            The desired Y-axis title to display. Default is "Predicted Values".
+        showIdentity : bool, optional
+            If set to true, shows the 45 degree line.
+        showBestFit : bool, optional
+            If set to True, draws the best fit line through the data.
+        dotSize : int, optional
+            The marker size
+        dotColor : str , optional
+            The desired color of the dots. This can be any plotly color string and may be specified as:
+            - A hex string (e.g. '#ff0000')
+            - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+            - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+            - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+            - A named CSS color.
+            The default is 'blue'.
+        lineColor : str , optional
+            The desired color of the best fit line. This can be any plotly color string and may be specified as:
+            - A hex string (e.g. '#ff0000')
+            - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+            - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+            - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+            - A named CSS color.
+            The default is 'red'.
+        width : int , optional
+            The desired width of the figure. Default is 800.
+        height : int , optional
+            The desired height of the figure. Default is 600.
+        theme : str , optional
+            The plotly color scheme to use. The options are "dark", "light", "default". Default is "default".
+        backgroundColor : list or str , optional
+            The desired background color. This can be any color list or plotly color string and may be specified as:
+            - An rgb list (e.g. [255,0,0])
+            - A cmyk list (e.g. [0.5, 0, 0.25, 0.2])
+            - A hex string (e.g. '#ff0000')
+            - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+            - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+            - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+            - A named CSS color.
+            The default is 'rgba(0,0,0,0)' (transparent).
+        marginLeft : int , optional
+            The desired left margin in pixels. Default is 0.
+        marginRight : int , optional
+            The desired right margin in pixels. Default is 0.
+        marginTop : int , optional
+            The desired top margin in pixels. Default is 40.
+        marginBottom : int , optional
+            The desired bottom margin in pixels. Default is 0.
+        
+        Returns
+        -------
+        plotly.Figure
+            The created plotly figure.
+        
+        """
+
         import numpy as np
         import plotly.graph_objects as go
 
+        # --- Safety
         if actual is None or predicted is None:
             return None
-        try:
-            x = np.asarray(actual, dtype=float).reshape(-1)
-            y = np.asarray(predicted, dtype=float).reshape(-1)
-        except Exception:
-            return None
-        if len(x) == 0 or len(x) != len(y):
-            return None
-        mask = np.isfinite(x) & np.isfinite(y)
-        x, y = x[mask], y[mask]
+
+        x = np.array(actual).reshape(-1).astype(float)
+        y = np.array(predicted).reshape(-1).astype(float)
+
         if len(x) == 0:
             return None
 
+        # --- Metrics
+        eps = 1e-12
         mae = float(np.mean(np.abs(y - x)))
         rmse = float(np.sqrt(np.mean((y - x) ** 2)))
         ss_res = float(np.sum((x - y) ** 2))
         ss_tot = float(np.sum((x - np.mean(x)) ** 2))
-        r2 = float("nan") if ss_tot <= 1.0e-15 else 1.0 - ss_res / ss_tot
+        r2 = 1.0 - ss_res / (ss_tot + eps)
 
+        # --- Figure
         fig = go.Figure()
+
+        # Scatter
         fig.add_trace(go.Scatter(
-            x=x, y=y, mode="markers", name="Predictions",
-            marker=dict(size=max(1, int(dotSize)), color=dotColor, opacity=0.8),
-            hovertemplate=f"{xTitle}: %{{x}}<br>{yTitle}: %{{y}}<extra></extra>",
+            x=x,
+            y=y,
+            mode="markers",
+            name="Predictions",
+            marker=dict(
+                size=int(dotSize),
+                color=dotColor,
+                opacity=0.8
+            )
         ))
 
         mn = float(min(np.min(x), np.min(y)))
         mx = float(max(np.max(x), np.max(y)))
-        if mn == mx:
-            pad = max(abs(mn) * 0.05, 0.5)
-            mn, mx = mn - pad, mx + pad
 
+        # Identity line
         if showIdentity:
-            fig.add_trace(go.Scatter(x=[mn, mx], y=[mn, mx], mode="lines", name="Identity (y=x)", line=dict(color="black", dash="dash"), hoverinfo="skip"))
+            fig.add_trace(go.Scatter(
+                x=[mn, mx],
+                y=[mn, mx],
+                mode="lines",
+                name="Identity (y=x)",
+                line=dict(color="black", dash="dash"),
+                hoverinfo="skip"
+            ))
 
-        if showBestFit and len(x) >= 2 and float(np.ptp(x)) > 1.0e-15:
+        # Best-fit line
+        if showBestFit and len(x) >= 2:
             a, b = np.polyfit(x, y, 1)
-            fig.add_trace(go.Scatter(x=[mn, mx], y=[a * mn + b, a * mx + b], mode="lines", name=f"Best fit (y={a:.3g}x+{b:.3g})", line=dict(color=lineColor), hoverinfo="skip"))
+            fig.add_trace(go.Scatter(
+                x=[mn, mx],
+                y=[a * mn + b, a * mx + b],
+                mode="lines",
+                name=f"Best fit (y={a:.3g}x+{b:.3g})",
+                line=dict(color=lineColor),
+                hoverinfo="skip"
+            ))
 
-        metrics = f"MAE={mae:.4g}, RMSE={rmse:.4g}"
-        if np.isfinite(r2):
-            metrics += f", R²={r2:.4g}"
-        theme_name = str(theme or "default").lower()
-        template = {"default": "plotly_white", "light": "plotly_white", "dark": "plotly_dark"}.get(theme_name, "plotly_white")
-        background = Plotly._color_to_hex(backgroundColor)
+        # --- Layout
         fig.update_layout(
-            title=f"{title} — {metrics}", xaxis_title=xTitle, yaxis_title=yTitle,
-            width=width, height=height, template=template,
-            paper_bgcolor=background, plot_bgcolor=background,
-            margin=dict(l=marginLeft, r=marginRight, t=marginTop, b=marginBottom),
-            hoverlabel=dict(align="left", namelength=-1),
+            title=f"{title} — MAE={mae:.4g}, RMSE={rmse:.4g}, R²={r2:.4g}",
+            xaxis_title=xTitle,
+            yaxis_title=yTitle,
+            width=width,
+            height=height,
+            template="plotly_white" if theme == "default" else f"plotly_{theme}",
+            paper_bgcolor=backgroundColor,
+            plot_bgcolor=backgroundColor,
+            margin=dict(
+                l=marginLeft,
+                r=marginRight,
+                t=marginTop,
+                b=marginBottom
+            )
         )
+
+        # --- Enforce square axes (important for parity plots)
+        fig.update_xaxes(scaleanchor="y", scaleratio=1)
         fig.update_yaxes(scaleanchor="x", scaleratio=1)
+
         return fig
 
     @staticmethod
-    def FigureByDataFrame(dataFrame, labels=None, width=950, height=500,
-                          title="Untitled", xTitle="X Axis", xSpacing=1,
-                          yTitle="Y Axis", ySpacing=1.0, useMarkers=False,
-                          chartType="Line", backgroundColor="rgba(0,0,0,0)",
-                          gridColor="lightgray", marginLeft=0, marginRight=0,
-                          marginTop=40, marginBottom=0):
-        """Returns a Plotly figure from a pandas-compatible dataframe."""
+    def FigureByDataFrame(dataFrame,
+             labels=[],
+             width=950,
+             height=500,
+             title="Untitled",
+             xTitle="X Axis",
+             xSpacing=1,
+             yTitle="Y Axis",
+             ySpacing=1.0,
+             useMarkers=False,
+             chartType="Line",
+             backgroundColor='rgba(0,0,0,0)',
+             gridColor = 'lightgray',
+             marginLeft=0,
+             marginRight=0,
+             marginTop=40,
+             marginBottom=0):
+        
+        """
+        Returns a Plotly Figure of the input dataframe
+
+        Parameters
+        ----------
+        df : pandas.df
+            The pandas dataframe to display.
+        data_labels : list
+            The labels to use for the data.
+        width : int , optional
+            The desired width of the figure. Default is 950.
+        height : int , optional
+            The desired height of the figure. Default is 500.
+        title : str , optional
+            The chart title. Default is "Training and Testing Results".
+        xTitle : str , optional
+            The X-axis title. Default is "Epochs".
+        xSpacing : float , optional
+            The X-axis spacing. Default is 1.0.
+        yTitle : str , optional
+            The Y-axis title. Default is "Accuracy and Loss".
+        ySpacing : float , optional
+            The Y-axis spacing. Default is 0.1.
+        useMarkers : bool , optional
+            If set to True, markers will be displayed. Default is False.
+        chartType : str , optional
+            The desired type of chart. The options are "Line", "Bar", or "Scatter". It is case insensitive. Default is "Line".
+        backgroundColor : list or str , optional
+            The desired background color. This can be any color list or plotly color string and may be specified as:
+            - An rgb list (e.g. [255,0,0])
+            - A cmyk list (e.g. [0.5, 0, 0.25, 0.2])
+            - A hex string (e.g. '#ff0000')
+            - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+            - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+            - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+            - A named CSS color.
+            The default is 'rgba(0,0,0,0)' (transparent).
+        grid : str , optional
+            The desired background color. This can be any plotly color string and may be specified as:
+            - A hex string (e.g. '#ff0000')
+            - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+            - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+            - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+            - A named CSS color.
+            The default is 'lightgray'
+        marginLeft : int , optional
+            The desired left margin in pixels. Default is 0.
+        marginRight : int , optional
+            The desired right margin in pixels. Default is 0.
+        marginTop : int , optional
+            The desired top margin in pixels. Default is 40.
+        marginBottom : int , optional
+            The desired bottom margin in pixels. Default is 0.
+
+        Returns
+        -------
+        None.
+
+        """
         import plotly.express as px
-
-        if dataFrame is None or not hasattr(dataFrame, "columns"):
-            raise TypeError("Plotly.FigureByDataFrame - Error: The input dataFrame parameter is not a valid dataframe.")
-        columns = list(dataFrame.columns)
-        labels = list(labels) if labels is not None else columns
-        if not labels:
-            labels = columns
-        if len(labels) < 2:
-            return None
-        if any(label not in columns for label in labels):
-            return None
-
-        chart = str(chartType or "line").lower()
-        if chart == "line":
-            figure = px.line(dataFrame, x=labels[0], y=labels[1:], title=title, markers=bool(useMarkers))
-        elif chart == "bar":
+        from topologicpy.Color import Color
+        
+        if chartType.lower() == "line":
+            figure = px.line(dataFrame, x=labels[0], y=labels[1:], title=title, markers=useMarkers)
+        elif chartType.lower() == "bar":
             figure = px.bar(dataFrame, x=labels[0], y=labels[1:], title=title)
-        elif chart == "scatter":
+        elif chartType.lower() == "scatter":
             figure = px.scatter(dataFrame, x=labels[0], y=labels[1:], title=title)
         else:
-            return None
-
-        figure.update_layout(
-            width=width, height=height, title=title,
-            xaxis=dict(title=xTitle, dtick=xSpacing, gridcolor=Plotly._color_to_hex(gridColor, gridColor)),
-            yaxis=dict(title=yTitle, dtick=ySpacing, gridcolor=Plotly._color_to_hex(gridColor, gridColor)),
-            paper_bgcolor=Plotly._color_to_hex(backgroundColor),
-            plot_bgcolor=Plotly._color_to_hex(backgroundColor),
-            margin=dict(l=marginLeft, r=marginRight, t=marginTop, b=marginBottom),
-            hoverlabel=dict(align="left", namelength=-1),
-        )
+            raise NotImplementedError
+        
+        layout = {
+            "width": width,
+            "height": height,
+            "title": title,
+            "xaxis": {"title": xTitle, "dtick": xSpacing, 'gridcolor': gridColor},
+            "yaxis": {"title": yTitle, "dtick": ySpacing, 'gridcolor': gridColor},
+            "paper_bgcolor": Color.AnyToHex(backgroundColor),
+            "plot_bgcolor": Color.AnyToHex(backgroundColor),
+            "margin":dict(l=marginLeft, r=marginRight, t=marginTop, b=marginBottom)
+        }
+        figure.update_layout(layout)
         return figure
 
 
     @staticmethod
     def FigureByData(data, width=950, height=500,
                      xAxis=False, yAxis=False, zAxis=False,
-                     axisSize=1, backgroundColor="rgba(0,0,0,0)",
+                     axisSize=1, backgroundColor='rgba(0,0,0,0)',
                      marginLeft=0, marginRight=0,
                      marginTop=20, marginBottom=0,
-                     tolerance=0.0001):
-        """Creates a Plotly figure from a list of traces."""
-        if not Plotly._plotly_available(silent=True) or not isinstance(data, list):
+                     tolerance = 0.0001):
+        """
+        Creates a plotly figure.
+
+        Parameters
+        ----------
+        data : list
+            The input list of plotly data.
+        width : int , optional
+            The width in pixels of the figure. The default value is 950.
+        height : int , optional
+            The height in pixels of the figure. The default value is 950.
+        xAxis : bool , optional
+            If set to True the x axis is drawn. Otherwise it is not drawn. Default is False.
+        yAxis : bool , optional
+            If set to True the y axis is drawn. Otherwise it is not drawn. Default is False.
+        zAxis : bool , optional
+            If set to True the z axis is drawn. Otherwise it is not drawn. Default is False.
+        axisSize : float , optional
+            The size of the X, Y, Z, axes. Default is 1.
+        backgroundColor : list or str , optional
+            The desired background color. This can be any color list or plotly color string and may be specified as:
+            - An rgb list (e.g. [255,0,0])
+            - A cmyk list (e.g. [0.5, 0, 0.25, 0.2])
+            - A hex string (e.g. '#ff0000')
+            - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+            - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+            - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+            - A named CSS color.
+            The default is 'rgba(0,0,0,0)' (transparent).
+        marginLeft : int , optional
+            The size in pixels of the left margin. The default value is 0.
+        marginRight : int , optional
+            The size in pixels of the right margin. The default value is 0.
+        marginTop : int , optional
+            The size in pixels of the top margin. The default value is 20.
+        marginBottom : int , optional
+            The size in pixels of the bottom margin. The default value is 0.
+        tolerance : float , optional
+            The desired tolerance. Default is 0.0001.
+        
+        Returns
+        -------
+        plotly.graph_objs._figure.Figure
+            The created plotly figure.
+
+        """
+        if not Plotly._plotly_available(silent=True):
+            return None
+        if not isinstance(data, list):
             return None
 
-        traces = list(data)
         if xAxis or yAxis or zAxis:
             try:
                 from topologicpy.Vertex import Vertex
                 from topologicpy.Edge import Edge
-                v0 = Vertex.ByCoordinates(0, 0, 0)
-                v1 = Vertex.ByCoordinates(axisSize, 0, 0)
-                v2 = Vertex.ByCoordinates(0, axisSize, 0)
-                v3 = Vertex.ByCoordinates(0, 0, axisSize)
-                if xAxis:
-                    axis_data = Plotly.DataByTopology(Edge.ByVertices([v0, v1], tolerance=tolerance), edgeColor="red", edgeWidth=6, showFaces=False, showEdges=True, showVertices=False, edgeLegendLabel="X-Axis") or []
-                    traces.extend(axis_data)
-                if yAxis:
-                    axis_data = Plotly.DataByTopology(Edge.ByVertices([v0, v2], tolerance=tolerance), edgeColor="green", edgeWidth=6, showFaces=False, showEdges=True, showVertices=False, edgeLegendLabel="Y-Axis") or []
-                    traces.extend(axis_data)
-                if zAxis:
-                    axis_data = Plotly.DataByTopology(Edge.ByVertices([v0, v3], tolerance=tolerance), edgeColor="blue", edgeWidth=6, showFaces=False, showEdges=True, showVertices=False, edgeLegendLabel="Z-Axis") or []
-                    traces.extend(axis_data)
             except Exception:
-                pass
+                Vertex = None
+                Edge = None
+            if Vertex is not None and Edge is not None:
+                v0 = Vertex.ByCoordinates(0, 0, 0)
+                v1 = Vertex.ByCoordinates(axisSize,0,0)
+                v2 = Vertex.ByCoordinates(0,axisSize,0)
+                v3 = Vertex.ByCoordinates(0,0,axisSize)
 
-        figure = go.Figure(data=traces)
+                if xAxis:
+                    xEdge = Edge.ByVertices([v0,v1], tolerance=tolerance)
+                    xData = Plotly.DataByTopology(xEdge, edgeColor="red", edgeWidth=6, showFaces=False, showEdges=True, showVertices=False, edgeLegendLabel="X-Axis", showEdgeInfo=False) or []
+                    data = data + xData
+                if yAxis:
+                    yEdge = Edge.ByVertices([v0,v2], tolerance=tolerance)
+                    yData = Plotly.DataByTopology(yEdge, edgeColor="green", edgeWidth=6, showFaces=False, showEdges=True, showVertices=False, edgeLegendLabel="Y-Axis", showEdgeInfo=False) or []
+                    data = data + yData
+                if zAxis:
+                    zEdge = Edge.ByVertices([v0,v3], tolerance=tolerance)
+                    zData = Plotly.DataByTopology(zEdge, edgeColor="blue", edgeWidth=6, showFaces=False, showEdges=True, showVertices=False, edgeLegendLabel="Z-Axis", showEdgeInfo=False) or []
+                    data = data + zData
+
+        figure = go.Figure(data=data)
         figure.update_layout(
-            width=width, height=height, showlegend=True,
-            scene=dict(xaxis=dict(visible=False), yaxis=dict(visible=False), zaxis=dict(visible=False), aspectmode="data"),
+            width=width,
+            height=height,
+            showlegend=True,
+            scene = dict(
+                xaxis = dict(visible=False),
+                yaxis = dict(visible=False),
+                zaxis =dict(visible=False),
+                ),
+            scene_aspectmode='data',
             paper_bgcolor=Plotly._color_to_hex(backgroundColor),
             plot_bgcolor=Plotly._color_to_hex(backgroundColor),
             margin=dict(l=marginLeft, r=marginRight, t=marginTop, b=marginBottom),
-            hoverlabel=dict(align="left", namelength=-1),
-        )
+            )
         figure.update_xaxes(showgrid=False, zeroline=False, visible=False)
         figure.update_yaxes(showgrid=False, zeroline=False, visible=False)
         return figure
 
     @staticmethod
     def FigureByJSONFile(file):
-        """Imports a Plotly figure from an open JSON file object or path-like object."""
-        if not Plotly._plotly_available(silent=True) or file is None:
+        """
+        Imports a plotly figure from a JSON file.
+
+        Parameters
+        ----------
+        file : file object
+            The JSON file.
+
+        Returns
+        -------
+        plotly.graph_objs._figure.Figure
+            The imported figure.
+
+        """
+        figure = None
+        if not file:
             return None
-        try:
-            return plotly.io.read_json(file, output_type="Figure", skip_invalid=False, engine=None)
-        except Exception:
-            return None
+        figure = plotly.io.read_json(file, output_type='Figure', skip_invalid=True, engine=None)
+        file.close()
+        return figure
     
     @staticmethod
     def FigureByJSONPath(path):
-        """Imports a Plotly figure from a JSON file path."""
-        if not Plotly._plotly_available(silent=True) or not isinstance(path, (str, os.PathLike)):
+        """
+        Imports a plotly figure from a JSON file path.
+
+        Parameters
+        ----------
+        path : str
+            The path to the BRep file.
+
+        Returns
+        -------
+        plotly.graph_objs._figure.Figure
+            The imported figure.
+
+        """
+        if not path:
             return None
         try:
-            return plotly.io.read_json(path, output_type="Figure", skip_invalid=False, engine=None)
-        except Exception:
-            print("Plotly.FigureByJSONPath - Error: The JSON path is not a valid Plotly JSON file. Returning None.")
+            file = open(path)
+        except:
+            print("Plotly.FigureByJSONPath - Error: the JSON file is not a valid file. Returning None.")
             return None
+        return Plotly.FigureByJSONFile(file)
 
     @staticmethod
     def FigureByPieChart(data, values, names):
@@ -3507,135 +5935,360 @@ class Plotly:
     
     @staticmethod
     def FigureByTopology(topology,
-                         showVertices=True, vertexSize=1.1, vertexColor="black",
-                         vertexLabelKey=None, vertexGroupKey=None, vertexGroups=None,
-                         vertexMinGroup=None, vertexMaxGroup=None,
-                         showVertexLegend=False, vertexLegendLabel="Topology Vertices", vertexLegendRank=1,
-                         vertexLegendGroup=1,
-                         showEdges=True, edgeWidth=1, edgeColor="black",
-                         edgeLabelKey=None, edgeGroupKey=None, edgeGroups=None,
-                         edgeMinGroup=None, edgeMaxGroup=None,
-                         showEdgeLegend=False, edgeLegendLabel="Topology Edges", edgeLegendRank=2,
-                         edgeLegendGroup=2,
-                         showFaces=True, faceOpacity=0.5, faceColor="#FAFAFA",
-                         faceLabelKey=None, faceGroupKey=None, faceGroups=None,
-                         faceMinGroup=None, faceMaxGroup=None,
-                         showFaceLegend=False, faceLegendLabel="Topology Faces", faceLegendRank=3,
-                         faceLegendGroup=3, intensityKey=None,
-                         width=950, height=500,
-                         xAxis=False, yAxis=False, zAxis=False, axisSize=1,
-                         backgroundColor="rgba(0,0,0,0)",
-                         marginLeft=0, marginRight=0, marginTop=20, marginBottom=0, showScale=False,
-                         cbValues=None, cbTicks=5, cbX=-0.15, cbWidth=15, cbOutlineWidth=0, cbTitle="",
-                         cbSubTitle="", cbUnits="", colorScale="viridis", mantissa=6, tolerance=0.0001,
-                         # Extended styling arguments are appended to preserve the
-                         # positional API of earlier TopologicPy releases.
-                         vertexSizeKey=None, vertexColorKey=None,
-                         vertexBorderColor="black", vertexBorderWidth=0,
-                         vertexBorderColorKey=None, vertexBorderWidthKey=None,
-                         showVertexLabel=False, vertexLabelFontSize=5,
-                         directed=False, arrowSize=0.1, arrowSizeKey=None,
-                         edgeWidthKey=None, edgeColorKey=None, edgeDash=False, edgeDashKey=None,
-                         showEdgeLabel=False,
-                         faceOpacityKey=None, faceColorKey=None, intensities=None,
-                         material="default", materialKey=None, flatShading=False,
-                         ambient=None, ambientKey=None, diffuse=None, diffuseKey=None,
-                         specular=None, specularKey=None, roughness=None, roughnessKey=None,
-                         silent=False):
-        """Creates a Plotly figure from a Topologic topology."""
+             showVertices=True, vertexSize=1.1, vertexColor="black", 
+             vertexLabelKey=None, vertexGroupKey=None, vertexGroups=[], 
+             vertexMinGroup=None, vertexMaxGroup=None, 
+             showVertexLegend=False, vertexLegendLabel="Topology Vertices", vertexLegendRank=1, 
+             vertexLegendGroup=1, 
+
+             showEdges=True, edgeWidth=1, edgeColor="black", 
+             edgeLabelKey=None, edgeGroupKey=None, edgeGroups=[], 
+             edgeMinGroup=None, edgeMaxGroup=None, 
+             showEdgeLegend=False, edgeLegendLabel="Topology Edges", edgeLegendRank=2, 
+             edgeLegendGroup=2, 
+
+             showFaces=True, faceOpacity=0.5, faceColor="#FAFAFA",
+             faceLabelKey=None, faceGroupKey=None, faceGroups=[], 
+             faceMinGroup=None, faceMaxGroup=None, 
+             showFaceLegend=False, faceLegendLabel="Topology Faces", faceLegendRank=3,
+             faceLegendGroup=3, 
+             intensityKey=None,
+             
+             width=950, height=500,
+             xAxis=False, yAxis=False, zAxis=False, axisSize=1, backgroundColor='rgba(0,0,0,0)',
+             marginLeft=0, marginRight=0, marginTop=20, marginBottom=0, showScale=False,
+             
+             cbValues=[], cbTicks=5, cbX=-0.15, cbWidth=15, cbOutlineWidth=0, cbTitle="",
+             cbSubTitle="", cbUnits="", colorScale="viridis", mantissa=6, tolerance=0.0001,
+             showFaceInfo=True, faceInfoKey=None,
+                    showEdgeInfo=True, edgeInfoKey=None,
+                    showVertexInfo=True, vertexInfoKey=None,
+                    showApertures=False, showContents=False):
+        """
+        Creates a figure from the input topology.
+
+        Parameters
+        ----------
+        topology : topologic_core.Topology
+            The input topology. This must contain faces and or edges.
+
+        showVertices : bool , optional
+            If set to True the vertices will be drawn. Otherwise, they will not be drawn. Default is True.
+        vertexSize : float , optional
+            The desired size of the vertices. Default is 1.1.
+        vertexColor : str , optional
+            The desired color of the output vertices. This can be any plotly color string and may be specified as:
+            - A hex string (e.g. '#ff0000')
+            - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+            - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+            - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+            - A named CSS color.
+            The default is "black".
+        vertexLabelKey : str , optional
+            The dictionary key to use to display the vertex label. Default is None.
+        vertexGroupKey : str , optional
+            The dictionary key to use to display the vertex group. Default is None.
+        vertexGroups : list , optional
+            The list of vertex groups against which to index the color of the vertex. Default is [].
+        vertexMinGroup : int or float , optional
+            For numeric vertexGroups, vertexMinGroup is the desired minimum value for the scaling of colors. This should match the type of value associated with the vertexGroupKey. If set to None, it is set to the minimum value in vertexGroups. Default is None.
+        edgeMaxGroup : int or float , optional
+            For numeric vertexGroups, vertexMaxGroup is the desired maximum value for the scaling of colors. This should match the type of value associated with the vertexGroupKey. If set to None, it is set to the maximum value in vertexGroups. Default is None.
+        showVertexLegend : bool, optional
+            If set to True, the legend for the vertices of this topology is shown. Otherwise, it isn't. Default is False.
+        vertexLegendLabel : str , optional
+            The legend label string used to identify vertices. Default is "Topology Vertices".
+        vertexLegendRank : int , optional
+            The legend rank order of the vertices of this topology. Default is 1.
+        vertexLegendGroup : int , optional
+            The number of the vertex legend group to which the vertices of this topology belong. Default is 1.
+        
+        showEdges : bool , optional
+            If set to True the edges will be drawn. Otherwise, they will not be drawn. Default is True.
+        edgeWidth : float , optional
+            The desired thickness of the output edges. Default is 1.
+        edgeColor : str , optional
+            The desired color of the output edges. This can be any plotly color string and may be specified as:
+            - A hex string (e.g. '#ff0000')
+            - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+            - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+            - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+            - A named CSS color.
+            The default is "black".
+        edgeLabelKey : str , optional
+            The dictionary key to use to display the edge label. Default is None.
+        edgeGroupKey : str , optional
+            The dictionary key to use to display the edge group. Default is None.
+        edgeGroups : list , optional
+            The list of edge groups against which to index the color of the edge. Default is [].
+        edgeMinGroup : int or float , optional
+            For numeric edgeGroups, edgeMinGroup is the desired minimum value for the scaling of colors. This should match the type of value associated with the edgeGroupKey. If set to None, it is set to the minimum value in edgeGroups. Default is None.
+        edgeMaxGroup : int or float , optional
+            For numeric edgeGroups, edgeMaxGroup is the desired maximum value for the scaling of colors. This should match the type of value associated with the edgeGroupKey. If set to None, it is set to the maximum value in edgeGroups. Default is None.
+        showEdgeLegend : bool, optional
+            If set to True, the legend for the edges of this topology is shown. Otherwise, it isn't. Default is False.
+        edgeLegendLabel : str , optional
+            The legend label string used to identify edges. Default is "Topology Edges".
+        edgeLegendRank : int , optional
+            The legend rank order of the edges of this topology. Default is 2.
+        edgeLegendGroup : int , optional
+            The number of the edge legend group to which the edges of this topology belong. Default is 2.
+        
+        showFaces : bool , optional
+            If set to True the faces will be drawn. Otherwise, they will not be drawn. Default is True.
+        faceOpacity : float , optional
+            The desired opacity of the output faces (0=transparent, 1=opaque). Default is 0.5.
+        faceColor : str , optional
+            The desired color of the output faces. This can be any plotly color string and may be specified as:
+            - A hex string (e.g. '#ff0000')
+            - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+            - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+            - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+            - A named CSS color.
+            The default is "#FAFAFA".
+        faceLabelKey : str , optional
+            The dictionary key to use to display the face label. Default is None.
+        faceGroupKey : str , optional
+            The dictionary key to use to display the face group. Default is None.
+        faceGroups : list , optional
+            The list of face groups against which to index the color of the face. This can bhave numeric or string values. This should match the type of value associated with the faceGroupKey. Default is [].
+        faceMinGroup : int or float , optional
+            For numeric faceGroups, minGroup is the desired minimum value for the scaling of colors. This should match the type of value associated with the faceGroupKey. If set to None, it is set to the minimum value in faceGroups. Default is None.
+        faceMaxGroup : int or float , optional
+            For numeric faceGroups, maxGroup is the desired maximum value for the scaling of colors. This should match the type of value associated with the faceGroupKey. If set to None, it is set to the maximum value in faceGroups. Default is None.
+        showFaceLegend : bool, optional
+            If set to True, the legend for the faces of this topology is shown. Otherwise, it isn't. Default is False.
+        faceLegendLabel : str , optional
+            The legend label string used to idenitfy edges. Default is "Topology Faces".
+        faceLegendRank : int , optional
+            The legend rank order of the faces of this topology. Default is 3.
+        faceLegendGroup : int , optional
+            The number of the face legend group to which the faces of this topology belong. Default is 3.
+        width : int , optional
+            The width in pixels of the figure. The default value is 950.
+        height : int , optional
+            The height in pixels of the figure. The default value is 950.
+        xAxis : bool , optional
+            If set to True the x axis is drawn. Otherwise it is not drawn. Default is False.
+        yAxis : bool , optional
+            If set to True the y axis is drawn. Otherwise it is not drawn. Default is False.
+        zAxis : bool , optional
+            If set to True the z axis is drawn. Otherwise it is not drawn. Default is False.
+        backgroundColor : list or str , optional
+            The desired background color. This can be any color list or plotly color string and may be specified as:
+            - An rgb list (e.g. [255,0,0])
+            - A cmyk list (e.g. [0.5, 0, 0.25, 0.2])
+            - A hex string (e.g. '#ff0000')
+            - An rgb/rgba string (e.g. 'rgb(255,0,0)')
+            - An hsl/hsla string (e.g. 'hsl(0,100%,50%)')
+            - An hsv/hsva string (e.g. 'hsv(0,100%,100%)')
+            - A named CSS color.
+            The default is 'rgba(0,0,0,0)' (transparent).
+        marginLeft : int , optional
+            The size in pixels of the left margin. The default value is 0.
+        marginRight : int , optional
+            The size in pixels of the right margin. The default value is 0.
+        marginTop : int , optional
+            The size in pixels of the top margin. The default value is 20.
+        marginBottom : int , optional
+            The size in pixels of the bottom margin. The default value is 0.
+        camera : list , optional
+            The desired location of the camera). Default is [-1.25, -1.25, 1.25].
+        center : list , optional
+            The desired center (camera target). Default is [0, 0, 0].
+        up : list , optional
+            The desired up vector. Default is [0, 0, 1].
+        renderer : str , optional
+            The desired renderer. See Plotly.Renderers(). Default is "notebook".
+        intensityKey : str , optional
+            If not None, the dictionary of each vertex is searched for the value associated with the intensity key. This value is then used to color-code the vertex based on the colorScale. Default is None.
+        showScale : bool , optional
+            If set to True, the colorbar is shown. Default is False.
+        cbValues : list , optional
+            The input list of values to use for the colorbar. Default is [].
+        cbTicks : int , optional
+            The number of ticks to use on the colorbar. Default is 5.
+        cbX : float , optional
+            The x location of the colorbar. Default is -0.15.
+        cbWidth : int , optional
+            The width in pixels of the colorbar. Default is 15
+        cbOutlineWidth : int , optional
+            The width in pixels of the outline of the colorbar. Default is 0.
+        cbTitle : str , optional
+            The title of the colorbar. Default is "".
+        cbSubTitle : str , optional
+            The subtitle of the colorbar. Default is "".
+        cbUnits: str , optional
+            The units used in the colorbar. Default is ""
+        colorScale : str , optional
+            The desired type of plotly color scales to use (e.g. "viridis", "plasma"). Default is "viridis". For a full list of names, see https://plotly.com/python/builtin-colorscales/.
+        mantissa : int , optional
+            The desired length of the mantissa for the values listed on the colorbar. Default is 6.
+        tolerance : float , optional
+            The desired tolerance. Default is 0.0001.
+
+
+        showFaceInfo, showEdgeInfo, showVertexInfo : bool, optional
+            Enable hover information independently of permanent labels and
+            geometry visibility. Default is True for each.
+        faceInfoKey, edgeInfoKey, vertexInfoKey : str or list of str, optional
+            One dictionary key, multiple keys, or "*" for all keys. None
+            uses the corresponding LabelKey when provided, otherwise the
+            original entity's display index. Missing values are omitted.
+        showApertures, showContents : bool, optional
+            Display tagged apertures and non-aperture contents independently
+            on the root and all its subtopologies. Both default to False.
+            Attachments use their own geometry dimension and color/opacity
+            dictionaries (cyan for apertures, orange for other contents).
+
+        Returns
+        -------
+        Plotly figure
+
+        """
         from topologicpy.Topology import Topology
+        from topologicpy.Color import Color
 
         if not Topology.IsInstance(topology, "Topology"):
-            if not silent:
-                print("Plotly.FigureByTopology - Error: The input topology is not valid. Returning None.")
+            print("Plotly.FigureByTopology - Error: the input topology is not a valid topology. Returning None.")
             return None
-
-        data = Plotly.DataByTopology(
-            topology=topology,
-            showVertices=showVertices, vertexSize=vertexSize, vertexSizeKey=vertexSizeKey,
-            vertexColor=vertexColor, vertexColorKey=vertexColorKey, vertexLabelKey=vertexLabelKey,
-            vertexBorderColor=vertexBorderColor, vertexBorderWidth=vertexBorderWidth,
-            vertexBorderColorKey=vertexBorderColorKey, vertexBorderWidthKey=vertexBorderWidthKey,
-            showVertexLabel=showVertexLabel, vertexLabelFontSize=vertexLabelFontSize,
-            vertexGroupKey=vertexGroupKey, vertexGroups=vertexGroups,
-            vertexMinGroup=vertexMinGroup, vertexMaxGroup=vertexMaxGroup,
-            showVertexLegend=showVertexLegend, vertexLegendLabel=vertexLegendLabel,
-            vertexLegendRank=vertexLegendRank, vertexLegendGroup=vertexLegendGroup,
-            directed=directed, arrowSize=arrowSize, arrowSizeKey=arrowSizeKey,
-            showEdges=showEdges, edgeWidth=edgeWidth, edgeWidthKey=edgeWidthKey,
-            edgeColor=edgeColor, edgeColorKey=edgeColorKey, edgeDash=edgeDash,
-            edgeDashKey=edgeDashKey, edgeLabelKey=edgeLabelKey, showEdgeLabel=showEdgeLabel,
-            edgeGroupKey=edgeGroupKey, edgeGroups=edgeGroups,
-            edgeMinGroup=edgeMinGroup, edgeMaxGroup=edgeMaxGroup,
-            showEdgeLegend=showEdgeLegend, edgeLegendLabel=edgeLegendLabel,
-            edgeLegendRank=edgeLegendRank, edgeLegendGroup=edgeLegendGroup,
-            showFaces=showFaces, faceOpacity=faceOpacity, faceOpacityKey=faceOpacityKey,
-            faceColor=faceColor, faceColorKey=faceColorKey, faceLabelKey=faceLabelKey,
-            faceGroupKey=faceGroupKey, faceGroups=faceGroups,
-            faceMinGroup=faceMinGroup, faceMaxGroup=faceMaxGroup,
-            showFaceLegend=showFaceLegend, faceLegendLabel=faceLegendLabel,
-            faceLegendRank=faceLegendRank, faceLegendGroup=faceLegendGroup,
-            intensityKey=intensityKey, intensities=intensities,
-            material=material, materialKey=materialKey, flatShading=flatShading,
-            ambient=ambient, ambientKey=ambientKey, diffuse=diffuse, diffuseKey=diffuseKey,
-            specular=specular, specularKey=specularKey, roughness=roughness, roughnessKey=roughnessKey,
-            colorScale=colorScale, mantissa=mantissa, tolerance=tolerance, silent=silent,
-        )
-        if data is None:
-            return None
-        figure = Plotly.FigureByData(
-            data=data, width=width, height=height,
-            xAxis=xAxis, yAxis=yAxis, zAxis=zAxis, axisSize=axisSize,
-            backgroundColor=backgroundColor,
-            marginLeft=marginLeft, marginRight=marginRight,
-            marginTop=marginTop, marginBottom=marginBottom,
-            tolerance=tolerance,
-        )
-        if figure is not None and showScale:
-            values = cbValues if cbValues is not None else intensities
-            figure = Plotly.AddColorBar(
-                figure, values=values, nTicks=cbTicks, xPosition=cbX,
-                width=cbWidth, outlineWidth=cbOutlineWidth,
-                title=cbTitle, subTitle=cbSubTitle, units=cbUnits,
-                colorScale=colorScale, mantissa=mantissa,
-            )
+        data = Plotly.DataByTopology(topology=topology,
+                       showVertices=showVertices, vertexSize=vertexSize, vertexColor=vertexColor, 
+                       vertexLabelKey=vertexLabelKey, vertexGroupKey=vertexGroupKey, vertexGroups=vertexGroups, 
+                       vertexMinGroup=vertexMinGroup, vertexMaxGroup=vertexMaxGroup, 
+                       showVertexLegend=showVertexLegend, vertexLegendLabel=vertexLegendLabel, vertexLegendRank=vertexLegendRank,
+                       vertexLegendGroup=vertexLegendGroup,
+                       showEdges=showEdges, edgeWidth=edgeWidth, edgeColor=edgeColor, 
+                       edgeLabelKey=edgeLabelKey, edgeGroupKey=edgeGroupKey, edgeGroups=edgeGroups, 
+                       edgeMinGroup=edgeMinGroup, edgeMaxGroup=edgeMaxGroup, 
+                       showEdgeLegend=showEdgeLegend, edgeLegendLabel=edgeLegendLabel, edgeLegendRank=edgeLegendRank, 
+                       edgeLegendGroup=edgeLegendGroup,
+                       showFaces=showFaces, faceOpacity=faceOpacity, faceColor=faceColor,
+                       faceLabelKey=faceLabelKey, faceGroupKey=faceGroupKey, faceGroups=faceGroups, 
+                       faceMinGroup=faceMinGroup, faceMaxGroup=faceMaxGroup, 
+                       showFaceLegend=showFaceLegend, faceLegendLabel=faceLegendLabel, faceLegendRank=faceLegendRank,
+                       faceLegendGroup=faceLegendGroup, 
+                       intensityKey=intensityKey, colorScale=colorScale, mantissa=mantissa, tolerance=tolerance,
+                       showFaceInfo=showFaceInfo, faceInfoKey=faceInfoKey,
+                        showEdgeInfo=showEdgeInfo, edgeInfoKey=edgeInfoKey,
+                        showVertexInfo=showVertexInfo, vertexInfoKey=vertexInfoKey,
+                        showApertures=showApertures, showContents=showContents)
+        figure = Plotly.FigureByData(data=data, width=width, height=height,
+                                     xAxis=xAxis, yAxis=yAxis, zAxis=zAxis, axisSize=axisSize,
+                                     backgroundColor=Color.AnyToHex(backgroundColor),
+                                     marginLeft=marginLeft, marginRight=marginRight,
+                                     marginTop=marginTop, marginBottom=marginBottom,
+                                     tolerance=tolerance)
+        if showScale:
+            figure = Plotly.AddColorBar(figure, values=cbValues, nTicks=cbTicks, xPosition=cbX, width=cbWidth, outlineWidth=cbOutlineWidth, title=cbTitle, subTitle=cbSubTitle, units=cbUnits, colorScale=colorScale, mantissa=mantissa)
         return figure
     
     @staticmethod
     def FigureExportToJSON(figure, path, overwrite=False):
-        """Exports a Plotly figure to JSON."""
-        if not Plotly._plotly_available(silent=False) or not isinstance(figure, go.Figure):
+        """
+        Exports the input plotly figure to a JSON file.
+
+        Parameters
+        ----------
+        figure : plotly.graph_objs._figure.Figure
+            The input plotly figure.
+        path : str
+            The input file path.
+        overwrite : bool , optional
+            If set to True the ouptut file will overwrite any pre-existing file. Otherwise, it won't.
+
+        Returns
+        -------
+        bool
+            True if the export operation is successful. False otherwise.
+
+        """
+        if not isinstance(figure, plotly.graph_objs._figure.Figure):
+            print("Plotly.FigureExportToJSON - Error: The input figure is not a plolty figure. Returning None.")
             return None
-        if not isinstance(path, (str, os.PathLike)):
+        if not isinstance(path, str):
+            print("Plotly.FigureExportToJSON - Error: The input path is not a string. Returning None.")
             return None
-        path = os.fspath(path)
-        if not path.lower().endswith(".json"):
-            path += ".json"
-        if not overwrite and os.path.exists(path):
-            print("Plotly.FigureExportToJSON - Error: A file already exists at this location and overwrite is False. Returning None.")
-            return None
+        # Make sure the file extension is .json
+        ext = path[len(path)-5:len(path)]
+        if ext.lower() != ".json":
+            path = path+".json"
+        f = None
         try:
-            plotly.io.write_json(figure, path, validate=True, pretty=False, remove_uids=True, engine=None)
-            return True
+            if overwrite == True:
+                f = open(path, "w")
+            else:
+                f = open(path, "x") # Try to create a new File
+        except:
+           print("Plotly.FigureExportToJSON - Error: Could not create a new file at the following location: "+path+". Returning None.")
+           return None
+        try:
+            if f:
+                plotly.io.write_json(figure, f, validate=True, pretty=False, remove_uids=True, engine=None)
+                f.close()
+                return True
         except Exception as exc:
+            if f:
+                try:
+                    f.close()
+                except Exception:
+                    pass
+            if not overwrite and os.path.exists(path):
+                try:
+                    os.remove(path)
+                except Exception:
+                    pass
             print(f"Plotly.FigureExportToJSON - Error: {exc}. Returning None.")
             return None
+        if f:
+            try:
+                f.close()
+            except Exception:
+                pass
+        return False
 
     @staticmethod
     def FigureExportToPDF(figure, path, width=1920, height=1200, overwrite=False):
-        """Exports a Plotly figure to PDF."""
-        if not Plotly._plotly_available(silent=False) or not isinstance(figure, go.Figure):
+        """
+        Exports the input plotly figure to a PDF file.
+
+        Parameters
+        ----------
+        figure : plotly.graph_objs._figure.Figure
+            The input plotly figure.
+        path : str
+            The input file path.
+        width : int, optional
+            The width of the exported image in pixels. Default is 1920.
+        height : int , optional
+            The height of the exported image in pixels. Default is 1200.
+        overwrite : bool , optional
+            If set to True the ouptut file will overwrite any pre-existing file. Otherwise, it won't.
+
+        Returns
+        -------
+        bool
+            True if the export operation is successful. False otherwise.
+
+        """
+        import os
+        if not isinstance(figure, plotly.graph_objs._figure.Figure):
+            print("Plotly.FigureExportToPDF - Error: The input figure is not a plolty figure. Returning None.")
             return None
-        if not isinstance(path, (str, os.PathLike)):
+        if not isinstance(path, str):
+            print("Plotly.FigureExportToPDF - Error: The input path is not a string. Returning None.")
             return None
-        path = os.fspath(path)
-        if not path.lower().endswith(".pdf"):
-            path += ".pdf"
-        if not overwrite and os.path.exists(path):
-            print("Plotly.FigureExportToPDF - Error: A file already exists at this location and overwrite is False. Returning None.")
+        # Make sure the file extension is .pdf
+        ext = path[len(path)-4:len(path)]
+        if ext.lower() != ".pdf":
+            path = path+".pdf"
+        
+        if overwrite == False and os.path.exists(path):
+            print("Plotly.FigureExportToPDF - Error: A file already exists at this location and overwrite is set to False. Returning None.")
             return None
+
         try:
-            plotly.io.write_image(figure, path, format="pdf", scale=1, width=int(width), height=int(height), validate=True)
+            plotly.io.write_image(figure, path, format='pdf', scale=1, width=width, height=height, validate=True, engine='auto')
             return True
         except Exception as exc:
             print(f"Plotly.FigureExportToPDF - Error: {exc}. Returning None.")
@@ -3643,19 +6296,46 @@ class Plotly:
     
     @staticmethod
     def FigureExportToPNG(figure, path, width=1920, height=1200, overwrite=False):
-        """Exports a Plotly figure to PNG."""
-        if not Plotly._plotly_available(silent=False) or not isinstance(figure, go.Figure):
+        """
+        Exports the input plotly figure to a PNG file.
+
+        Parameters
+        ----------
+        figure : plotly.graph_objs._figure.Figure
+            The input plotly figure.
+        path : str
+            The input file path.
+        width : int, optional
+            The width of the exported image in pixels. Default is 1920.
+        height : int , optional
+            The height of the exported image in pixels. Default is 1200.
+        overwrite : bool , optional
+            If set to True the ouptut file will overwrite any pre-existing file. Otherwise, it won't.
+
+        Returns
+        -------
+        bool
+            True if the export operation is successful. False otherwise.
+
+        """
+        import os
+        if not isinstance(figure, plotly.graph_objs._figure.Figure):
+            print("Plotly.FigureExportToPNG - Error: The input figure is not a plolty figure. Returning None.")
             return None
-        if not isinstance(path, (str, os.PathLike)):
+        if not isinstance(path, str):
+            print("Plotly.FigureExportToPNG - Error: The input path is not a string. Returning None.")
             return None
-        path = os.fspath(path)
-        if not path.lower().endswith(".png"):
-            path += ".png"
-        if not overwrite and os.path.exists(path):
-            print("Plotly.FigureExportToPNG - Error: A file already exists at this location and overwrite is False. Returning None.")
+        # Make sure the file extension is .png
+        ext = path[len(path)-4:len(path)]
+        if ext.lower() != ".png":
+            path = path+".png"
+        
+        if overwrite == False and os.path.exists(path):
+            print("Plotly.FigureExportToPNG - Error: A file already exists at this location and overwrite is set to False. Returning None.")
             return None
+
         try:
-            plotly.io.write_image(figure, path, format="png", scale=1, width=int(width), height=int(height), validate=True)
+            plotly.io.write_image(figure, path, format='png', scale=1, width=width, height=height, validate=True, engine='auto')
             return True
         except Exception as exc:
             print(f"Plotly.FigureExportToPNG - Error: {exc}. Returning None.")
@@ -3663,19 +6343,46 @@ class Plotly:
     
     @staticmethod
     def FigureExportToSVG(figure, path, width=1920, height=1200, overwrite=False):
-        """Exports a Plotly figure to SVG."""
-        if not Plotly._plotly_available(silent=False) or not isinstance(figure, go.Figure):
+        """
+        Exports the input plotly figure to a SVG file.
+
+        Parameters
+        ----------
+        figure : plotly.graph_objs._figure.Figure
+            The input plotly figure.
+        path : str
+            The input file path.
+        width : int, optional
+            The width of the exported image in pixels. Default is 1920.
+        height : int , optional
+            The height of the exported image in pixels. Default is 1200.
+        overwrite : bool , optional
+            If set to True the ouptut file will overwrite any pre-existing file. Otherwise, it won't.
+
+        Returns
+        -------
+        bool
+            True if the export operation is successful. False otherwise.
+
+        """
+        import os
+        if not isinstance(figure, plotly.graph_objs._figure.Figure):
+            print("Plotly.FigureExportToSVG - Error: The input figure is not a plolty figure. Returning None.")
             return None
-        if not isinstance(path, (str, os.PathLike)):
+        if not isinstance(path, str):
+            print("Plotly.FigureExportToSVG - Error: The input path is not a string. Returning None.")
             return None
-        path = os.fspath(path)
-        if not path.lower().endswith(".svg"):
-            path += ".svg"
-        if not overwrite and os.path.exists(path):
-            print("Plotly.FigureExportToSVG - Error: A file already exists at this location and overwrite is False. Returning None.")
+        # Make sure the file extension is .svg
+        ext = path[len(path)-4:len(path)]
+        if ext.lower() != ".svg":
+            path = path+".svg"
+        
+        if overwrite == False and os.path.exists(path):
+            print("Plotly.FigureExportToSVG - Error: A file already exists at this location and overwrite is set to False. Returning None.")
             return None
+
         try:
-            plotly.io.write_image(figure, path, format="svg", scale=1, width=int(width), height=int(height), validate=True)
+            plotly.io.write_image(figure, path, format='svg', scale=1, width=width, height=height, validate=True, engine='auto')
             return True
         except Exception as exc:
             print(f"Plotly.FigureExportToSVG - Error: {exc}. Returning None.")
@@ -3683,82 +6390,120 @@ class Plotly:
     
     @staticmethod
     def SetCamera(figure, camera=None, center=None, up=None, projection="perspective"):
-        """Sets the 3D scene camera of a Plotly figure."""
-        if not Plotly._plotly_available(silent=True) or not isinstance(figure, go.Figure):
+        """
+        Sets the camera for the input figure.
+
+        Parameters
+        ----------
+        figure : plotly.graph_objs._figure.Figure
+            The input plotly figure.
+        camera : list , optional
+            The desired location of the camera. Default is [-1.25, -1.25, 1.25].
+        center : list , optional
+            The desired center (camera target). Default is [0, 0, 0].
+        up : list , optional
+            The desired up vector. Default is [0, 0, 1].
+        projection : str , optional
+            The desired type of projection. The options are "orthographic" or "perspective". It is case insensitive. Default is "perspective"
+        
+        Returns
+        -------
+        plotly.graph_objs._figure.Figure
+            The updated figure
+
+        """
+        if not Plotly._plotly_available(silent=True):
             return None
-
-        def vector(value, default):
-            if isinstance(value, (list, tuple)) and len(value) >= 3:
-                try:
-                    return [float(value[0]), float(value[1]), float(value[2])]
-                except Exception:
-                    pass
-            return list(default)
-
-        eye = vector(camera, [-1.25, -1.25, 1.25])
-        target = vector(center, [0.0, 0.0, 0.0])
-        up_vector = vector(up, [0.0, 0.0, 1.0])
-        projection_name = "orthographic" if "ortho" in str(projection or "perspective").lower() else "perspective"
-        figure.update_layout(scene_camera=dict(
-            eye=dict(x=eye[0], y=eye[1], z=eye[2]),
-            center=dict(x=target[0], y=target[1], z=target[2]),
-            up=dict(x=up_vector[0], y=up_vector[1], z=up_vector[2]),
-            projection=dict(type=projection_name),
-        ))
+        if not isinstance(figure, plotly.graph_objs._figure.Figure):
+            return None
+        if not isinstance(camera, list) or len(camera) < 3:
+            camera = [-1.25, -1.25, 1.25]
+        if not isinstance(center, list) or len(center) < 3:
+            center = [0, 0, 0]
+        if not isinstance(up, list) or len(up) < 3:
+            up = [0, 0, 1]
+        projection = str(projection or "perspective").lower()
+        if "ortho" in projection:
+            projection = "orthographic"
+        else:
+            projection = "perspective"
+        scene_camera = dict(
+        up=dict(x=up[0], y=up[1], z=up[2]),
+        eye=dict(x=camera[0], y=camera[1], z=camera[2]),
+        center=dict(x=center[0], y=center[1], z=center[2]),
+        projection=dict(type=projection)
+        )
+        figure.update_layout(scene_camera=scene_camera)
         return figure
 
     @staticmethod
-    def Show(figure, camera=None, center=None, up=None, renderer=None, projection=None):
-        """Displays a Plotly figure without silently overwriting its existing camera.
-
-        Camera components are changed only when the corresponding arguments are
-        explicitly supplied. This preserves camera settings applied with
-        ``figure.update_layout`` or ``Plotly.SetCamera``.
+    def Show(figure, camera=None, center=None, up=None, renderer=None, projection="perspective"):
         """
+        Shows the input figure.
+
+        Parameters
+        ----------
+        figure : plotly.graph_objs._figure.Figure
+            The input plotly figure.
+        camera : list , optional
+            The desired location of the camera. Default is [0, 0, 0].
+        center : list , optional
+            The desired center (camera target). Default is [0, 0, 0].
+        up : list , optional
+            The desired up vector. Default is [0, 0, 1].
+        renderer : str , optional
+            The desired renderer. See Plotly.Renderers(). If set to None, the code will attempt to discover the most suitable renderer. Default is None.
+        projection : str, optional
+            The desired type of projection. The options are "orthographic" or "perspective". It is case insensitive. Default is "perspective"
+
+        
+        Returns
+        -------
+        None
+            
+        """
+
         if not Plotly._plotly_available(silent=False):
             return None
-        if not isinstance(figure, go.Figure):
-            print("Plotly.Show - Error: The input is not a Plotly figure. Returning None.")
+        if figure == None:
+            print("Plotly.Show - Error: The input is NULL. Returning None.")
             return None
+        if not isinstance(camera, list) or len(camera) < 3:
+            camera = [-1.25, -1.25, 1.25]
+        if not isinstance(center, list) or len(center) < 3:
+            center = [0, 0, 0]
+        if not isinstance(up, list) or len(up) < 3:
+            up = [0, 0, 1]
+        if not isinstance(figure, plotly.graph_objs._figure.Figure):
+            print("Plotly.Show - Error: The input is not a figure. Returning None.")
+            return None
+        if renderer == None:
+            renderer = Plotly.Renderer()
+        if not isinstance(renderer, str) or not renderer.lower() in Plotly.Renderers():
+            print("Plotly.Show - Error: The input renderer is not in the approved list of renderers. Returning None.")
+            return None
+        # Set up camera projection
+        if "ortho" in projection.lower():
+            camera_settings = dict(eye=dict(x=camera[0], y=camera[1], z=camera[2]),
+                                center=dict(x=center[0], y=center[1], z=center[2]),
+                                up=dict(x=up[0], y=up[1], z=up[2]),
+                                projection=dict(type="orthographic"))
+        else:
+            camera_settings = dict(eye=dict(x=camera[0], y=camera[1], z=camera[2]),
+                                center=dict(x=center[0], y=center[1], z=center[2]),
+                                up=dict(x=up[0], y=up[1], z=up[2]),
+                                projection=dict(type="perspective"))
 
-        if any(value is not None for value in (camera, center, up, projection)):
-            existing = figure.layout.scene.camera.to_plotly_json() if figure.layout.scene.camera else {}
-
-            def vector(value, current, default):
-                if value is None:
-                    raw = current or {}
-                    return [raw.get("x", default[0]), raw.get("y", default[1]), raw.get("z", default[2])]
-                if isinstance(value, (list, tuple)) and len(value) >= 3:
-                    try:
-                        return [float(value[0]), float(value[1]), float(value[2])]
-                    except Exception:
-                        pass
-                return list(default)
-
-            eye = vector(camera, existing.get("eye"), [-1.25, -1.25, 1.25])
-            target = vector(center, existing.get("center"), [0.0, 0.0, 0.0])
-            up_vector = vector(up, existing.get("up"), [0.0, 0.0, 1.0])
-            current_projection = (existing.get("projection") or {}).get("type", "perspective")
-            projection_name = current_projection if projection is None else ("orthographic" if "ortho" in str(projection).lower() else "perspective")
-            figure.update_layout(scene_camera=dict(
-                eye=dict(x=eye[0], y=eye[1], z=eye[2]),
-                center=dict(x=target[0], y=target[1], z=target[2]),
-                up=dict(x=up_vector[0], y=up_vector[1], z=up_vector[2]),
-                projection=dict(type=projection_name),
-            ))
-
-        renderer = Plotly.Renderer() if renderer is None else str(renderer).lower()
-        if renderer == "offline":
-            if ofl is None:
-                return None
+        figure.update_layout(
+            scene_camera = camera_settings,
+            scene=dict(aspectmode="data"),
+            autosize=True,
+            margin=dict(l=40, r=40, t=40, b=40)
+            )
+        if renderer.lower() == "offline":
             ofl.plot(figure)
-            return None
-
-        available = Plotly.Renderers()
-        if renderer not in available:
-            print("Plotly.Show - Error: The input renderer is not available. Returning None.")
-            return None
-        figure.show(renderer=renderer)
+        else:
+            figure.show(renderer=renderer)
         return None
 
     @staticmethod
@@ -3793,30 +6538,58 @@ class Plotly:
 
     @staticmethod
     def Renderers():
-        """Returns the Plotly renderers available in the current installation."""
-        if not Plotly._plotly_available(silent=True):
-            return []
-        try:
-            names = list(plotly.io.renderers)
-        except Exception:
-            names = []
-        if "offline" not in names:
-            names.append("offline")
-        return names
+        """
+        Returns a list of the available plotly renderers.
+
+        Parameters
+        ----------
+        
+        Returns
+        -------
+        list
+            The list of the available plotly renderers.
+
+        """
+        return ['plotly_mimetype', 'jupyterlab', 'nteract', 'vscode',
+         'notebook', 'notebook_connected', 'kaggle', 'azure', 'colab',
+         'cocalc', 'databricks', 'json', 'png', 'jpeg', 'jpg', 'svg',
+         'pdf', 'browser', 'firefox', 'chrome', 'chromium', 'iframe',
+         'iframe_connected', 'sphinx_gallery', 'sphinx_gallery_png', 'offline']
 
     @staticmethod
-    def ExportToImage(figure, path, format="png", width=1920, height=1080):
-        """Exports a Plotly figure to a static image using the current Kaleido pathway."""
-        if not Plotly._plotly_available(silent=True) or not isinstance(figure, go.Figure):
+    def ExportToImage(figure, path, format="png", width="1920", height="1080"):
+        """
+        Exports the plotly figure to an image.
+
+        Parameters
+        ----------
+        figure : plotly.graph_objs._figure.Figure
+            The input plotly figure.
+        path : str
+            The image file path.
+        format : str , optional
+            The desired format. This can be any of "jpg", "jpeg", "pdf", "png", "svg", or "webp". It is case insensitive. Default is "png". 
+        width : int , optional
+            The width in pixels of the figure. The default value is 1920.
+        height : int , optional
+            The height in pixels of the figure. The default value is 1080.
+        
+        Returns
+        -------
+        bool
+            True if the image was exported sucessfully. False otherwise.
+
+        """
+        if not isinstance(figure, plotly.graph_objs._figure.Figure):
             return None
-        if not isinstance(path, (str, os.PathLike)):
+        if not isinstance(path, str):
             return None
-        fmt = str(format or "png").lower()
-        if fmt not in ["jpg", "jpeg", "pdf", "png", "svg", "webp"]:
+        if not format.lower() in ["jpg", "jpeg", "pdf", "png", "svg", "webp"]:
             return None
-        path = os.fspath(path)
+        returnStatus = False
         try:
-            plotly.io.write_image(figure, path, format=fmt, width=int(width), height=int(height), validate=True)
-            return True
-        except Exception:
-            return False
+            plotly.io.write_image(figure, path, format=format.lower(), scale=None, width=width, height=height, validate=True, engine='auto')
+            returnStatus = True
+        except:
+            returnStatus = False
+        return returnStatus

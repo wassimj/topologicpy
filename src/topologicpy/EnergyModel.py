@@ -2721,6 +2721,7 @@ class EnergyModel:
                     if not gross.buffer(tolerance).covers(polygon):
                         raise ValueError('GEM opening extends outside its parent face: '+opening['id'])
                     source_openings.append((opening,polygon))
+                structural_holes=[]
                 for hole_number,hole in enumerate(face.get('holes',[])):
                     polygon=Polygon(project(hole))
                     if not polygon.is_valid or polygon.area<=1e-13:
@@ -2729,9 +2730,12 @@ class EnergyModel:
                         raise ValueError('GEM hole extends outside its parent face: '+face['id'])
                     # When the same opening is represented both as an aperture
                     # and an internal wire, the aperture carries its type.
-                    if any(polygon.symmetric_difference(existing).area<=max(1e-8,polygon.area*1e-8)
-                           for _,existing in source_openings):
+                    matching=next((i for i,(_,existing) in enumerate(source_openings)
+                                   if polygon.symmetric_difference(existing).area<=max(1e-8,polygon.area*1e-8)),None)
+                    if matching is not None:
+                        structural_holes.append(matching)
                         continue
+                    structural_holes.append(len(source_openings))
                     source_openings.append((dict(id=f"{face['id']}:hole{hole_number}",
                         type=2,vertices=hole,dictionary={'tpy_parent_id':fd.get('tpy_id')}),polygon))
                 if source_openings:
@@ -2748,7 +2752,10 @@ class EnergyModel:
                                      or is_shade and fd.get('glazing_geometry')):
                     subfaces.append(dict(type=2,vertices=boundary))
                     submap.append(dict(id=face['id']+':air',dictionary={'tpy_parent_id':fd.get('tpy_id')},area_m2=gross.area))
-                panels.append(dict(vertices=boundary,openings=subfaces))
+                # Only actual inner boundary wires affect the room shell. An
+                # ordinary hosted aperture does not subtract room volume.
+                # This index list is internal validation metadata, not GEM syntax.
+                panels.append(dict(vertices=boundary,openings=subfaces,structural_holes=structural_holes))
                 for opening_index, row in enumerate(submap, 1):
                     row['opening_index'] = opening_index
                 panel_map.append(dict(id=face['id'],surface_index=len(panels),dictionary=fd,area_m2=gross.area,
@@ -2918,43 +2925,109 @@ class EnergyModel:
                     shade_count+=1
                 continue
             if expected is not None and expected[ri].get('kind')=='shade':raise ValueError('GEM shading was converted to a room.')
-            vertices=np.unique(np.round([p for f in room['faces'] for p in f['vertices']],12),axis=0)
-            def shell_closed(edge_tolerance):
-                from scipy.spatial import cKDTree
-                tree = cKDTree(vertices)
-                representatives = {}
-                for vi, point in enumerate(vertices):
-                    if vi in representatives:
+            if expected is not None and (room['name']!=expected[ri]['name'] or len(room['faces'])!=len(expected[ri]['faces'])):
+                raise ValueError('GEM room identity or face count changed.')
+            # Gross panel loops alone cannot describe a room with a true
+            # inner boundary (e.g. a floor surrounding an adjacent shaft).
+            # GEM represents such loops as child openings; recover the net
+            # shell without cutting the parent or subtracting ordinary windows.
+            gross_rings = [np.asarray(f['vertices'], dtype=float) for f in room['faces']]
+            candidates = {}
+            known = set()
+            infer = expected is None or any('structural_holes' not in f for f in expected[ri]['faces'])
+            for fi, (face, ring) in enumerate(zip(room['faces'], gross_rings)):
+                o,u,v,n = EnergyModel._GEMFrame(ring)
+                parent = Polygon(np.column_stack(((ring-o)@u,(ring-o)@v)))
+                indices = (range(len(face['openings'])) if infer else
+                           expected[ri]['faces'][fi]['structural_holes'])
+                for oi in indices:
+                    if not 0 <= oi < len(face['openings']):
+                        raise ValueError(f'GEM room {room["name"]}: lost a structural hole on panel {fi+1}.')
+                    hole = np.asarray(face['openings'][oi]['vertices'], dtype=float)
+                    poly = Polygon(np.column_stack(((hole-o)@u,(hole-o)@v)))
+                    if (not poly.is_valid or poly.area <= 1e-13 or
+                        np.max(np.abs((hole-o)@n)) > tolerance or
+                        not parent.buffer(tolerance).covers(poly)):
+                        raise ValueError(f'GEM room {room["name"]}: invalid opening on panel {fi+1}.')
+                    # A full-face virtual aperture is not an inner boundary.
+                    if infer and (parent.symmetric_difference(poly).area <= 1e-12 or
+                                  parent.boundary.intersection(poly.boundary).length > tolerance):
                         continue
-                    for j in tree.query_ball_point(point, edge_tolerance):
-                        representatives.setdefault(j, vi)
+                    if np.dot(EnergyModel._GEMFrame(hole)[3], n) > 0:
+                        hole = hole[::-1]
+                    candidates[(fi,oi)] = hole
+                    if not infer:
+                        known.add((fi,oi))
+            def shell_check(edge_tolerance, use_candidates=True):
+                from scipy.spatial import cKDTree
+                # Source-free validation first checks the gross shell. Only
+                # fully matched, oppositely directed child loops can supply
+                # missing incidences; a hosted opening alone proves nothing.
+                active_candidates=candidates if use_candidates else {}
+                vertices=np.unique(np.round(np.vstack(gross_rings+list(active_candidates.values())),12),axis=0)
+                tree=cKDTree(vertices)
+                representatives={}
+                for vi,point in enumerate(vertices):
+                    if vi not in representatives:
+                        for j in tree.query_ball_point(point,edge_tolerance):
+                            representatives.setdefault(j,vi)
                 def key(point):
-                    _, index = tree.query(point)
+                    _, index=tree.query(point)
                     return representatives[int(index)]
-                edges = {}
-                for face in room['faces']:
-                    p = np.asarray(face['vertices'])
-                    for a,b in zip(p,np.roll(p,-1,axis=0)):
+                def incidences(ring):
+                    result=[]
+                    for a,b in zip(ring,np.roll(ring,-1,axis=0)):
                         d=b-a; length2=float(d@d)
-                        if length2 < 1e-24:
-                            return False
+                        if length2<1e-24 or key(a)==key(b):
+                            return None
                         t=(vertices-a)@d/length2
                         mask=(t>1e-10)&(t<1-1e-10)&(np.linalg.norm(vertices-a-t[:,None]*d,axis=1)<=edge_tolerance)
                         chain=np.vstack((a,vertices[mask][np.argsort(t[mask])],b))
-                        if key(a)==key(b):
-                            # Never erase a real serialized edge to certify closure.
-                            return False
                         for x,y in zip(chain,chain[1:]):
                             x,y=key(x),key(y)
-                            if x==y:
-                                continue
-                            edges.setdefault(tuple(sorted((x,y))),[]).append(1 if x<y else -1)
-                return bool(edges) and all(len(values)==2 and sum(values)==0 for values in edges.values())
-            if not shell_closed(min(tolerance,1e-8)) and not shell_closed(tolerance):
-                raise ValueError('Saved GEM room shell is not closed and consistently oriented.')
+                            if x!=y:
+                                result.append((tuple(sorted((x,y))),1 if x<y else -1))
+                    return result
+                edges={}
+                def add(items):
+                    for edge,sign in items:
+                        edges.setdefault(edge,[]).append(sign)
+                for fi,ring in enumerate(gross_rings):
+                    items=incidences(ring)
+                    if items is None:
+                        return None,f'collapsed edge on panel {fi+1}'
+                    add(items)
+                selected=set()
+                for ident,ring in active_candidates.items():
+                    items=incidences(ring)
+                    if not items:
+                        if ident in known:
+                            return None,f'collapsed structural hole on panel {ident[0]+1}'
+                        continue
+                    if ident in known or (infer and len({edge for edge,_ in items})==len(items) and
+                         all(edges.get(edge)==[-sign] for edge,sign in items)):
+                        add(items)
+                        selected.add(ident)
+                bad=[(edge,values) for edge,values in edges.items() if len(values)!=2 or sum(values)!=0]
+                if not edges or bad:
+                    examples=[(vertices[a].tolist(),vertices[b].tolist(),values) for (a,b),values in bad[:3]]
+                    return None,f'{len(bad)} unmatched or misoriented edge segments; examples: {examples}'
+                return selected,''
+            selected,reason=None,''
+            # Avoid letting ordinary apertures influence a valid gross shell
+            # during source-free validation. Try them only if needed.
+            for edge_tolerance in dict.fromkeys((min(tolerance,1e-8),tolerance)):
+                if infer:
+                    selected,reason=shell_check(edge_tolerance,use_candidates=False)
+                    if selected is not None:
+                        break
+                selected,reason=shell_check(edge_tolerance)
+                if selected is not None:
+                    break
+            if selected is None:
+                raise ValueError(f'Saved GEM room shell is not closed and consistently oriented: {room["name"]}; {reason}.')
+            vertices=np.unique(np.round(np.vstack(gross_rings+[candidates[k] for k in sorted(selected)]),12),axis=0)
             centre=vertices.mean(axis=0);volume=0.;surface_area=0.
-            if expected is not None and (room['name']!=expected[ri]['name'] or len(room['faces'])!=len(expected[ri]['faces'])):
-                raise ValueError('GEM room identity or face count changed.')
             for fi,face in enumerate(room['faces']):
                 p=np.asarray(face['vertices']);o,u,v,n=EnergyModel._GEMFrame(p)
                 if np.max(np.abs((p-o)@n))>tolerance:raise ValueError('Saved GEM panel is non-planar.')
@@ -2963,6 +3036,15 @@ class EnergyModel:
                 surface_area += polygon.area
                 q=p-centre
                 volume+=sum(float(q[0]@np.cross(q[j],q[j+1])) for j in range(1,len(q)-1))/6
+                # Inner rings have the opposite orientation and therefore
+                # subtract their signed contribution from the gross panel.
+                for oi in range(len(face['openings'])):
+                    if (fi,oi) not in selected:
+                        continue
+                    hole=candidates[(fi,oi)]
+                    surface_area-=Polygon(np.column_stack(((hole-o)@u,(hole-o)@v))).area
+                    h=hole-centre
+                    volume+=sum(float(h[0]@np.cross(h[j],h[j+1])) for j in range(1,len(h)-1))/6
                 subpolygons=[]
                 for opening in face['openings']:
                     a=np.asarray(opening['vertices']);sub=Polygon(np.column_stack(((a-o)@u,(a-o)@v)))

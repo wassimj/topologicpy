@@ -5905,6 +5905,214 @@ class Topology():
         )
 
     @staticmethod
+    def ByGEMPath(path, tolerance: float = 0.0001, returnDetails: bool = False, silent: bool = False):
+        """
+        Imports a polygonal GEM energy model from a path.
+
+        Parameters
+        ----------
+        path : str
+            The source file path.
+        tolerance : float, optional
+            The desired tolerance in metres. Default is 0.0001.
+        returnDetails : bool, optional
+            If True, returns a dictionary with topology, cells, apertures,
+            shadingFaces, orphanedTopologies, diagnostics and statistics.
+            Default is False.
+        silent : bool, optional
+            If True, suppresses warning messages. Default is False.
+
+        Returns
+        -------
+        Topology or dict
+            The reconstructed CellComplex, Cell, Cluster, or None on failure.
+        """
+        from topologicpy.BEMImport import BEMImport
+        return BEMImport.ByPath(path, "GEM", tolerance, returnDetails, silent)
+
+    @staticmethod
+    def ByGEMString(string, tolerance: float = 0.0001, returnDetails: bool = False, silent: bool = False):
+        """
+        Imports a polygonal GEM energy model from a string.
+
+        Parameters
+        ----------
+        string : str
+            The source file contents.
+        tolerance : float, optional
+            The desired tolerance in metres. Default is 0.0001.
+        returnDetails : bool, optional
+            If True, returns a dictionary with topology, cells, apertures,
+            shadingFaces, orphanedTopologies, diagnostics and statistics.
+            Default is False.
+        silent : bool, optional
+            If True, suppresses warning messages. Default is False.
+
+        Returns
+        -------
+        Topology or dict
+            The reconstructed CellComplex, Cell, Cluster, or None on failure.
+        """
+        from topologicpy.BEMImport import BEMImport
+        return BEMImport.ByString(string, "GEM", tolerance, returnDetails, silent)
+
+    @staticmethod
+    def ByGBXMLPath(path, tolerance: float = 0.0001, returnDetails: bool = False, silent: bool = False):
+        """
+        Imports a polygonal GBXML energy model from a path.
+
+        Parameters
+        ----------
+        path : str
+            The source file path.
+        tolerance : float, optional
+            The desired tolerance in metres. Default is 0.0001.
+        returnDetails : bool, optional
+            If True, returns a dictionary with topology, cells, apertures,
+            shadingFaces, orphanedTopologies, diagnostics and statistics.
+            Default is False.
+        silent : bool, optional
+            If True, suppresses warning messages. Default is False.
+
+        Returns
+        -------
+        Topology or dict
+            The reconstructed CellComplex, Cell, Cluster, or None on failure.
+        """
+        from topologicpy.BEMImport import BEMImport
+        return BEMImport.ByPath(path, "GBXML", tolerance, returnDetails, silent)
+
+    @staticmethod
+    def ByGBXMLString(string, tolerance: float = 0.0001, returnDetails: bool = False, silent: bool = False):
+        """
+        Imports a polygonal GBXML energy model from a string.
+
+        Parameters
+        ----------
+        string : str
+            The source file contents.
+        tolerance : float, optional
+            The desired tolerance in metres. Default is 0.0001.
+        returnDetails : bool, optional
+            If True, returns a dictionary with topology, cells, apertures,
+            shadingFaces, orphanedTopologies, diagnostics and statistics.
+            Default is False.
+        silent : bool, optional
+            If True, suppresses warning messages. Default is False.
+
+        Returns
+        -------
+        Topology or dict
+            The reconstructed CellComplex, Cell, Cluster, or None on failure.
+        """
+        from topologicpy.BEMImport import BEMImport
+        return BEMImport.ByString(string, "GBXML", tolerance, returnDetails, silent)
+
+    @staticmethod
+    def ByHBJSONPath(path, tolerance: float = 0.0001, returnDetails: bool = False, silent: bool = False):
+        """
+        Imports a polygonal HBJSON energy model from a path.
+
+        Parameters
+        ----------
+        path : str
+            The source file path.
+        tolerance : float, optional
+            The desired tolerance in metres. Default is 0.0001.
+        returnDetails : bool, optional
+            If True, returns a dictionary with topology, cells, apertures,
+            shadingFaces, orphanedTopologies, diagnostics and statistics.
+            Default is False.
+        silent : bool, optional
+            If True, suppresses warning messages. Default is False.
+
+        Returns
+        -------
+        Topology or dict
+            The reconstructed CellComplex, Cell, Cluster, or None on failure.
+        """
+        from topologicpy.BEMImport import BEMImport
+        return BEMImport.ByPath(path, "HBJSON", tolerance, returnDetails, silent)
+
+    @staticmethod
+    def ByHBJSONString(string, tolerance: float = 0.0001, returnDetails: bool = False, silent: bool = False):
+        """
+        Imports a polygonal HBJSON energy model from a string.
+
+        Parameters
+        ----------
+        string : str
+            The source file contents.
+        tolerance : float, optional
+            The desired tolerance in metres. Default is 0.0001.
+        returnDetails : bool, optional
+            If True, returns a dictionary with topology, cells, apertures,
+            shadingFaces, orphanedTopologies, diagnostics and statistics.
+            Default is False.
+        silent : bool, optional
+            If True, suppresses warning messages. Default is False.
+
+        Returns
+        -------
+        Topology or dict
+            The reconstructed CellComplex, Cell, Cluster, or None on failure.
+        """
+        from topologicpy.BEMImport import BEMImport
+        return BEMImport.ByString(string, "HBJSON", tolerance, returnDetails, silent)
+
+    @staticmethod
+    def ByOSMPath(path, tolerance: float = 0.0001, returnDetails: bool = False, silent: bool = False):
+        """
+        Imports a polygonal OSM energy model from a path.
+
+        Parameters
+        ----------
+        path : str
+            The source file path.
+        tolerance : float, optional
+            The desired tolerance in metres. Default is 0.0001.
+        returnDetails : bool, optional
+            If True, returns a dictionary with topology, cells, apertures,
+            shadingFaces, orphanedTopologies, diagnostics and statistics.
+            Default is False.
+        silent : bool, optional
+            If True, suppresses warning messages. Default is False.
+
+        Returns
+        -------
+        Topology or dict
+            The reconstructed CellComplex, Cell, Cluster, or None on failure.
+        """
+        from topologicpy.BEMImport import BEMImport
+        return BEMImport.ByPath(path, "OSM", tolerance, returnDetails, silent)
+
+    @staticmethod
+    def ByOSMString(string, tolerance: float = 0.0001, returnDetails: bool = False, silent: bool = False):
+        """
+        Imports a polygonal OSM energy model from a string.
+
+        Parameters
+        ----------
+        string : str
+            The source file contents.
+        tolerance : float, optional
+            The desired tolerance in metres. Default is 0.0001.
+        returnDetails : bool, optional
+            If True, returns a dictionary with topology, cells, apertures,
+            shadingFaces, orphanedTopologies, diagnostics and statistics.
+            Default is False.
+        silent : bool, optional
+            If True, suppresses warning messages. Default is False.
+
+        Returns
+        -------
+        Topology or dict
+            The reconstructed CellComplex, Cell, Cluster, or None on failure.
+        """
+        from topologicpy.BEMImport import BEMImport
+        return BEMImport.ByString(string, "OSM", tolerance, returnDetails, silent)
+
+    @staticmethod
     def By3DMPath(
         path: str,
         objectNames: list = None,
@@ -21643,7 +21851,11 @@ class Topology():
             showFigure=True,
             mantissa=6,
             tolerance=0.0001,
-            silent=False):
+            silent=False,
+            showFaceInfo=True, faceInfoKey=None,
+            showEdgeInfo=True, edgeInfoKey=None,
+            showVertexInfo=True, vertexInfoKey=None,
+            showApertures=False, showContents=False):
         """
             Shows the input topology on screen.
 
@@ -21881,6 +22093,20 @@ class Topology():
         silent : bool , optional
             If set to True, error and warning messages are suppressed. Default is False.
 
+
+        showFaceInfo, showEdgeInfo, showVertexInfo : bool, optional
+            Enable hover information independently of permanent labels and
+            geometry visibility. Default is True for each.
+        faceInfoKey, edgeInfoKey, vertexInfoKey : str or list of str, optional
+            One dictionary key, multiple keys, or "*" for all keys. None
+            uses the corresponding LabelKey when provided, otherwise the
+            original entity's display index. Missing values are omitted.
+        showApertures, showContents : bool, optional
+            Display tagged apertures and non-aperture contents independently
+            on the root and all its subtopologies. Both default to False.
+            Attachments use their own geometry dimension and color/opacity
+            dictionaries (cyan for apertures, orange for other contents).
+
         Returns
         -------
         Plotly figure
@@ -22021,6 +22247,8 @@ class Topology():
                         mantissa=mantissa,
                         tolerance=tolerance,
                         silent=silent,
+                        showVertexInfo=showVertexInfo, vertexInfoKey=vertexInfoKey,
+                        showEdgeInfo=showEdgeInfo, edgeInfoKey=edgeInfoKey,
                     )
                     if isinstance(tgraph_data, list):
                         data.extend(tgraph_data)
@@ -22073,6 +22301,7 @@ class Topology():
                         edgeWidthKey=edgeWidthKey,
                         edgeColor=eColor,
                         edgeColorKey=edgeColorKey,
+                        edgeDash=edgeDash, edgeDashKey=edgeDashKey,
                         edgeLabelKey=edgeLabelKey,
                         showEdgeLabel=showEdgeLabel,
                         edgeGroupKey=edgeGroupKey,
@@ -22118,6 +22347,10 @@ class Topology():
                         mantissa=mantissa,
                         tolerance=tolerance,
                         silent=silent,
+                        showFaceInfo=showFaceInfo, faceInfoKey=faceInfoKey,
+                        showEdgeInfo=showEdgeInfo, edgeInfoKey=edgeInfoKey,
+                        showVertexInfo=showVertexInfo, vertexInfoKey=vertexInfoKey,
+                        showApertures=showApertures, showContents=showContents,
                     )
                     if isinstance(topology_data, list):
                         data.extend(topology_data)

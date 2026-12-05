@@ -2765,6 +2765,34 @@ m       key : str or list or tuple , optional
     Dictionary = GetDictionary
 
 
+    @staticmethod
+    def _PreserveApertureMarker(previous, replacement):
+        """Protect the structural aperture tag during user dictionary replacement.
+
+        The backend currently derives aperture identity from type=aperture.
+        Preserve that reserved tag without merging any other old attributes or
+        modifying the caller's replacement dictionary. Ordinary content and
+        untagged geometry retain the existing replacement semantics.
+        """
+        from .dictionary import Dictionary
+
+        value = (previous.get("type") if isinstance(previous, dict)
+                 else Dictionary.ValueAtKey(previous, "type") if previous is not None else None)
+        if not isinstance(value, str) or value.casefold() != "aperture":
+            return replacement
+
+        new_value = (replacement.get("type") if isinstance(replacement, dict)
+                     else Dictionary.ValueAtKey(replacement, "type"))
+        if isinstance(new_value, str) and new_value.casefold() == "aperture":
+            return replacement
+        if isinstance(replacement, dict):
+            result = dict(replacement)
+            result["type"] = "aperture"
+            return result
+        result = Dictionary(replacement)
+        result.SetValueAtKey("type", "aperture")
+        return result
+
     def SetDictionary(self, dictionary: Any):
         if self is None:
             return None
@@ -2776,6 +2804,11 @@ m       key : str or list or tuple , optional
             return self
 
         shape = _shape_from_topology(self)
+
+        # Aperture identity belongs to the native topology, not to the
+        # incoming display or application attributes. Read the authoritative
+        # shape-keyed dictionary, rather than the transient wrapper mirror.
+        dictionary = Topology._PreserveApertureMarker(self.GetDictionary(), dictionary)
 
         if not _is_null_shape(shape):
             AttributeManager.GetInstance().SetDictionary(
@@ -2824,6 +2857,8 @@ m       key : str or list or tuple , optional
         if dictionary is None:
             dictionary = manager.GetDictionary(shape) if manager.HasDictionary(shape) else {}
         else:
+            if manager.HasDictionary(shape):
+                dictionary = Topology._PreserveApertureMarker(manager.GetDictionary(shape), dictionary)
             manager.SetDictionary(shape, dictionary)
             dictionary = manager.GetDictionary(shape)
 
