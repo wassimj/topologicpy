@@ -295,8 +295,9 @@ friendly aliases: protanopia, deuteranopia, tritanopia.</p>
 <dt class="sig sig-object py" id="topologicpy.Plotly.Plotly.ColorScale">
 <em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">ColorScale</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">colorScale</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'viridis'</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.Plotly.Plotly.ColorScale" title="Permalink to this definition"></a></dt>
 <dd><p>Resolve a named or custom Plotly scale, including TopologicPy palettes.</p>
-<p>Retain the legacy colour-vision accessibility palettes and delegate
-all other inputs (including syntax and syntax_r) to Color.ColorScale.</p>
+<p>Retain the legacy colour-vision accessibility palettes. Resolve only
+syntax and syntax_r through Color.ColorScale; pass standard Plotly
+names and custom scales through unchanged.</p>
 </dd></dl>
 
 <dl class="py method">
