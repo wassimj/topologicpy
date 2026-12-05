@@ -219,10 +219,10 @@ class Plotly:
     def ColorScale(colorScale="viridis"):
         """Resolve a named or custom Plotly scale, including TopologicPy palettes.
 
-        Retain the legacy colour-vision accessibility palettes and delegate
-        all other inputs (including syntax and syntax_r) to Color.ColorScale.
+        Retain the legacy colour-vision accessibility palettes. Resolve only
+        syntax and syntax_r through Color.ColorScale; pass standard Plotly
+        names and custom scales through unchanged.
         """
-        from topologicpy.Color import Color
         name = colorScale.strip().lower() if isinstance(colorScale, str) else ""
 
         # Colors recommended by various sources for color-blind-friendly palettes
@@ -271,8 +271,10 @@ class Plotly:
             return create_colorscale(deuteranopia_colors)
         elif "trita" in name:
             return create_colorscale(tritanopia_colors)
-        else:
-            return Color.ColorScale(colorScale)
+        elif name in ("syntax", "syntax_r"):
+            from topologicpy.Color import Color
+            return Color.ColorScale(name)
+        return colorScale
     
     @staticmethod
     def DataByGraph(graph,
