@@ -1,0 +1,427 @@
+case,run,aggregate,source_id,relation,source_type,result_type,operation
+1. Hip-roof house,Maximal faces,1,floor_SW,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,1,floor_NW,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,1,floor_E,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,2,ceiling_SW,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,2,ceiling_NW,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,2,ceiling_E,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,3,wall_AB,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,3,wall_BC,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,4,wall_BH,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,4,wall_EH,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,5,wall_GH,unchanged,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,6,wall_AG,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,6,wall_FG,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,7,wall_EF,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,7,wall_DE,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,8,wall_CD,unchanged,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,9,roof_S,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,10,roof_N,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,11,roof_W,modified,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal faces,12,roof_E,unchanged,Face,Face,MaximalFaces
+1. Hip-roof house,Maximal eave edges,1,eave_AB,modified,Edge,Edge,MaximalEdges
+1. Hip-roof house,Maximal eave edges,1,eave_BC,modified,Edge,Edge,MaximalEdges
+1. Hip-roof house,Maximal eave edges,2,eave_CD,unchanged,Edge,Edge,MaximalEdges
+1. Hip-roof house,Maximal eave edges,3,eave_DE,modified,Edge,Edge,MaximalEdges
+1. Hip-roof house,Maximal eave edges,3,eave_EF,modified,Edge,Edge,MaximalEdges
+1. Hip-roof house,Maximal eave edges,4,eave_FG,modified,Edge,Edge,MaximalEdges
+1. Hip-roof house,Maximal eave edges,4,eave_GA,modified,Edge,Edge,MaximalEdges
+1. Hip-roof house,Maximal eave wire,1,eave_AB,generated,Edge,Wire,MaximalWires
+1. Hip-roof house,Maximal eave wire,1,eave_BC,generated,Edge,Wire,MaximalWires
+1. Hip-roof house,Maximal eave wire,1,eave_CD,generated,Edge,Wire,MaximalWires
+1. Hip-roof house,Maximal eave wire,1,eave_DE,generated,Edge,Wire,MaximalWires
+1. Hip-roof house,Maximal eave wire,1,eave_EF,generated,Edge,Wire,MaximalWires
+1. Hip-roof house,Maximal eave wire,1,eave_FG,generated,Edge,Wire,MaximalWires
+1. Hip-roof house,Maximal eave wire,1,eave_GA,generated,Edge,Wire,MaximalWires
+1. Hip-roof house,Cells by storey,1,SW,modified,Cell,Cell,MaximalCells
+1. Hip-roof house,Cells by storey,1,NW,modified,Cell,Cell,MaximalCells
+1. Hip-roof house,Cells by storey,1,E,modified,Cell,Cell,MaximalCells
+1. Hip-roof house,Cells by storey,2,Attic,modified,Cell,Cell,MaximalCells
+1. Hip-roof house,Unrestricted cells,1,SW,modified,Cell,Cell,MaximalCells
+1. Hip-roof house,Unrestricted cells,1,NW,modified,Cell,Cell,MaximalCells
+1. Hip-roof house,Unrestricted cells,1,E,modified,Cell,Cell,MaximalCells
+1. Hip-roof house,Unrestricted cells,1,Attic,modified,Cell,Cell,MaximalCells
+2. Planar façade,Unrestricted,1,S1_B1,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S1_B2,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S1_B3,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S1_B4,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S1_B5,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S1_B6,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S2_B1,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S2_B2,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S2_B3,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S2_B4,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S2_B5,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S2_B6,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S3_B1,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S3_B2,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S3_B3,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S3_B4,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S3_B5,modified,Face,Face,MaximalFaces
+2. Planar façade,Unrestricted,1,S3_B6,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,1,S1_B1,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,1,S1_B2,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,1,S1_B3,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,1,S1_B4,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,1,S1_B5,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,1,S1_B6,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,2,S2_B1,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,2,S2_B2,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,2,S2_B3,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,2,S2_B4,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,2,S2_B5,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,2,S2_B6,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,3,S3_B1,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,3,S3_B2,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,3,S3_B3,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,3,S3_B4,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,3,S3_B5,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey,3,S3_B6,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,1,S1_B1,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,1,S1_B2,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,1,S2_B1,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,1,S2_B2,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,1,S3_B1,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,1,S3_B2,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,2,S1_B3,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,2,S1_B4,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,2,S2_B3,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,2,S2_B4,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,2,S3_B3,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,2,S3_B4,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,3,S1_B5,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,3,S1_B6,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,3,S2_B5,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,3,S2_B6,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,3,S3_B5,modified,Face,Face,MaximalFaces
+2. Planar façade,By material,3,S3_B6,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,1,S1_B1,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,1,S1_B2,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,2,S1_B3,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,2,S1_B4,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,3,S1_B5,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,3,S1_B6,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,4,S2_B1,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,4,S2_B2,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,5,S2_B3,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,5,S2_B4,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,6,S2_B5,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,6,S2_B6,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,7,S3_B1,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,7,S3_B2,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,8,S3_B3,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,8,S3_B4,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,9,S3_B5,modified,Face,Face,MaximalFaces
+2. Planar façade,By storey and material,9,S3_B6,modified,Face,Face,MaximalFaces
+3. Volumetric organisation,Unrestricted,1,L1_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L1_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L1_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L1_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L1_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L1_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L1_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L1_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L2_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L2_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L2_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L2_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L2_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L2_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L2_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L2_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L3_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L3_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L3_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L3_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L3_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L3_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L3_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,Unrestricted,1,L3_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,1,L1_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,1,L1_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,1,L1_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,1,L1_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,1,L1_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,1,L1_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,1,L1_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,1,L1_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,2,L2_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,2,L2_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,2,L2_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,2,L2_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,2,L2_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,2,L2_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,2,L2_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,2,L2_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,3,L3_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,3,L3_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,3,L3_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,3,L3_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,3,L3_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,3,L3_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,3,L3_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey,3,L3_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,1,L1_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,1,L1_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,1,L1_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,1,L1_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,1,L2_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,1,L2_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,1,L2_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,1,L2_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,1,L3_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,1,L3_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,1,L3_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,1,L3_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,2,L1_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,2,L1_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,2,L1_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,2,L1_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,2,L2_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,2,L2_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,2,L2_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,2,L2_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,2,L3_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,2,L3_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,2,L3_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By department,2,L3_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,1,L1_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,1,L1_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,2,L1_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,2,L1_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,3,L1_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,3,L1_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,4,L1_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,4,L1_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,5,L2_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,5,L2_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,6,L2_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,6,L2_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,7,L2_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,7,L2_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,8,L2_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,8,L2_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,9,L3_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,9,L3_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,10,L3_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,10,L3_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,11,L3_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,11,L3_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,12,L3_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By zone,12,L3_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,1,L1_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,1,L1_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,1,L1_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,1,L1_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,2,L1_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,2,L1_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,2,L1_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,2,L1_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,3,L2_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,3,L2_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,3,L2_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,3,L2_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,4,L2_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,4,L2_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,4,L2_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,4,L2_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,5,L3_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,5,L3_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,5,L3_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,5,L3_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,6,L3_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,6,L3_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,6,L3_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and department,6,L3_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),1,L1_R1_C1,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),2,L1_R1_C2,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),3,L1_R1_C3,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),4,L1_R1_C4,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),5,L1_R2_C1,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),6,L1_R2_C2,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),7,L1_R2_C3,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),8,L1_R2_C4,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),9,L2_R1_C1,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),10,L2_R1_C2,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),11,L2_R1_C3,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),12,L2_R1_C4,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),13,L2_R2_C1,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),14,L2_R2_C2,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),15,L2_R2_C3,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),16,L2_R2_C4,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),17,L3_R1_C1,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),18,L3_R1_C2,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),19,L3_R1_C3,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),20,L3_R1_C4,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),21,L3_R2_C1,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),22,L3_R2_C2,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),23,L3_R2_C3,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By function (disconnected),24,L3_R2_C4,unchanged,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,1,L1_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,1,L1_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,1,L1_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,1,L1_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,2,L1_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,2,L1_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,2,L1_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,2,L1_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,3,L2_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,3,L2_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,3,L2_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,3,L2_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,4,L2_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,4,L2_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,4,L2_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,4,L2_R2_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,5,L3_R1_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,5,L3_R1_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,5,L3_R1_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,5,L3_R1_C4,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,6,L3_R2_C1,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,6,L3_R2_C2,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,6,L3_R2_C3,modified,Cell,Cell,MaximalCells
+3. Volumetric organisation,By storey and row predicate,6,L3_R2_C4,modified,Cell,Cell,MaximalCells
+4. Undulating curved façade,Smooth / maximal faces,1,A1_U1_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,1,A1_U1_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,1,A1_U1_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,1,A1_U2_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,1,A1_U2_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,1,A1_U2_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,1,A1_U3_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,1,A1_U3_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,1,A1_U3_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,2,A2_U1_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,2,A2_U1_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,2,A2_U1_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,2,A2_U2_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,2,A2_U2_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,2,A2_U2_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,2,A2_U3_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,2,A2_U3_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,2,A2_U3_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,3,A3_U1_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,3,A3_U1_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,3,A3_U1_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,3,A3_U2_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,3,A3_U2_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,3,A3_U2_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,3,A3_U3_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,3,A3_U3_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,3,A3_U3_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,4,A4_U1_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,4,A4_U1_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,4,A4_U1_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,4,A4_U2_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,4,A4_U2_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,4,A4_U2_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,4,A4_U3_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,4,A4_U3_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal faces,4,A4_U3_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Smooth / maximal shells,1,A1_U1_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A1_U1_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A1_U1_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A1_U2_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A1_U2_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A1_U2_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A1_U3_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A1_U3_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A1_U3_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A2_U1_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A2_U1_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A2_U1_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A2_U2_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A2_U2_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A2_U2_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A2_U3_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A2_U3_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A2_U3_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A3_U1_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A3_U1_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A3_U1_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A3_U2_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A3_U2_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A3_U2_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A3_U3_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A3_U3_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A3_U3_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A4_U1_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A4_U1_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A4_U1_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A4_U2_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A4_U2_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A4_U2_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A4_U3_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A4_U3_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Smooth / maximal shells,1,A4_U3_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal faces,1,A1_U1_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,1,A1_U1_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,1,A1_U1_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,1,A1_U2_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,1,A1_U2_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,1,A1_U2_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,1,A1_U3_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,1,A1_U3_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,1,A1_U3_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,2,A2_U1_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,2,A2_U1_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,2,A2_U1_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,2,A2_U2_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,2,A2_U2_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,2,A2_U2_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,2,A2_U3_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,2,A2_U3_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,2,A2_U3_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,3,A3_U1_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,3,A3_U1_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,3,A3_U1_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,3,A3_U2_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,3,A3_U2_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,3,A3_U2_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,3,A3_U3_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,3,A3_U3_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,3,A3_U3_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,4,A4_U1_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,4,A4_U1_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,4,A4_U1_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,4,A4_U2_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,4,A4_U2_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,4,A4_U2_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,4,A4_U3_V1,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,4,A4_U3_V2,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal faces,4,A4_U3_V3,modified,Face,Face,MaximalFaces
+4. Undulating curved façade,Kink control / maximal shells,1,A1_U1_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A1_U1_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A1_U1_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A1_U2_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A1_U2_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A1_U2_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A1_U3_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A1_U3_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A1_U3_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A2_U1_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A2_U1_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A2_U1_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A2_U2_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A2_U2_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A2_U2_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A2_U3_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A2_U3_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,1,A2_U3_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A3_U1_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A3_U1_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A3_U1_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A3_U2_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A3_U2_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A3_U2_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A3_U3_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A3_U3_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A3_U3_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A4_U1_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A4_U1_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A4_U1_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A4_U2_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A4_U2_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A4_U2_V3,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A4_U3_V1,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A4_U3_V2,generated,Face,Shell,MaximalShells
+4. Undulating curved façade,Kink control / maximal shells,2,A4_U3_V3,generated,Face,Shell,MaximalShells

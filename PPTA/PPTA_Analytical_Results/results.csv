@@ -1,0 +1,27 @@
+case,run,operator,predicted_count,measured_count,predicted_total,measured_total,elapsed_s,status,count_difference,measure_difference
+1. Hip-roof house,Maximal faces,MaximalFaces,12,12,321.1110255092798,321.1110255092797,0.1743743999977596,PASS,0,-5.684341886080802e-14
+1. Hip-roof house,Maximal eave edges,MaximalEdges,4,4,32.0,32.0,0.007154199993237853,PASS,0,0.0
+1. Hip-roof house,Maximal eave wire,MaximalWires,1,1,32.0,32.0,0.0081355000147596,PASS,0,0.0
+1. Hip-roof house,Cells by storey,MaximalCells,2,2,228.0,227.99999999999997,0.07419850002042949,PASS,0,-2.842170943040401e-14
+1. Hip-roof house,Unrestricted cells,MaximalCells,1,1,228.0,228.0,0.08076399995479733,PASS,0,0.0
+2. Planar façade,Unrestricted,MaximalFaces,1,1,108.0,108.0,0.2206199000356719,PASS,0,0.0
+2. Planar façade,By storey,MaximalFaces,3,3,108.0,108.0,0.07631470001069829,PASS,0,0.0
+2. Planar façade,By material,MaximalFaces,3,3,108.0,108.0,0.06289939995622262,PASS,0,0.0
+2. Planar façade,By storey and material,MaximalFaces,9,9,108.0,108.0,0.09298399998806417,PASS,0,0.0
+3. Volumetric organisation,Unrestricted,MaximalCells,1,1,1152.0,1152.0,1.037016699963715,PASS,0,0.0
+3. Volumetric organisation,By storey,MaximalCells,3,3,1152.0,1152.0,0.5813440999481827,PASS,0,0.0
+3. Volumetric organisation,By department,MaximalCells,2,2,1152.0,1152.0,0.5510532999760471,PASS,0,0.0
+3. Volumetric organisation,By zone,MaximalCells,12,12,1152.0,1152.0,0.914347900019493,PASS,0,0.0
+3. Volumetric organisation,By storey and department,MaximalCells,6,6,1152.0,1152.0,0.8195348000153899,PASS,0,0.0
+3. Volumetric organisation,By function (disconnected),MaximalCells,24,24,1152.0,1152.0,0.7232579999836162,PASS,0,0.0
+3. Volumetric organisation,By storey and row predicate,MaximalCells,6,6,1152.0,1152.0,0.8113058999879286,PASS,0,0.0
+4. Undulating curved façade,Smooth / maximal faces,MaximalFaces,4,4,150.79644737231007,150.79644737231007,1.29155449999962,PASS,0,0.0
+4. Undulating curved façade,Smooth / G0,GroupByContinuity(G0),1,1,150.79644737231007,150.79644737231007,0.6509935000212863,PASS,0,0.0
+4. Undulating curved façade,Smooth / G1,GroupByContinuity(G1),1,1,150.79644737231007,150.79644737231007,0.6979450999642722,PASS,0,0.0
+4. Undulating curved façade,Smooth / G2,GroupByContinuity(G2),4,4,150.79644737231007,150.79644737231007,0.6238028000225313,PASS,0,0.0
+4. Undulating curved façade,Smooth / maximal shells,MaximalShells,1,1,150.79644737231007,150.79644737231007,0.7682430999702774,PASS,0,0.0
+4. Undulating curved façade,Kink control / maximal faces,MaximalFaces,4,4,150.79644737231007,150.79644737231007,1.3034146000281908,PASS,0,0.0
+4. Undulating curved façade,Kink control / G0,GroupByContinuity(G0),1,1,150.79644737231007,150.79644737231007,0.584679200022947,PASS,0,0.0
+4. Undulating curved façade,Kink control / G1,GroupByContinuity(G1),2,2,150.79644737231007,150.79644737231007,0.609764399996493,PASS,0,0.0
+4. Undulating curved façade,Kink control / G2,GroupByContinuity(G2),4,4,150.79644737231007,150.79644737231007,0.5965821999707259,PASS,0,0.0
+4. Undulating curved façade,Kink control / maximal shells,MaximalShells,2,2,150.79644737231007,150.79644737231007,0.8435328000341542,PASS,0,0.0

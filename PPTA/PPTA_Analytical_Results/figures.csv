@@ -1,0 +1,9 @@
+case,figure,html,png,export_error
+1. Hip-roof house,Fig_01_Hip_roof_house,PPTA_Analytical_Results\figures\Fig_01_Hip_roof_house.html,PPTA_Analytical_Results\figures\Fig_01_Hip_roof_house.png,
+1. Hip-roof house,Fig_02_Hip_roof_eaves,PPTA_Analytical_Results\figures\Fig_02_Hip_roof_eaves.html,PPTA_Analytical_Results\figures\Fig_02_Hip_roof_eaves.png,
+1. Hip-roof house,Fig_03_Hip_roof_volumes,PPTA_Analytical_Results\figures\Fig_03_Hip_roof_volumes.html,PPTA_Analytical_Results\figures\Fig_03_Hip_roof_volumes.png,
+2. Planar façade,Fig_04_Semantic_facade,PPTA_Analytical_Results\figures\Fig_04_Semantic_facade.html,PPTA_Analytical_Results\figures\Fig_04_Semantic_facade.png,
+3. Volumetric organisation,Fig_05_Volumetric_hierarchies,PPTA_Analytical_Results\figures\Fig_05_Volumetric_hierarchies.html,PPTA_Analytical_Results\figures\Fig_05_Volumetric_hierarchies.png,
+3. Volumetric organisation,Fig_06_Volumetric_controls,PPTA_Analytical_Results\figures\Fig_06_Volumetric_controls.html,PPTA_Analytical_Results\figures\Fig_06_Volumetric_controls.png,
+4. Undulating curved façade,Fig_07_Curved_facade,PPTA_Analytical_Results\figures\Fig_07_Curved_facade.html,PPTA_Analytical_Results\figures\Fig_07_Curved_facade.png,
+4. Undulating curved façade,Fig_08_Curved_facade_plan,PPTA_Analytical_Results\figures\Fig_08_Curved_facade_plan.html,PPTA_Analytical_Results\figures\Fig_08_Curved_facade_plan.png,
