@@ -4188,170 +4188,2434 @@ class IFC:
 
 
     @staticmethod
-    def AnalyticalModel(file, options=None, coordinateFrame: str = "world",
-                                   verify: bool = True, progress=None):
-        """Redraw occupiable storey volumes with topology taking priority over fidelity.
-
-        Only evidence descended from an IfcBuildingStorey within an IfcBuilding
-        is used. Source geometry supplies approximate footprints and heights,
-        not mandatory subdivisions. Each building is reconstructed independently.
-
-        Options (metres): minimum_clear_width=0.6, minimum_clear_height=1.8,
-        simplification=0.1, drafting_grid=0.05, tolerance=1e-5,
-        network_wall_thickness=0.35, network_angular_tolerance=2.5,
-        role_overrides={}. Width/height are modelling heuristics, not building
-        regulations. A retained prism must contain a vertical cylinder of that
-        diameter and height. Explicit plenums, shafts and inaccessible voids
-        are not independent cells. Missing doors do not imply inaccessibility.
-
-        Shared-grid retries adjust room boundaries while preserving room labels.
-        Source-space buildings are never collapsed into storey/building blocks.
-        Inferred floors require wall support and nearby floor-level slabs;
-        disconnected site fragments and unsupported roof floors are excluded.
-        Only models without source spaces may fall back to storey envelopes,
-        retaining their own footprints rather than a common building hull.
-        Retries may assign bounded inter-room gaps to neighbouring rooms. Large
-        existing courtyards are protected. If no single connected partition can
-        be built, verified CellComplex components are retained with a warning
-        rather than discarding otherwise usable geometry.
-        Unreadable input or no occupiable hierarchical evidence yields an error
-        result. No geometry-only method can establish real-world accessibility.
-
-        Native closure and shared-face verification is always mandatory in this
-        method; verify is accepted for API compatibility. Returns the analytical
-        Result type. Apertures/construction semantics
-        are not inferred by this initial simplified API. The existing
-        AnalyticalModel and AnalyticalModelByPlan pipelines are unchanged.
+    def AnalyticalModel(file, options=None, coordinateFrame: str = 'world',
+                           progress=None,
+                           alignBuildingAxes: bool = True, verbose: bool = True):
         """
-        import math
+        Creates an analytical spatial model from an IFC model or file for building
+        energy modelling (BEM). The source IFC model is preserved. The method
+        reconstructs a simplified, conformal spatial partition using authored
+        spaces, building envelope and opening evidence. Where no IfcSpace objects
+        exist, enclosed wall regions supported by slabs may be used to infer spaces.
+        Internal wall-scale gaps are reconciled to form shared zero-thickness
+        interfaces where supported by the evidence. Inclined surfaces and roofs are
+        reconstructed where possible. Curved surfaces are approximated by planar
+        facets. Full IFC property dictionaries are not transferred; source IDs and
+        contribution roles are retained as provenance.
+
+        Parameters
+        ----------
+        file : IFCModel or str or pathlib.Path
+            The parsed TopologicPy IFC model or path to an IFC STEP file.
+        options : dict , optional
+            Overrides for the reconstruction settings below. Default is None,
+            which uses all defaults. Lengths are in metres, areas in square
+            metres and angles in degrees. The supported keys are:
+
+            - simplification : float. Detail reduction distance for vector
+              footprints. Default is 0.10. Alternative distances may be tried
+              on failure. This is an approximation control, not a guaranteed
+              bound on three-dimensional geometric error.
+            - drafting_grid : float. Precision grid for planar overlay and
+              footprint reconstruction. Default is 0.005.
+            - max_wall_gap : float. Nominal maximum wall-scale gap to close
+              between adjoining spaces, also used for geographic grouping and
+              inference of enclosed wall regions. Default is 0.50.
+            - minimum_room_area : float. Minimum area for inferred rooms and
+              threshold used in small-fragment absorption. Default is 1.0.
+              Legitimate small isolated source rooms may be retained.
+            - minimum_clear_height : float. Minimum analytical space height.
+              Default is 1.2. This is a geometric modelling threshold.
+            - max_merge_room_area : float. Maximum area of a small room eligible
+              for local recovery merging with an adjacent room of compatible
+              height. Default is 4.0.
+            - max_local_merges : int. Maximum local recovery merges per component
+              per reconstruction attempt. Default is 3. Set to 0 to disable
+              this recovery operation. Source identities are retained on merging.
+            - level_tolerance : float. Elevation grouping tolerance for floor
+              and ceiling bands. Default is 0.25.
+            - vertical_gap : float. Maximum vertical gap used when reconciling
+              ceilings with overlapping upper floors and comparing conflicting
+              space evidence. Default is 0.50.
+            - max_enclosed_vertical_gap : float. Maximum additional vertical
+              gap eligible for evidence-based extension above an authored
+              ceiling. Default is 3.0. Larger gaps are never filled by this
+              operation. Physical floor/roof faces or occupied upper-floor
+              spaces corroborated by ceiling and wall evidence are required.
+              Outdoor and void references protect unsupported regions. A floor
+              opening may be reconciled only beneath a corroborated physical
+              cap. Roof designation spaces are excluded; they do not establish
+              a roof. Set this option equal to vertical_gap to disable the
+              additional evidence-based extension. The extension requires at
+              least 90% overhead footprint coverage, with only narrow residual
+              strips within half max_wall_gap (or two drafting-grid units).
+              Enclosing walls must support at least 60% of the occupied band
+              perimeter and 75% of an exposed room perimeter. Indirect floor
+              evidence additionally requires at least 60% ceiling coverage.
+              These are conservative heuristic thresholds. Unsupported regions
+              are retained at their authored heights and reported for review.
+            - tolerance : float. Native modelling and geometric verification
+              tolerance. Default is 0.00001.
+            - geometry_tolerance : float. Target source curve tessellation
+              tolerance, subject to tessellation limits. Default is 0.03.
+            - network_angular_tolerance : float. Angular tolerance used to
+              estimate a dominant orthogonal building orientation (capped at
+              5 degrees internally). Default is 2.5.
+            - preserve_inclined_source : bool. Attempt reconstruction from
+              compatible inclined source space meshes. Default is True.
+            - max_source_faces : int. Maximum source mesh face count permitted
+              for direct inclined-space reconstruction. Default is 128.
+            - reconcile_conflicting_spaces : bool. Enable the additional
+              consolidation rules for nested same-identity and strongly
+              overlapping same-use spaces. Default is True. Such consolidation
+              is an approximation; review source aliases and omitted volume in
+              the fidelity report. Ordinary duplicate reconciliation remains
+              enabled when this option is False.
+            - map_unfilled_openings : bool. Attempt conservative mapping of
+              unresolved or unfilled IFC openings. Default is False. Filled
+              windows and doors are mapped where suitable hosts are found;
+              unresolved evidence is reported for review.
+            - role_overrides : dict. Map source space GlobalIds or uppercase
+              labels to spatial roles (room, atrium, shaft, stair, plenum,
+              outdoor, void, roof, area_measurement). Default is {}.
+
+            Numeric length, area and angle settings must be finite and positive.
+            Require tolerance < drafting_grid <= simplification. max_local_merges
+            must be a non-negative integer and max_source_faces must be an integer
+            greater than or equal to 4. Unsupported option keys raise ValueError.
+        coordinateFrame : str , optional
+            The coordinate frame of the returned geometry. "world" restores the
+            IFC engineering coordinates in metres. "local" keeps geometry near
+            the calculation origin, with the original IFC orientation restored.
+            No geographic CRS reprojection is performed. Default is "world".
+        progress : callable , optional
+            A callback invoked as progress(event, **details), where event is a
+            stage name and details contains stage-specific information. Default
+            is None. The callback operates independently of verbose.
+        alignBuildingAxes : bool , optional
+            If True, buildings with a confident dominant orthogonal orientation
+            are temporarily rotated about the Z axis for reconstruction. The
+            original orientation is restored before the result is returned.
+            Low-confidence or already aligned buildings are left unchanged.
+            Default is True.
+        verbose : bool , optional
+            If True, print reconstruction stages and elapsed time to standard
+            output. Default is True.
+
+        Returns
+        -------
+        IFC._Analytical_model_Result
+            A result object with the following attributes and methods:
+
+            - topology : CellComplex or Cluster or None. The verified native
+              analytical geometry, a cluster of separate verified components,
+              or None if no usable model could be constructed.
+            - valid : bool. True if topology exists and no error diagnostics
+              are present. A partial result may contain geometry and be invalid.
+            - cell_complexes : list. The individual CellComplex components.
+            - building_models : list. The independent per-building results.
+            - building_id : str. The source building identity, where available.
+            - spaces : list. Analytical room records with source identities,
+              footprints, heights and other geometric information.
+            - boundaries : list. Analytical face records with owning spaces,
+              geometry and boundary information.
+            - boundary_patches : list. Additional boundary patch records, where
+              available.
+            - openings : list. Mapped aperture records with source provenance.
+            - diagnostics : list. Diagnostic objects with code, message,
+              severity and sources attributes.
+            - statistics : dict. Processing time, geometry verification,
+              model complexity and other reconstruction statistics.
+            - fidelity : dict. Source coverage, exclusions, approximations,
+              roof reconstruction and opening-mapping information.
+            - origin : list. Three-coordinate origin in IFC world metres.
+              For a single building, this is the translation from local to world
+              coordinates (zero when world coordinates are already restored).
+              For a multi-building result, inspect each building result for its
+              coordinate frame and origin.
+            - editable_plan : dict. Reconstructed spatial plan and settings,
+              using the unrotated local calculation frame.
+            - energy : dict. Energy-related information, where available.
+            - readiness : dict. Geometry and semantic verification status.
+            - report() : dict. Returns a serialisable reconstruction report.
+
+            The topology dictionaries retain analytical tpy_id values, source
+            document identity, IFC GlobalIds, document-scoped STEP IDs and
+            contribution roles. Face construction-element relationships are
+            candidates where exact correspondence has not been verified.
+
+        Notes
+        -----
+        The method uses TopologicPy's IFC parser and native geometry backend,
+        together with NumPy, SciPy and Shapely. The reconstruction is an
+        approximation; some architectural details, minor spaces, inclined
+        surfaces or openings may be simplified, consolidated or omitted.
+        Independent verified components may be returned with error diagnostics
+        when other components fail. Geometry verification alone does not establish
+        thermal semantics or simulation readiness. Native geometry operations
+        have no hard timeout or subprocess isolation in this method.
+        """
+        from collections import defaultdict
+        from shapely.errors import GEOSException
+        from topologicpy.Topology import Topology
+        defaults=dict(simplification=.10,drafting_grid=.005,max_wall_gap=.50,
+            minimum_room_area=1.,minimum_clear_height=1.2,
+            max_merge_room_area=4.,max_local_merges=3,
+            level_tolerance=.25,vertical_gap=.5,max_enclosed_vertical_gap=3.,tolerance=1e-5,geometry_tolerance=.03,
+            network_angular_tolerance=2.5,preserve_inclined_source=True,max_source_faces=128,
+            reconcile_conflicting_spaces=True,map_unfilled_openings=False,role_overrides={})
+        if coordinateFrame not in {'world','local'}: raise ValueError("coordinateFrame must be 'world' or 'local'")
+        if not isinstance(alignBuildingAxes,bool) or not isinstance(verbose,bool): raise TypeError('Alignment and verbosity must be boolean')
+        if options is not None and (not isinstance(options,dict) or set(options)-set(defaults)):
+            raise ValueError('Unsupported AnalyticalModel options')
+        settings={**defaults,**(options or {})}
+        for key in set(defaults)-{'role_overrides','preserve_inclined_source','max_source_faces','max_local_merges','reconcile_conflicting_spaces','map_unfilled_openings'}:
+            value=settings[key]
+            if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or value<=0:
+                raise ValueError(key+' must be finite and positive')
+        if not isinstance(settings['role_overrides'],dict): raise TypeError('role_overrides must be a dictionary')
+        if not isinstance(settings['preserve_inclined_source'],bool): raise TypeError('preserve_inclined_source must be boolean')
+        if not isinstance(settings['map_unfilled_openings'],bool): raise TypeError('map_unfilled_openings must be boolean')
+        if not isinstance(settings['reconcile_conflicting_spaces'],bool): raise TypeError('reconcile_conflicting_spaces must be boolean')
+        if isinstance(settings['max_source_faces'],bool) or not isinstance(settings['max_source_faces'],int) or settings['max_source_faces']<4:
+            raise ValueError('max_source_faces must be an integer >= 4')
+        if isinstance(settings['max_local_merges'],bool) or not isinstance(settings['max_local_merges'],int) or settings['max_local_merges']<0:
+            raise ValueError('max_local_merges must be a non-negative integer')
+        if not settings['tolerance'] < settings['drafting_grid'] <= settings['simplification']:
+            raise ValueError('Require tolerance < drafting_grid <= simplification')
+        config=IFC._Analytical_model_Config(tolerance=settings['tolerance'],
+            repair_limit=max(.02,settings['tolerance']),geometry_tolerance=settings['geometry_tolerance'],
+            role_overrides=settings['role_overrides'])
+        start=time.monotonic()
+        def emit(event,**data):
+            if verbose: print(f'IFC.AnalyticalModel [{time.monotonic()-start:8.2f}s] {event}: {data}',flush=True)
+            if progress: progress(event,**data)
+        failure_types=(ValueError,RuntimeError,OSError,TypeError,AttributeError,GEOSException)
+        try:
+            emit('read_reference_evidence')
+            evidence=IFC._Analytical_evidence_read_evidence(file,emit,config)
+            membership=IFC._Simplified_membership(evidence.entities)
+            groups=defaultdict(list);ignored=0;inferred_buildings=set()
+            hosts={};fills={}
+            for e in evidence.entities.values():
+                if e.type=='IFCRELVOIDSELEMENT' and len(e.args)>5:
+                    hosts[IFC._Analytical_evidence_ref(e.args[5])]=IFC._Analytical_evidence_ref(e.args[4])
+                elif e.type=='IFCRELFILLSELEMENT' and len(e.args)>5:
+                    fill=IFC._Analytical_evidence_ref(e.args[5]);entity=evidence.entities.get(fill)
+                    kind=IFC._Simplified_filling_kind(entity.type) if entity else None
+                    if kind:fills[IFC._Analytical_evidence_ref(e.args[4])]=(kind,fill)
+            def opening_tags(r):
+                if r['type']=='IFCOPENINGELEMENT':
+                    fill=fills.get(r['id'])
+                    return dict(r,host_id=hosts.get(r['id']),fill_type=fill[0] if fill else 'void',fill_source=fill[1] if fill else None)
+                return r
+            unassigned=[]
+            for r in evidence.records:
+                r=opening_tags(r)
+                parent=membership.get(r['id'])
+                if parent is None and r['type']=='IFCOPENINGELEMENT':parent=membership.get(hosts.get(r['id']))
+                if parent is None:
+                    # A product may belong directly to a building rather than
+                    # to a storey. The new layout uses geometric Z evidence.
+                    m=evidence.context.get('membership',{}).get(r['id'],{})
+                    building=m.get('building')
+                    if building in evidence.entities and evidence.entities[building].type=='IFCBUILDING':
+                        parent=(building,m.get('storey'))
+                if parent is None:
+                    unassigned.append(r);continue
+                membership[r['id']]=parent
+                groups[parent[0]].append(dict(r,building=parent[0],storey=parent[1]))
+            if not groups:
+                # Missing or broken hierarchy is common in exported files.
+                # Partition spatial evidence geographically using the existing
+                # evidence helper. Never union inferred buildings into one hull.
+                from dataclasses import replace
+                partitions=IFC._Analytical_buildings_partition(replace(evidence,records=[opening_tags(r) for r in evidence.records]),gap=settings['max_wall_gap'],config=config)
+                seen=set()
+                for index,(name,part) in enumerate(partitions):
+                    key=f'inferred-building-{index+1}'
+                    inferred_buildings.add(key)
+                    for r in part.records:
+                        if r['id'] in seen:continue
+                        seen.add(r['id']);membership[r['id']]=(key,r.get('storey'))
+                        groups[key].append(dict(r,building=key))
+                ignored=len(evidence.records)-len(seen)
+            else:
+                # Recover only unambiguous nearby unscoped evidence. Do not
+                # associate remote site slabs with an unrelated building.
+                from shapely.ops import unary_union
+                domains={key:unary_union([r['footprint'] for r in rows if r['type']=='IFCSPACE' or 'WALL' in r['type']]) for key,rows in groups.items()}
+                for r in unassigned:
+                    near=[key for key,domain in domains.items() if not domain.is_empty and domain.distance(r['footprint'])<=settings['max_wall_gap']]
+                    if len(near)==1:
+                        key=near[0];membership[r['id']]=(key,r.get('storey'))
+                        groups[key].append(dict(r,building=key));inferred_buildings.add(key)
+                    else:ignored+=1
+            if not groups:
+                raise ValueError('No usable spatial evidence could be grouped into buildings')
+            emit('reference_evidence_ready',buildings=len(groups),products=len(evidence.records),ignored=ignored)
+            buildings=[]
+            for building,records in sorted(groups.items(),key=lambda item:str(item[0])):
+                emit('new_building',building=building,products=len(records))
+                building_entity=evidence.entities.get(building)
+                name=str(building_entity.args[0] or building) if building_entity else str(building)
+                alignment=(IFC._Simplified_building_orientation(records,settings) if alignBuildingAxes else
+                    dict(angle_degrees=0.,confidence=0.,basis='disabled',applied=False))
+                emit('building_axis_alignment',building=building,**alignment)
+                opening_review=[]
+                try:
+                    opening_records,opening_review=IFC._Simplified_resolve_openings(records,evidence.entities,evidence.context,membership)
+                except failure_types as exc:
+                    opening_records=[r for r in records if r['type']=='IFCOPENINGELEMENT' or IFC._Simplified_filling_kind(r['type'])];opening_review=[dict(action='review',source=str(building),reason=str(exc))]
+                result=None;frame_errors=[]
+                angles=[alignment['angle_degrees']]
+                if angles[0]:angles.append(0.)
+                for angle in angles:
+                    try:
+                        rs=IFC._Simplified_rotate_evidence(records,-angle) if angle else records
+                        op=IFC._Simplified_rotate_evidence(opening_records,-angle) if angle else opening_records
+                        ctx=IFC._Simplified_rotate_context(evidence.context,-angle) if angle else evidence.context
+                        result=IFC._AnalyticalNew_building(rs,ctx,settings,emit,opening_records=op,
+                            angle=angle,origin=evidence.origin,coordinate_frame=coordinateFrame)
+                        if not angle and alignment['applied']:
+                            alignment=dict(alignment,angle_degrees=0.,applied=False,fallback='unaligned_reconstruction')
+                        break
+                    except failure_types as exc:
+                        frame_errors.append(str(exc));result=None
+                        emit('new_building_candidate_failed',building=building,angle=angle,reason=str(exc))
+                if result is None:
+                    result=IFC._Analytical_model_Result(diagnostics=[IFC._Analytical_model_Diagnostic('NEW_BUILDING_FAILED','; '.join(frame_errors),'error')])
+                result.building_id=name
+                result.statistics.update(building_axis_alignment=alignment,building_membership='recovered_spatial_membership' if building in inferred_buildings else 'ifc_hierarchy',method='space_first_vector')
+                if building in inferred_buildings:
+                    result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_INFERRED_BUILDING_MEMBERSHIP','Some building membership was inferred geometrically; review source hierarchy.','warning'))
+                if frame_errors and result.topology is not None:
+                    result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_FRAME_FALLBACK','; '.join(frame_errors),'warning'))
+                if opening_review:
+                    result.statistics['opening_classification_review']=opening_review
+                    if any(r.get('action')=='review' for r in opening_review):
+                        result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_OPENING_REVIEW','Some source openings have unresolved filling or mapping evidence.','warning'))
+                if result.editable_plan:
+                    result.editable_plan.update(origin=list(evidence.origin),building_id=name,coordinate_frame='local_metres',building_axis_alignment=alignment)
+                if result.topology is not None:
+                    try:
+                        emit('new_source_provenance_start',building=building,mode='ids')
+                        IFC._Simplified_source_metadata(result,evidence,building if building_entity else None,records)
+                        emit('new_source_provenance_complete',building=building,mode='ids')
+                    except failure_types as exc:
+                        result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_SOURCE_METADATA_INCOMPLETE',str(exc),'warning'))
+                    try:
+                        from topologicpy.Dictionary import Dictionary
+                        raw=Topology.Dictionary(result.topology)
+                        metadata=raw if isinstance(raw,dict) else (Dictionary.PythonDictionary(raw) or {} if raw is not None else {})
+                        Topology.SetDictionary(result.topology,{**metadata,'method':'space_first_vector'})
+                        IFC._Analytical_persistence_geometry_signature(result.topology,settings['tolerance'])
+                        IFC._AssignAnalyticalIdentity(result)
+                    except failure_types as exc:
+                        result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_ANALYTICAL_IDENTITY_INCOMPLETE',str(exc),'error'))
+                buildings.append(result)
+                emit('new_building_complete',building=building,valid=result.valid,rooms=len(result.spaces))
+            result=IFC._Analytical_buildings_combine(buildings,evidence.origin)
+            result.statistics.update(method='space_first_vector',ignored_nonhierarchical_products=ignored,
+                geometry_verified=bool(buildings) and all(b.statistics.get('geometry_verified',False) for b in buildings),
+                elapsed_seconds=time.monotonic()-start,source_evidence=evidence.statistics,
+                ifc_source_metadata_mode='ids')
+            if evidence.statistics.get('unavailable_products'):
+                result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_MISSING_REFERENCE_PRODUCTS',
+                    f"{len(evidence.statistics['unavailable_products'])} source products had unavailable geometry; see statistics['source_evidence'].",'warning'))
+            emit('finished',valid=result.valid,rooms=len(result.spaces),seconds=result.statistics['elapsed_seconds'])
+            return result
+        except failure_types as exc:
+            emit('failed',reason=str(exc))
+            return IFC._Analytical_model_Result(diagnostics=[IFC._Analytical_model_Diagnostic('NEW_RECONSTRUCTION_FAILED',str(exc),'error')])
+
+    @staticmethod
+    def _AnalyticalNew_layout(records, context, settings, progress=None):
+        """Create a vector coverage with a single owner for every retained region.
+
+        No Cartesian raster, convex decomposition or iterative fragment trading.
+        The precision grid is coordinate quantisation, not a sampling grid.
+        """
+        from collections import defaultdict
+        import numpy as np
+        import shapely as sh
+        from shapely.geometry import Polygon, mapping, shape
+        from shapely.ops import unary_union, polygonize
+        from shapely.strtree import STRtree
+        from shapely.errors import GEOSException
+        tol, grid = settings['tolerance'], settings['drafting_grid']
+        detail, gap = settings['simplification'], settings['max_wall_gap']
+        min_area = settings['minimum_room_area']
+        min_height = settings['minimum_clear_height']
+        config = IFC._Analytical_model_Config(role_overrides=settings['role_overrides'])
+        diagnostics, excluded, references, voids = [], [], [], []
+        def note(code, message, sources=()):
+            diagnostics.append(IFC._Analytical_model_Diagnostic(code, message, 'warning', list(map(str,sources))))
+        def exclude(r, why):
+            excluded.append(dict(source=str(r['source']), reason=why))
+        def poly(g):
+            return unary_union(IFC._Analytical_evidence_polygons(sh.make_valid(g)))
+        def precise(g):
+            return sh.set_precision(poly(g), grid, mode='valid_output')
+        def cleaned(g):
+            base = precise(g)
+            if base.is_empty:
+                return base
+            # An opening/closing filter removes small spikes and recesses only
+            # if it does not materially alter the supplied footprint.
+            smooth = base.buffer(-detail/2, join_style=2).buffer(detail/2, join_style=2)
+            if not smooth.is_empty:
+                smooth = smooth.buffer(detail/2, join_style=2).buffer(-detail/2, join_style=2)
+                smooth = precise(smooth.simplify(detail, preserve_topology=True))
+                if (not smooth.is_empty and base.symmetric_difference(smooth).area <= max(.05, .05*base.area)
+                        and len(IFC._Analytical_evidence_polygons(smooth)) == len(IFC._Analytical_evidence_polygons(base))
+                        and sum(len(p.interiors) for p in IFC._Analytical_evidence_polygons(smooth)) == sum(len(p.interiors) for p in IFC._Analytical_evidence_polygons(base))):
+                    return smooth
+            candidate = precise(base.simplify(detail, preserve_topology=True))
+            return candidate if not candidate.is_empty and base.symmetric_difference(candidate).area <= max(.05,.05*base.area) else base
+        for r in records:
+            if r['type'] != 'IFCSPACE':
+                continue
+            role, basis = IFC._Analytical_semantics_role(r, context, config)
+            label = str(r.get('name') or '').upper()
+            if role in {'void','outdoor','roof','area_measurement','plenum'} or label.startswith('AREA:'):
+                exclude(r, role if not label.startswith('AREA:') else 'area_measurement')
+                if role in {'void','outdoor'}:
+                    voids.append(dict(r, role=role))
+                continue
+            if r['z1']-r['z0'] < min_height:
+                exclude(r, 'below minimum analytical height')
+                continue
+            try:
+                p = cleaned(r['footprint'])
+            except (ValueError, GEOSException) as exc:
+                exclude(r, 'footprint cleanup failed: '+str(exc))
+                continue
+            if p.is_empty or p.area < grid**2:
+                exclude(r, 'no usable polygon')
+                continue
+            references.append(dict(r, footprint=p, original_footprint=r['footprint'], role=role, role_basis=basis, inferred=False))
+        # Infer from enclosed wall linework on floor-supported storeys only
+        # when there is no usable explicit space evidence in this building.
+        if not references and not any(r['type']=='IFCSPACE' for r in records):
+            by_storey = defaultdict(list)
+            for r in records:
+                by_storey[r.get('storey')].append(r)
+            for storey, members in sorted(by_storey.items(), key=lambda x:str(x[0])):
+                walls = [r for r in members if ('WALL' in r['type']) and r['z1']-r['z0'] >= min_height]
+                slabs = [r for r in members if r['type'].startswith('IFCSLAB') and r.get('predefined_type') not in {'ROOF','LANDING'}]
+                if not walls or not slabs:
+                    continue
+                declared = context.get('storeys',{}).get(storey,{}).get('elevation')
+                bottom = float(np.median([r['z0'] for r in walls])) if declared is None else float(declared)
+                walls = [r for r in walls if abs(r['z0']-bottom) <= .8]
+                slabs = [r for r in slabs if min(abs(r['z0']-bottom),abs(r['z1']-bottom)) <= .6]
+                if not walls or not slabs:
+                    continue
+                top = float(np.median([r['z1'] for r in walls]))
+                if top-bottom < min_height:
+                    continue
+                # Wall footprints are actual evidence; polygonise their union's
+                # enclosed interior rings rather than extrapolating a convex hull.
+                wall_union = precise(unary_union([r['footprint'] for r in walls]))
+                slab_union = precise(unary_union([r['footprint'] for r in slabs]))
+                # Closing narrow door gaps helps recover otherwise enclosed rooms.
+                wall_closed = wall_union.buffer(gap/2, join_style=2).buffer(-gap/2, join_style=2)
+                cavities = [Polygon(h) for p in IFC._Analytical_evidence_polygons(wall_closed) for h in p.interiors]
+                if not cavities:
+                    # A floor slab alone is not enclosure evidence. No automatic
+                    # floor-sized cell is created from arbitrary paving.
+                    note('NEW_NO_ENCLOSED_WALL_REGIONS', f'Storey {storey}: no closed wall-supported spaces inferred')
+                    continue
+                domain = precise(unary_union(cavities).intersection(slab_union.buffer(grid)))
+                for i,p in enumerate(IFC._Analytical_evidence_polygons(domain)):
+                    if p.area < min_area:
+                        continue
+                    sid = f'new-inferred-{storey}-{i+1}'
+                    references.append(dict(id=sid, source=sid, name=f'Inferred space {storey}.{i+1}',
+                        type='INFERRED', storey=storey, z0=bottom, z1=top, footprint=cleaned(p), original_footprint=p,
+                        role='room', role_basis='wall_and_slab_enclosure', inferred=True))
+            if references:
+                note('NEW_INFERRED_SPACES', 'Spaces inferred from enclosed wall regions supported by floor slabs; room boundaries and usage require review.')
+        if not references:
+            raise ValueError('No usable explicit or wall-enclosed floor-supported spaces')
+        # Some IFC exporters encode area measurements as IfcSpace volumes.
+        # A building-footprint summary may extend well beyond the constituent
+        # rooms, so the generic 85% aggregate coverage rule can miss it. Require
+        # both an exact measurement label and corroborating spatial containment;
+        # do not interpret short room numbers or substrings as measurements.
+        measurement_records = IFC._AnalyticalNew_measurement_spaces(references, settings)
+        if measurement_records:
+            measured = {entry['source'] for entry in measurement_records}
+            for r in references:
+                if str(r['source']) in measured:
+                    exclude(r, 'corroborated area measurement')
+            references = [r for r in references if str(r['source']) not in measured]
+            note('NEW_AREA_MEASUREMENTS_EXCLUDED',
+                 f'{len(measurement_records)} area measurement volumes excluded before wall-gap allocation',
+                 sorted(measured))
+            if progress:
+                progress('new_area_measurements_excluded', count=len(measurement_records), records=measurement_records)
+        # Remove geometric area summaries only when several smaller reference
+        # spaces together explain most of the larger polygon in the same band.
+        tree = STRtree([r['footprint'] for r in references])
+        aggregates = set()
+        for i,r in enumerate(references):
+            p = r['footprint']
+            children = [references[int(j)]['footprint'] for j in tree.query(p) if int(j)!=i
+                        and abs(references[int(j)]['z0']-r['z0']) <= settings['level_tolerance']
+                        and references[int(j)]['footprint'].area < .8*p.area
+                        and p.intersection(references[int(j)]['footprint']).area >= .98*references[int(j)]['footprint'].area]
+            if len(children)>=2 and unary_union(children).area >= .85*p.area:
+                aggregates.add(i); exclude(r,'overlapping aggregate area summary')
+        references = [r for i,r in enumerate(references) if i not in aggregates]
+        if not references:
+            raise ValueError('No independent space references remain')
+        # Resolve near-duplicate representations before constructing floor bands.
+        # A space number alone is never sufficient: different rooms may reuse it.
+        # Require matching use, high planar IoU and strongly overlapping Z ranges.
+        # Prefer the candidate with the fewest volumetric conflicts with other
+        # source spaces. This retains explicit service-room holes in mixed-use
+        # and split-level models. Record aliases rather than deleting identities.
+        all_references = list(references)
+        references, duplicate_records = IFC._AnalyticalNew_resolve_duplicate_spaces(references, settings, progress)
+        if duplicate_records:
+            note('NEW_DUPLICATE_SPACE_RECONCILED',
+                 f'{len(duplicate_records)} overlapping same-identity space representations consolidated; source IDs retained as aliases; review any omitted_unique_prismatic_volume_m3 in fidelity',
+                 [entry['alias'] for entry in duplicate_records])
+        approximations=[entry for entry in duplicate_records if entry.get('reconciliation')]
+        if approximations:
+            note('NEW_CONFLICTING_SPACE_APPROXIMATION',
+                 f'{len(approximations)} conflicting spatial representations approximated; original identities are aliases, not independent rooms. Review the omitted unique prismatic volume estimates.',
+                 [entry['alias'] for entry in approximations])
+        # Common horizontal bands, independent of inconsistent authored storey
+        # elevations. Cluster only nearby floor elevations, never rasterise XY.
+        levels = IFC._Analytical_redraw_levels([r['z0'] for r in references], settings['level_tolerance'])
+        bands = defaultdict(list)
+        for r in references:
+            bands[min(levels,key=lambda z:abs(z-r['z0']))].append(r)
+        rooms = []
+        for band_index,bottom in enumerate(levels):
+            members = sorted(bands[bottom],key=lambda r:(r['footprint'].area,str(r['source'])))
+            tops = IFC._Analytical_redraw_levels([r['z1'] for r in members], settings['level_tolerance'])
+            top = max(tops)
+            if progress: progress('new_vector_partition',band=band_index+1,total=len(levels),spaces=len(members),bottom=bottom,top=top)
+            polygons = [r['footprint'] for r in members]
+            source_domain = precise(unary_union(polygons))
+            if source_domain.is_empty:
+                continue
+            # Only close bounded, wall-scale gaps between spaces. Preserve
+            # protected voids and occupied islands inside other polygon holes.
+            closed = precise(source_domain.buffer(gap/2,join_style=2).buffer(-gap/2,join_style=2))
+            added = closed.difference(source_domain)
+            t = STRtree(polygons)
+            keep_gaps = []
+            for part in IFC._Analytical_evidence_polygons(added):
+                nearby = [int(i) for i in t.query(part.buffer(grid*2))
+                          if polygons[int(i)].distance(part) <= grid*2]
+                if len(set(nearby)) >= 2:
+                    keep_gaps.append(part)
+            domain = precise(unary_union([source_domain]+keep_gaps))
+            protected = [r['footprint'] for r in voids if r['z1']>bottom and r['z0']<top]
+            if protected:
+                # Do not erase an explicitly occupied island because it lies
+                # inside an ambiguous/overlapping void reference.
+                domain = precise(domain.difference(unary_union(protected).difference(source_domain)))
+            # A shared vector arrangement: source boundaries plus straight
+            # centre lines only in the new gap area. Internal curved boundaries
+            # remain faceted curves rather than a staircase of grid cells.
+            gap_region = domain.difference(source_domain)
+            lines = [domain.boundary]+[p.boundary for p in polygons]
+            if not gap_region.is_empty:
+                for line in IFC._Analytical_redraw_gap_bisectors(members,domain):
+                    # Clip to the entire domain to node each source boundary;
+                    # those cuts are subsequently dissolved by common ownership.
+                    if not line.is_empty: lines.append(line)
+            noded = sh.union_all(lines,grid_size=grid)
+            atoms = [p for p in polygonize(noded) if p.area>grid**2/100 and domain.covers(p.representative_point())]
+            owned = defaultdict(list)
+            for atom in atoms:
+                # The boundaries of all references are present in the
+                # arrangement. For overlap atoms, give smaller spaces priority
+                # so that nested independent rooms cannot be erased by a hall.
+                point = atom.representative_point()
+                candidates = [int(i) for i in t.query(point) if polygons[int(i)].covers(point)]
+                if candidates:
+                    owner = min(candidates)
+                else:
+                    # Gap atoms are assigned by contact length, then distance.
+                    near = [int(i) for i in t.query(atom.buffer(gap+grid))]
+                    if not near:
+                        near = [int(t.nearest(point))]
+                    owner = max(near,key=lambda i:(atom.boundary.intersection(polygons[i].boundary).length,
+                                                     -polygons[i].distance(point),-i))
+                owned[owner].append(atom)
+            parts = []
+            for i, pieces in sorted(owned.items()):
+                for p in IFC._Analytical_evidence_polygons(precise(unary_union(pieces))):
+                    parts.append([i,p])
+            if not parts:
+                note('NEW_EMPTY_BAND', f'No vector regions survived in floor band {bottom:.3f} m'); continue
+            # Merge small fragments only through a positive-length common edge;
+            # never erase a room into a geometrically distant room.
+            absorbed = defaultdict(set)
+            for row in sorted(list(parts),key=lambda r:r[1].area):
+                if row[1].area >= min_area or not any(row is other for other in parts): continue
+                candidates = [(row[1].boundary.intersection(other[1].boundary).length,k,other)
+                              for k,other in enumerate(parts) if other is not row and other[1].area >= min_area]
+                if candidates:
+                    length,_,other = max(candidates,key=lambda x:(x[0],x[2][1].area,-x[1]))
+                    merged = precise(row[1].union(other[1])) if length > grid else None
+                    if merged is not None and merged.geom_type=='Polygon':
+                        if row[0]!=other[0]: absorbed[id(other)].add(row[0])
+                        absorbed[id(other)].update(absorbed.pop(id(row),set()))
+                        other[1]=merged
+                        parts = [p for p in parts if p is not row]
+            # Shared-boundary simplification changes both sides at once. Reject
+            # the entire simplification candidate if it loses an owner, creates
+            # overlap, substantially changes area, or displaces boundaries too far.
+            original = [p for _,p in parts]
+            if hasattr(sh,'coverage_simplify') and sh.geos_version >= (3,12,0) and sh.coverage_is_valid(original):
+                try:
+                    simplified = list(sh.coverage_simplify(original,detail,simplify_boundary=True))
+                    if (sh.coverage_is_valid(simplified) and all(
+                        b.geom_type=='Polygon' and b.is_valid and not b.is_empty
+                        and a.symmetric_difference(b).area <= max(.05,.05*a.area)
+                        and a.boundary.hausdorff_distance(b.boundary) <= detail*1.5
+                        for a,b in zip(original,simplified))):
+                        for row,p in zip(parts,simplified): row[1]=p
+                except (ValueError,GEOSException):
+                    note('NEW_COVERAGE_SIMPLIFICATION_SKIPPED','Shared simplification candidate rejected; original vector partition retained')
+            elif not hasattr(sh,'coverage_simplify') or sh.geos_version < (3,12,0):
+                note('NEW_COVERAGE_SIMPLIFICATION_UNAVAILABLE','Shapely/GEOS coverage simplification unavailable; retained unsimplified shared partition')
+            counts = defaultdict(int)
+            for row in sorted(parts,key=lambda r:(r[0],-r[1].area,r[1].bounds)):
+                i,p=row; r=members[i]; counts[i]+=1
+                # Keep legitimate small isolated spaces rather than manufacturing
+                # an adjacency; tiny isolated debris is explicitly reported.
+                if p.area < max(.01,grid**2*4):
+                    exclude(r,'isolated negligible fragment'); continue
+                sid=str(r['source']); room_id=f'new-{band_index+1}-{i+1}-{counts[i]}'
+                source_ids = sorted({identity for member in [r]+[members[j] for j in absorbed[id(row)]]
+                                     for identity in [str(member['source'])]+list(member.get('duplicate_source_ids',[]))})
+                rooms.append(dict(id=room_id,source_space_id=sid,source_space_ids=source_ids,
+                    name=r.get('name') or sid,storey=r.get('storey'),role=r.get('role','room'),
+                    role_basis=r.get('role_basis','default'),inferred=r.get('inferred',False),
+                    footprint=mapping(p),bottom=float(bottom),top=min(tops,key=lambda z:abs(z-r['z1'])),area=float(p.area),
+                    source_area_m2=float(r['original_footprint'].area),source_height_m=float(r['z1']-r['z0']),
+                    source_footprint_iou=float(p.intersection(r['original_footprint']).area/max(p.union(r['original_footprint']).area,grid**2)),
+                    absorbed_source_spaces=[dict(source=str(members[j]['source']),name=members[j].get('name',''),footprint=mapping(members[j]['original_footprint'])) for j in sorted(absorbed[id(row)])]))
+            if progress: progress('new_vector_partition_complete',band=band_index+1,atoms=len(atoms),rooms=sum(counts.values()),gap_area_m2=float(domain.difference(source_domain).area))
+        if not rooms:
+            raise ValueError('No usable analytical room footprints after vector partition')
+        # Reconcile the ceiling with the first genuinely overlapping upper
+        # floor, leaving unrelated wings and double-height voids alone.
+        footprints=[shape(r['footprint']) for r in rooms]
+        tree=STRtree(footprints)
+        for i,room in enumerate(rooms):
+            above=[rooms[int(j)]['bottom'] for j in tree.query(footprints[i])
+                   if rooms[int(j)]['bottom'] > room['bottom']+tol
+                   and footprints[i].intersection(footprints[int(j)]).area > tol**2*10
+                   and rooms[int(j)]['bottom'] <= room['top']+settings['vertical_gap']]
+            if above:
+                room['top']=min(above)
+            if room['top']-room['bottom'] < min_height:
+                if progress:
+                    conflicts=[]
+                    for j in map(int,tree.query(footprints[i])):
+                        other=rooms[j]
+                        if other['bottom']<=room['bottom']+tol or abs(other['bottom']-room['top'])>tol:continue
+                        overlap=footprints[i].intersection(footprints[j]).area
+                        if overlap>tol**2*10:
+                            conflicts.append(dict(room=other['id'],source=other['source_space_id'],
+                                name=other['name'],bottom=other['bottom'],overlap_m2=float(overlap)))
+                    progress('new_vertical_conflict',room=room['id'],source=room['source_space_id'],
+                             name=room['name'],bottom=room['bottom'],top=room['top'],
+                             source_height_m=room['source_height_m'],conflicts=conflicts)
+                raise ValueError('Overlapping/split-level evidence leaves insufficient height for '+room['id'])
+        # Canonicalise roundoff-equivalent levels before generating interfaces.
+        # Otherwise an almost coincident floor and ceiling can each emit the
+        # same horizontal faces when compared using the modelling tolerance.
+        IFC._AnalyticalNew_canonical_levels(rooms, tol)
+        vertical_report = IFC._AnalyticalNew_vertical_reconcile(rooms, records, voids, settings, progress)
+        IFC._AnalyticalNew_canonical_levels(rooms, tol)
+        if vertical_report['extensions']:
+            note('NEW_ENVELOPE_VERTICAL_RECONCILIATION',
+                 f"{len(vertical_report['extensions'])} rooms extended using corroborated upper boundary evidence; "
+                 f"added {vertical_report['added_volume_m3']:.3f} m3. Review ceiling-zone thermal assumptions.")
+        if vertical_report['unresolved']:
+            diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_UNRESOLVED_ENCLOSED_VERTICAL_GAPS',
+                f"{len(vertical_report['unresolved'])} rooms retain possible enclosed gaps below supported upper boundaries "
+                f"({vertical_report['unresolved_volume_m3']:.3f} m3 of overlapping volume); review before energy export.",
+                'error', [r['source'] for r in vertical_report['unresolved']]))
+        if vertical_report['unconfirmed_upper_gaps']:
+            note('NEW_UNCONFIRMED_UPPER_FLOOR_GAPS',
+                 f"{len(vertical_report['unconfirmed_upper_gaps'])} rooms overlap higher occupied floors but lack sufficient "
+                 "physical enclosure or ceiling corroboration. Their authored heights were retained.",
+                 [r['source'] for r in vertical_report['unconfirmed_upper_gaps']])
+        if vertical_report['unsupported_ceiling_zones']:
+            note('NEW_UNSUPPORTED_CEILING_ZONES',
+                 f"{len(vertical_report['unsupported_ceiling_zones'])} rooms have ceiling/wall evidence above the authored top "
+                 "but no corroborated upper boundary. No new cap was inferred.",
+                 [r['source'] for r in vertical_report['unsupported_ceiling_zones']])
+        represented = {sid for room in rooms for sid in room['source_space_ids']}
+        lost = [str(r['source']) for r in all_references if str(r['source']) not in represented]
+        if lost:
+            note('NEW_SOURCE_SPACES_UNREPRESENTED', f'{len(lost)} source spaces have no retained independent or absorbed region',lost)
+        coverage = sum(r['original_footprint'].intersection(unary_union([shape(g['footprint']) for g in rooms if str(r['source']) in g['source_space_ids']])).area for r in all_references)
+        area = sum(r['original_footprint'].area for r in all_references)
+        if coverage/max(area,grid**2)<.85:
+            note('NEW_LOW_SOURCE_AREA_COVERAGE',f'Planar coverage of eligible source footprints is {100*coverage/max(area,grid**2):.1f}%; inspect omitted or overlapping evidence')
+        return rooms,diagnostics,dict(reference_spaces=len(all_references), independent_reference_spaces=len(references),duplicate_source_spaces=duplicate_records,represented_source_spaces=len(represented & {str(r['source']) for r in all_references}),
+            source_space_coverage=len(represented & {str(r['source']) for r in all_references})/len(all_references),
+            source_area_coverage=min(1.,coverage/max(area,grid**2)),excluded_source_spaces=excluded,
+            excluded_area_measurements=measurement_records,vertical_reconciliation=vertical_report,
+            unrepresented_source_spaces=lost,reference_source_ids=sorted(str(r['source']) for r in all_references),source_space_coverage_applicable=not all(r.get('inferred') for r in all_references))
+
+    @staticmethod
+    def _AnalyticalNew_canonical_levels(rooms, tolerance):
+        """Coalesce only levels indistinguishable at native modelling precision.
+
+        Prefer an actual floor elevation as the representative. Bound the
+        cluster diameter to the tolerance, avoiding chained level migration.
+        """
+        floors={float(r['bottom']) for r in rooms}
+        levels=sorted(floors | {float(r['top']) for r in rooms})
+        mapping={};cluster=[]
+        def close(group):
+            if not group:return
+            preferred=next((z for z in group if z in floors),group[0])
+            mapping.update((z,preferred) for z in group)
+        for z in levels:
+            if cluster and z-cluster[0]>=tolerance:
+                close(cluster);cluster=[]
+            cluster.append(z)
+        close(cluster)
+        for r in rooms:
+            r['bottom']=mapping[float(r['bottom'])];r['top']=mapping[float(r['top'])]
+            if r['top']<=r['bottom']:
+                raise ValueError('Room collapsed while canonicalising coincident elevations: '+r['id'])
+
+    @staticmethod
+    def _AnalyticalNew_vertical_reconcile(rooms, records, voids, settings, progress=None):
+        """Extend only well-supported enclosed ceiling zones, without inventing roofs.
+
+        Ordinary wall/slab-scale reconciliation has already run. Additional
+        extension requires physical horizontal floor/roof face evidence or
+        overlapping occupied upper-floor evidence plus a suspended ceiling.
+        Verify lateral enclosure, respect protected outdoor/void evidence,
+        preserve whole-room footprints and record unresolved partial coverage.
+        All coordinates and volume estimates are in the calculation frame.
+        """
+        from collections import defaultdict
+        import numpy as np
+        from shapely.geometry import Polygon, shape
+        from shapely.ops import unary_union
+        from shapely.strtree import STRtree
+        from shapely import make_valid
+        tol=settings['tolerance'];grid=settings['drafting_grid']
+        ordinary=settings['vertical_gap'];limit=settings.get('max_enclosed_vertical_gap',3.)
+        ztol=settings['level_tolerance'];wall_gap=settings['max_wall_gap']
+        report=dict(extensions=[],unresolved=[],unsupported_ceiling_zones=[],protected_regions=[],unconfirmed_upper_gaps=[],added_volume_m3=0.,unresolved_volume_m3=0.)
+        if limit<=ordinary or not rooms:
+            return report
+        ps=[shape(r['footprint']) for r in rooms]
+        tree=STRtree(ps)
+        # Freeze the initial occupied domains. Extensions must not recursively
+        # manufacture evidence for a later extension in the same pass.
+        bottoms=[float(r['bottom']) for r in rooms];tops=[float(r['top']) for r in rooms]
+        by_bottom=defaultdict(list)
+        for i,b in enumerate(bottoms):by_bottom[b].append(i)
+        domains={b:unary_union([ps[i] for i in ids]) for b,ids in by_bottom.items()}
+        ceiling=[r for r in records if r.get('type')=='IFCCOVERING' and r.get('predefined_type')=='CEILING']
+        walls=[r for r in records if r.get('type','').startswith('IFCWALL') or r.get('type')=='IFCCURTAINWALL']
+        # A product footprint alone cannot prove overhead cover: use actual
+        # horizontal mesh faces. Landing and base slab faces are excluded.
+        caps=[]
+        for r in records:
+            typ=r.get('type','');kind=r.get('predefined_type')
+            if typ!='IFCROOF' and not (typ.startswith('IFCSLAB') and kind not in {'LANDING','BASESLAB'}):continue
+            points=np.asarray(r.get('points',[]),float)
+            if points.ndim!=2 or points.shape[1]!=3:continue
+            is_roof=typ=='IFCROOF' or kind=='ROOF'
+            for ids in r.get('faces',[]):
+                q=points[np.asarray(ids,int)]
+                if len(q)<3 or np.ptp(q[:,2])>max(grid,10*tol):continue
+                z=float(q[:,2].mean())
+                # Use slab upper face and roof underside, not arbitrary internal
+                # horizontal faces or the top of an unrelated pitched roof.
+                if abs(z-float(r['z0'] if is_roof else r['z1']))>max(grid,10*tol):continue
+                p=make_valid(Polygon(q[:,:2]))
+                if p.area>grid**2:
+                    # Prefer a coincident occupied-floor elevation to avoid
+                    # introducing duplicate near-identical cap planes.
+                    near=min(by_bottom,key=lambda b:abs(b-z))
+                    if abs(near-z)<tol:z=near
+                    caps.append((z,p,str(r.get('source',r.get('id')))))
+        cap_by_z=defaultdict(list)
+        for z,p,sid in caps:cap_by_z[z].append((p,sid))
+        cap_z=sorted(cap_by_z)
+        wall_cache={};ceiling_cache={};protected_cache={};perimeter_cache={}
+        def ceiling_at(z):
+            if z not in ceiling_cache:
+                ceiling_cache[z]=unary_union([r['footprint'] for r in ceiling if min(abs(r['z0']-z),abs(r['z1']-z))<=ztol])
+            return ceiling_cache[z]
+        def lateral_support(b,t,z,p):
+            key=(t,z)
+            if key not in wall_cache:
+                wall_cache[key]=unary_union([r['footprint'].buffer(wall_gap) for r in walls
+                    if r['z0']<=t+ztol and r['z1']>=z-ztol])
+            w=wall_cache[key];domain=domains[b];rim=domain.boundary
+            if w.is_empty or rim.length<=tol:return False,0.
+            # Internal rooms use enclosing perimeter evidence at building-band
+            # scale; exterior rooms must additionally have local wall support.
+            if (b,t,z) not in perimeter_cache:
+                perimeter_cache[b,t,z]=rim.intersection(w).length/rim.length
+            global_ratio=perimeter_cache[b,t,z]
+            exposed=rim.intersection(p.boundary.buffer(2*grid))
+            local_ratio=exposed.intersection(w).length/exposed.length if exposed.length>wall_gap else 1.
+            return global_ratio>=.60 and local_ratio>=.75, min(global_ratio,local_ratio)
+        def protected_at(t,z,physical_cover):
+            key=(t,z,physical_cover)
+            if key not in protected_cache:
+                # OPEN TO BELOW/ABOVE describes a floor opening, not a roof.
+                # Only a nearly complete physical cap can corroborate an
+                # extension through such a void. Explicit exterior spaces and
+                # all other void designations always retain protection.
+                import re
+                def protect(r):
+                    label=str(r.get('long_name') or r.get('name') or '').upper()
+                    floor_opening=bool(re.search(r'(?<![^\W_])OPEN\s+TO\s+(?:BELOW|ABOVE)(?![^\W_])',label))
+                    return not (physical_cover and r.get('role')=='void' and not r.get('external') and floor_opening)
+                protected_cache[key]=unary_union([r['footprint'] for r in voids
+                    if r['z0']<z+tol and r['z1']>t+tol and protect(r)])
+            return protected_cache[key]
+        for i,r in enumerate(rooms):
+            b,t=bottoms[i],tops[i];p=ps[i];area=p.area
+            if area<=grid**2:continue
+            nearby=[int(j) for j in tree.query(p) if int(j)!=i and bottoms[int(j)]>b+tol]
+            # Do not extend through an earlier occupied level, even if a more
+            # distant slab or roof provides greater coverage.
+            hits=[j for j in nearby if p.intersection(ps[j]).area>max(grid**2,area*.005)]
+            if any(bottoms[j]<=t+ordinary+tol and tops[j]>t+tol for j in hits):continue
+            upper_levels=sorted({bottoms[j] for j in hits if t+ordinary<bottoms[j]<=t+limit})
+            structural_levels=[z for z in cap_z if t+ordinary<z<=t+limit and any(p.intersection(q).area>grid**2 for q,_ in cap_by_z[z])]
+            candidates=sorted(set(upper_levels+structural_levels))
+            ceiling_fraction=p.intersection(ceiling_at(t).buffer(2*grid)).area/area if ceiling else 0.
+            if not candidates:
+                # A ceiling plus continuing walls indicates a potential missing
+                # envelope, but no evidence here establishes a new cap height.
+                if ceiling_fraction>=.60 and lateral_support(b,t,t+ordinary+ztol,p)[0]:
+                    report['unsupported_ceiling_zones'].append(dict(room=r['id'],source=r['source_space_id'],top=t,ceiling_fraction=ceiling_fraction))
+                continue
+            # Nearest supported surface only. If it covers only part of the
+            # room, leave the room intact and report the residual rather than
+            # extending into an unsupported region or creating artificial zones.
+            z=candidates[0]
+            upper_ids=[j for j in by_bottom.get(z,[]) if j in hits]
+            upper=unary_union([ps[j] for j in upper_ids])
+            physical=unary_union([q for q,_ in cap_by_z.get(z,[])])
+            physical_fraction=p.intersection(physical).area/area if not physical.is_empty else 0.
+            upper_fraction=p.intersection(upper).area/area if not upper.is_empty else 0.
+            lateral,wall_fraction=lateral_support(b,t,z,p)
+            # Upper occupied volumes are indirect floor evidence. Require an
+            # independently modelled ceiling below and enclosing walls as well.
+            inferred=ceiling_fraction>=.60 and upper_fraction>=.20
+            support=unary_union([physical,upper] if inferred else [physical])
+            physical_cover=(physical_fraction>=.98 and
+                p.difference(physical.buffer(max(2*grid,wall_gap/2))).area<=max(grid**2,area*.005))
+            protected=p.intersection(protected_at(t,z,physical_cover)).area
+            if protected>grid**2:
+                report['protected_regions'].append(dict(room=r['id'],source=r['source_space_id'],old_top=t,candidate_top=z,protected_area_m2=float(protected)))
+                continue
+            if support.is_empty or not lateral:
+                if upper_fraction>=.20:
+                    report['unconfirmed_upper_gaps'].append(dict(room=r['id'],source=r['source_space_id'],old_top=t,candidate_top=z,upper_fraction=float(upper_fraction),ceiling_fraction=float(ceiling_fraction),wall_fraction=float(wall_fraction),overlap_gap_volume_m3=float(upper_fraction*area*(z-t))))
+                continue
+            overlap=p.intersection(support).area
+            # Wall-scale offsets may be introduced by centre-plane allocation;
+            # only allow narrow uncovered strips, never an unsupported interior.
+            supported_fraction=overlap/area
+            missing=p.difference(support.buffer(max(2*grid,wall_gap/2)))
+            entry=dict(room=r['id'],source=r['source_space_id'],old_top=t,new_top=z,
+                support_fraction=float(supported_fraction),ceiling_fraction=float(ceiling_fraction),
+                wall_fraction=float(wall_fraction),protected_area_m2=float(protected),
+                evidence='physical_cap' if physical_fraction>=.90 else 'occupied_upper_floor_and_ceiling',
+                upper_source_ids=sorted({sid for j in upper_ids for sid in rooms[j]['source_space_ids']}),
+                construction_source_ids=sorted({sid for q,sid in cap_by_z.get(z,[]) if q.intersection(p).area>grid**2}))
+            crossing=any(bottoms[j]<z-tol and tops[j]>t+tol and
+                p.intersection(ps[j]).area>tol**2*10 for j in nearby)
+            if (supported_fraction>=.90 and missing.area<=max(grid**2,area*.005)
+                    and not crossing):
+                r['top']=float(z);r['vertical_reconciliation']=entry
+                entry['added_volume_m3']=float(area*(z-t));report['extensions'].append(entry)
+                report['added_volume_m3']+=entry['added_volume_m3']
+            elif overlap>=max(.25,area*.20):
+                entry['unresolved_volume_m3']=float(overlap*(z-t));report['unresolved'].append(entry)
+                report['unresolved_volume_m3']+=entry['unresolved_volume_m3']
+        if progress:progress('new_envelope_vertical_reconciliation',extensions=len(report['extensions']),
+            unresolved=len(report['unresolved']),unsupported_ceiling_zones=len(report['unsupported_ceiling_zones']),
+            protected_regions=len(report['protected_regions']),unconfirmed_upper_gaps=len(report['unconfirmed_upper_gaps']),
+            added_volume_m3=report['added_volume_m3'],unresolved_volume_m3=report['unresolved_volume_m3'])
+        return report
+
+    @staticmethod
+    def _AnalyticalNew_measurement_spaces(references, settings):
+        """Identify semantically labelled measurement volumes with spatial corroboration.
+
+        An exact area-category label is necessary, but is insufficient alone.
+        At least two distinct, smaller occupied spaces on the same level must
+        be nearly contained in the candidate, and together cover at least half
+        its footprint. Explicit user role overrides take precedence. This is
+        independent of the generic high-coverage aggregate filter.
+        """
+        from shapely.ops import unary_union
+        from shapely.strtree import STRtree
+        labels = {'BRA', 'BOA', 'BYA', 'BRUKSAREAL', 'BOLIGAREAL',
+                  'BEBYGD AREAL', 'GROSS FLOOR AREA', 'NET FLOOR AREA',
+                  'BUILDING FOOTPRINT AREA', 'AREA MEASUREMENT'}
+        def label(r):
+            return ' '.join(str(r.get('long_name') or r.get('name') or '').upper().split())
+        if not references:
+            return []
+        polygons = [r['footprint'] for r in references]
+        tree = STRtree(polygons)
+        result = []
+        for i,r in enumerate(references):
+            category = label(r)
+            if category not in labels or r.get('role_basis') == 'user_override' or r.get('inferred'):
+                continue
+            p = polygons[i]
+            children = []
+            for j in map(int, tree.query(p)):
+                child = references[j]; q = polygons[j]
+                if (i == j or label(child) in labels or child.get('inferred')
+                        or (r.get('storey') is not None and child.get('storey') is not None
+                            and r['storey'] != child['storey'])
+                        or abs(r['z0']-child['z0']) > settings['level_tolerance']
+                        or q.area >= .8*p.area):
+                    continue
+                overlap = min(r['z1'],child['z1'])-max(r['z0'],child['z0'])
+                if overlap < .8*(child['z1']-child['z0']):
+                    continue
+                if p.intersection(q).area >= .95*q.area:
+                    children.append(j)
+            if len({str(references[j]['source']) for j in children}) < 2:
+                continue
+            coverage = unary_union([polygons[j] for j in children]).intersection(p).area/p.area
+            if coverage < .5:
+                continue
+            result.append(dict(source=str(r['source']), ifc_id=r.get('id'), category=category,
+                               area_m2=float(p.area), occupied_coverage=float(coverage),
+                               contained_source_ids=sorted({str(references[j]['source']) for j in children})))
+        return result
+
+    @staticmethod
+    def _AnalyticalNew_resolve_duplicate_spaces(references, settings, progress=None):
+        """Consolidate strongly overlapping copies with the same explicit identity label.
+
+        Prefer the representation that conflicts least with other independently
+        authored spaces. Keep every original GlobalId as provenance. No names,
+        floor levels or geometric constants specific to a particular IFC file.
+        """
+        from collections import defaultdict
+        from shapely.strtree import STRtree
+        refs=[dict(r) for r in references]
+        polygons=[r['footprint'] for r in refs]
+        tree=STRtree(polygons)
+        def label(r):
+            return (' '.join(str(r.get('name') or '').casefold().split()),
+                    ' '.join(str(r.get('long_name') or '').casefold().split()),r.get('role','room'))
+        def duplicate(i,j):
+            a,b=refs[i],refs[j];la,lb=label(a),label(b)
+            if not la[0] or la!=lb or a.get('inferred') or b.get('inferred'):return False
+            ha,hb=a['z1']-a['z0'],b['z1']-b['z0']
+            h=min(a['z1'],b['z1'])-max(a['z0'],b['z0'])
+            if h<.8*max(ha,hb):return False
+            overlap=polygons[i].intersection(polygons[j]).area
+            return overlap/max(polygons[i].area+polygons[j].area-overlap,1e-12)>=.8
+        matches=defaultdict(set)
+        for i,p in enumerate(polygons):
+            for j in map(int,tree.query(p)):
+                if j>i and duplicate(i,j):matches[i].add(j);matches[j].add(i)
+        def conflict(i, group):
+            a=refs[i];p=polygons[i];score=0.
+            for j in map(int,tree.query(p)):
+                if j==i or j in group:continue
+                b=refs[j];h=min(a['z1'],b['z1'])-max(a['z0'],b['z0'])
+                if h>settings['tolerance']:
+                    score+=h*p.intersection(polygons[j]).area
+            return score
+        removed=set();processed=set();records=[]
+        # Only consolidate mutually matching candidates (avoid chaining distinct
+        # rooms through a weak intermediate duplicate).
+        for i in sorted(matches):
+            if i in processed:continue
+            group={i}
+            for j in sorted(matches[i]-processed):
+                if all(j in matches[k] for k in group):group.add(j)
+            if len(group)<2:continue
+            processed.update(group)
+            scores={k:float(conflict(k,group)) for k in group}
+            chosen=min(group,key=lambda k:(scores[k],-polygons[k].area,str(refs[k]['source'])))
+            for j in sorted(group-{chosen}):
+                removed.add(j)
+                refs[chosen]['duplicate_source_ids']=sorted(set(refs[chosen].get('duplicate_source_ids',[])+[str(refs[j]['source'])]+refs[j].get('duplicate_source_ids',[])))
+                entry=dict(source=str(refs[chosen]['source']),alias=str(refs[j]['source']),name=refs[chosen].get('name',''),
+                           retained_ifc_id=refs[chosen].get('id'),duplicate_ifc_id=refs[j].get('id'),
+                           retained_conflict_m3=scores[chosen],duplicate_conflict_m3=scores[j])
+                records.append(entry)
+                if progress:progress('new_duplicate_space_reconciled',**entry)
+        if not settings.get('reconcile_conflicting_spaces',True):
+            return [r for i,r in enumerate(refs) if i not in removed],records
+        # A small overlapping piece can also duplicate the identity of a much
+        # larger space with a slightly different floor elevation. Consolidate
+        # only when its unique volume is negligible relative to the retained
+        # space, the same storey and explicit labels agree, and no
+        # new geometry is added to the retained space.
+        for i in sorted(range(len(refs)),key=lambda k:(polygons[k].area,str(refs[k]['source']))):
+            if i in removed or i in processed:continue
+            a=refs[i];p=polygons[i];ha=a['z1']-a['z0'];label_a=label(a)
+            if not label_a[0] or not label_a[1] or a.get('inferred') or a.get('storey') is None:continue
+            candidates=[]
+            for j in map(int,tree.query(p)):
+                if j==i or j in removed or j in processed:continue
+                b=refs[j];q=polygons[j];hb=b['z1']-b['z0']
+                if b.get('inferred') or a['storey']!=b.get('storey') or label_a!=label(b):continue
+                if p.area>0.1*q.area or abs(a['z0']-b['z0'])>settings['vertical_gap']:continue
+                h=min(a['z1'],b['z1'])-max(a['z0'],b['z0'])
+                if h<.8*ha:continue
+                inter=p.intersection(q).area
+                if inter<.98*p.area:continue
+                # Use unsimplified evidence as an additional guard.
+                op=a.get('original_footprint',p);oq=b.get('original_footprint',q)
+                oi=op.intersection(oq).area
+                if op.area>0.1*oq.area or oi<.98*op.area:continue
+                unique=max(0.,op.area*ha-oi*h)
+                if unique>0.01*oq.area*hb:continue
+                # The smaller piece is already almost entirely inside the
+                # larger evidence, so consolidation adds no new geometry.
+                candidates.append((unique,-q.area,str(b['source']),j))
+            if not candidates:continue
+            unique,_,_,j=min(candidates)
+            removed.add(i)
+            refs[j]['duplicate_source_ids']=sorted(set(refs[j].get('duplicate_source_ids',[])+[str(a['source'])]+a.get('duplicate_source_ids',[])))
+            entry=dict(source=str(refs[j]['source']),alias=str(a['source']),name=a.get('name',''),
+                       retained_ifc_id=refs[j].get('id'),duplicate_ifc_id=a.get('id'),
+                       reconciliation='nested_same_identity_approximation',omitted_unique_prismatic_volume_m3=float(unique))
+            records.append(entry)
+            if progress:progress('new_duplicate_space_reconciled',**entry)
+        # Differently numbered source spaces may describe the same physical
+        # region. Require explicit matching use, the same authored storey,
+        # >=90% IoU in both cleaned and original geometry, and substantial
+        # volumetric overlap. Limit this to unambiguous pairs and report the
+        # conflicting labels and omitted volume for manual review.
+        ambiguous=defaultdict(set)
+        for i,p in enumerate(polygons):
+            a=refs[i];la=label(a)
+            if i in removed or i in processed or not la[0] or not la[1] or a.get('inferred') or a.get('storey') is None:continue
+            for j in map(int,tree.query(p)):
+                if j<=i or j in removed or j in processed:continue
+                b=refs[j];lb=label(b);q=polygons[j]
+                if not lb[0] or la[0]==lb[0] or la[1:]!=lb[1:] or b.get('inferred') or a['storey']!=b.get('storey'):continue
+                dz=abs(a['z0']-b['z0']);h=min(a['z1'],b['z1'])-max(a['z0'],b['z0'])
+                if dz<=settings['tolerance'] or dz>settings['vertical_gap'] or h<.8*max(a['z1']-a['z0'],b['z1']-b['z0']):continue
+                inter=p.intersection(q).area
+                if inter/max(p.area+q.area-inter,1e-12)<.9:continue
+                op=a.get('original_footprint',p);oq=b.get('original_footprint',q);oi=op.intersection(oq).area
+                if oi/max(op.area+oq.area-oi,1e-12)<.9:continue
+                ambiguous[i].add(j);ambiguous[j].add(i)
+        for i in sorted(ambiguous):
+            if i in removed or i in processed or len(ambiguous[i])!=1:continue
+            j=next(iter(ambiguous[i]))
+            if j in removed or j in processed or len(ambiguous[j])!=1:continue
+            group={i,j}
+            # Ignore source records already reconciled as aliases when
+            # measuring conflicts with independent surrounding spaces.
+            scores={k:float(conflict(k,group|removed)) for k in group}
+            if max(scores.values())>max(settings['tolerance']**3,1e-6):continue
+            processed.update(group)
+            chosen=min(group,key=lambda k:(round(scores[k],9),-polygons[k].area,str(refs[k]['source'])))
+            other=next(iter(group-{chosen}));a,b=refs[chosen],refs[other]
+            op=a.get('original_footprint',polygons[chosen]);oq=b.get('original_footprint',polygons[other]);h=min(a['z1'],b['z1'])-max(a['z0'],b['z0'])
+            unique=max(0.,oq.area*(b['z1']-b['z0'])-op.intersection(oq).area*h)
+            removed.add(other)
+            a['duplicate_source_ids']=sorted(set(a.get('duplicate_source_ids',[])+[str(b['source'])]+b.get('duplicate_source_ids',[])))
+            entry=dict(source=str(a['source']),alias=str(b['source']),name=a.get('name',''),alias_name=b.get('name',''),retained_ifc_id=a.get('id'),duplicate_ifc_id=b.get('id'),reconciliation='conflicting_same_use_near_duplicate_review',omitted_unique_prismatic_volume_m3=float(unique),retained_conflict_m3=scores[chosen],duplicate_conflict_m3=scores[other])
+            records.append(entry)
+            if progress:progress('new_duplicate_space_reconciled',**entry)
+        return [r for i,r in enumerate(refs) if i not in removed],records
+
+    @staticmethod
+    def _AnalyticalNew_repair_touching_holes(rooms, settings, progress=None):
+        """Separate point-touching holes by bounded, coverage-preserving notches.
+
+        A valid GEOS footprint may extrude to a non-manifold room. Transfer a
+        tiny bridge into the room occupying the hole only when the two rooms
+        have identical elevations. Do not discard an entire room or weaken
+        the two-face edge-incidence requirement.
+        """
+        from shapely.geometry import shape, mapping, Polygon, box
+        from shapely import set_precision
+        from shapely.strtree import STRtree
+        from copy import deepcopy
+        rows=deepcopy(rooms);polygons=[shape(r['footprint']) for r in rows]
+        grid=settings['drafting_grid'];tol=settings['tolerance'];repairs=[]
+        for i in range(len(rows)):
+            for _ in range(16):
+                p=polygons[i]
+                if p.geom_type!='Polygon':break
+                contacts=[]
+                for hole in p.interiors:
+                    contact=p.exterior.intersection(hole)
+                    if contact.is_empty:continue
+                    if contact.geom_type=='Point':contacts.append((contact,Polygon(hole)))
+                    elif contact.geom_type=='MultiPoint':contacts.extend((pt,Polygon(hole)) for pt in contact.geoms)
+                if not contacts:break
+                pt,hole=contacts[0];r=rows[i];tree=STRtree(polygons)
+                recipients=[int(j) for j in tree.query(hole) if int(j)!=i
+                    and abs(rows[int(j)]['bottom']-r['bottom'])<=tol
+                    and abs(rows[int(j)]['top']-r['top'])<=tol
+                    and polygons[int(j)].intersection(hole).area>=.98*hole.area]
+                if len(recipients)!=1:break
+                j=recipients[0];q=polygons[j]
+                # Exact fixed-grid notch; transfer its area rather than leave
+                # an artificial exterior cavity between the two cells.
+                radius=2*grid
+                patch=p.intersection(box(pt.x-radius,pt.y-radius,pt.x+radius,pt.y+radius))
+                a=set_precision(p.difference(patch),grid);b=set_precision(q.union(patch),grid)
+                if (a.geom_type!='Polygon' or b.geom_type!='Polygon' or not a.is_valid or not b.is_valid
+                    or a.area<=0 or a.intersection(b).area>tol**2
+                    or p.union(q).symmetric_difference(a.union(b)).area>max(tol**2,1e-9)
+                    or patch.area>min(.01,.005*p.area,.005*q.area)
+                    or any(not a.exterior.intersection(h).is_empty for h in a.interiors)):
+                    break
+                polygons[i],polygons[j]=a,b
+                for k,poly in ((i,a),(j,b)):
+                    rows[k].update(footprint=mapping(poly),area=float(poly.area))
+                entry=dict(room=r['id'],recipient=rows[j]['id'],transferred_area_m2=float(patch.area),
+                           transferred_volume_m3=float(patch.area*(r['top']-r['bottom'])))
+                repairs.append(entry)
+                if progress:progress('new_manifold_footprint_repair',**entry)
+        return rows,repairs
+
+    @staticmethod
+    def _AnalyticalNew_roof_cap_plan(rooms, records, settings):
+        """Fit a continuous, piecewise planar top-storey envelope.
+
+        Large inclined exterior wall facets are included as candidate roof
+        planes; semantic roof/slab facets supply the crown. Use a bounded
+        lower envelope of supported planes, with a small positive eave height.
+        All cells in the highest band use the same cap; lower interfaces are
+        unchanged. The method is deliberately restricted to a single top band
+        without a crossing lower-storey cell. Reject unsupported candidates.
+        """
+        import numpy as np
+        from shapely.geometry import Polygon, shape, mapping
+        from shapely import union_all
+        from shapely.geometry.polygon import orient
+        from copy import deepcopy
+        tol=settings['tolerance'];base=max(r['bottom'] for r in rooms)
+        active={i for i,r in enumerate(rooms) if r['top']>base+tol}
+        if not active or any(abs(rooms[i]['bottom']-base)>tol for i in active):
+            raise ValueError('Roof fit requires a locally complete top band')
+        domain=union_all([shape(rooms[i]['footprint']) for i in active]); nominal=max(rooms[i]['top'] for i in active)
+        if domain.geom_type!='Polygon' or domain.area<1:raise ValueError('Roof domain is disconnected or too small')
+        x0,y0,x1,y1=domain.bounds;extent=max(x1-x0,y1-y0,1.)+2
+        rectangle=[(x0-extent,y0-extent),(x1+extent,y0-extent),(x1+extent,y1+extent),(x0-extent,y1+extent)]
+        def halfplane(c):
+            # Region c.x <= 0, bounded by a rectangle that contains domain.
+            poly=[]
+            for a,b in zip(rectangle,rectangle[1:]+rectangle[:1]):
+                u=float(c@[a[0],a[1],1]);v=float(c@[b[0],b[1],1])
+                if u<=0:poly.append(a)
+                if (u<0<v) or (v<0<u):
+                    t=u/(u-v);poly.append((a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])))
+            return Polygon(poly) if len(poly)>=3 else Polygon()
+        candidates=[];rim=domain.boundary.buffer(max(.75,settings['max_wall_gap']))
+        vicinity=domain.buffer(max(.75,settings['max_wall_gap']))
+        for rec in records:
+            typ=rec.get('type','');wall=typ.startswith('IFCWALL') or typ=='IFCCURTAINWALL'
+            roof=typ=='IFCROOF' or (typ.startswith('IFCSLAB') and rec.get('predefined_type')=='ROOF')
+            if not (wall or roof) or rec['z1']<base+.5 or rec['z0']>nominal+1.5 or not rec['footprint'].intersects(vicinity):continue
+            points=np.asarray(rec.get('points',[]),float)
+            for ids in rec.get('faces',[]):
+                p=points[np.asarray(ids,int)]
+                if len(p)<3:continue
+                v=p-p[0];n=np.cross(v,np.roll(v,-1,axis=0)).sum(0);L=float(np.linalg.norm(n))
+                if L<.5 or abs(n[2])<L*.08:continue
+                c=np.r_[-n[:2]/n[2],n@p.mean(0)/n[2]];slope=float(np.linalg.norm(c[:2]));area=L/2
+                if np.max(np.abs(p[:,2]-(p[:,:2]@c[:2]+c[2])))>.01:continue
+                foot=Polygon(p[:,:2])
+                if not foot.is_valid or foot.area<.25:continue
+                overlap=foot.intersection(vicinity).area
+                if overlap<.5*foot.area:continue
+                if wall:
+                    if not .25<=slope<=4 or area<2 or foot.intersection(rim).area<.1*foot.area or rec['z0']<base-.5:continue
+                else:
+                    if slope>.25 or overlap<max(2.,.025*domain.area) or p[:,2].mean()<base+1.5:continue
+                # Reject extrapolations that cut deeply through the occupied
+                # domain. Actual eaves can approach the floor at the perimeter.
+                below=domain.intersection(halfplane(c-np.array([0.,0.,base-.20]))).area
+                if below>.035*domain.area:continue
+                candidates.append((c,float(overlap),wall,str(rec.get('source',rec.get('id'))),foot))
+        # Select the dominant crown product for this top-band approximation.
+        # Secondary roof products such as dormers can otherwise impose a
+        # remote plane across the entire roof. Preserve their IDs for review.
+        crown_support={}
+        for c,w,wall,sid,foot in candidates:
+            if not wall:crown_support[sid]=crown_support.get(sid,0.)+w
+        if not crown_support:raise ValueError('No crown plane evidence')
+        crown=max(crown_support,key=crown_support.get)
+        candidates=[row for row in candidates if row[2] or row[3]==crown]
+        # Consolidate parallel surface fragments and choose the best supported
+        # plane in each orientation class. Avoid tiny dormer/trim planes.
+        classes=[]
+        for c,w,wall,sid,foot in sorted(candidates,key=lambda row:-row[1]):
+            group=next((g for g in classes if g[0][2]==wall and np.linalg.norm(g[0][0][:2]-c[:2])<.015),None)
+            if group is None:classes.append([(c,w,wall,sid,foot)])
+            else:group.append((c,w,wall,sid,foot))
+        planes=[];constraints=[];sources=[];wall_count=roof_count=0
+        for g in classes:
+            c,w,wall,sid,foot=g[0]
+            if wall:
+                if sum(row[1] for row in g)<max(3.,.015*domain.area):continue
+                wall_count+=1
+                # Centre the paired inside/outside wall planes when the
+                # evidence exposes both sides of the construction.
+                c=c.copy();parallel=[row[0][2] for row in g if abs(row[0][2]-c[2])<=.75]
+                if parallel:c[2]=(min(parallel)+max(parallel))/2
+                # A short sloped facade must not be extrapolated across an
+                # entire wing (e.g. past an inset or dormer). Release the
+                # plane continuously outside its evidenced longitudinal span.
+                tangent=np.array([-c[1],c[0]])/np.linalg.norm(c[:2])
+                support=[float(tangent@[x,y]) for row in g if abs(row[0][2]-c[2])<=.75 for x,y in row[4].exterior.coords]
+                domain_s=[float(tangent@[x,y]) for x,y in domain.exterior.coords]
+                release=[];rate=max(1.,float(np.linalg.norm(c[:2])))
+                if min(support)>min(domain_s)+.75:
+                    release.append(np.r_[-rate*tangent,base+.15+rate*min(support)])
+                if max(support)<max(domain_s)-.75:
+                    release.append(np.r_[rate*tangent,base+.15-rate*max(support)])
+                constraints.append([c]+release)
+            else:
+                roof_count+=1;constraints.append([c])
+            planes.append(c);sources.append(sid)
+        if not roof_count or not any(np.linalg.norm(c[:2])>.025 for c in planes):raise ValueError('No supported inclined crown/roof planes')
+        if len(planes)>16:raise ValueError('Roof plane budget exceeded')
+        floor=np.array([0.,0.,base+max(.15,10*tol)])
+        # Each facade constraint is a maximum of its main plane and
+        # longitudinal release planes. The roof is the minimum of these
+        # continuous constraints. Construct the planar regions incrementally
+        # to avoid the global arrangement of irrelevant intersection lines.
+        def region_max(functions):
+            out=[]
+            for i,c in enumerate(functions):
+                p=domain
+                for j,d in enumerate(functions):
+                    if i!=j:p=p.intersection(halfplane(d-c))
+                if p.area>tol**2:out.append((c,p))
+            return out
+        regions=region_max(constraints[0])
+        for functions in constraints[1:]:
+            other=region_max(functions);parts={}
+            for c,p in regions:
+                for d,q in other:
+                    overlap=p.intersection(q)
+                    if overlap.area<=tol**2:continue
+                    if np.linalg.norm(c-d)<1e-10:
+                        parts.setdefault(tuple(c),[]).append(overlap);continue
+                    for plane,part in ((c,overlap.intersection(halfplane(c-d))),(d,overlap.intersection(halfplane(d-c)))):
+                        if part.area>tol**2:parts.setdefault(tuple(plane),[]).append(part)
+            regions=[(np.array(c),union_all(ps)) for c,ps in parts.items()]
+        low=union_all([p.intersection(halfplane(c-floor)) for c,p in regions])
+        regions=[(c,p.intersection(halfplane(floor-c))) for c,p in regions]
+        regions=[(c,p) for c,p in regions if p.area>tol**2]
+        if low.area>.035*domain.area:raise ValueError('Roof eave clamp affects too much floor area')
+        if low.area>tol**2:regions.append((floor,low))
+        if not regions or abs(sum(p.area for _,p in regions)-domain.area)>max(1e-6,domain.area*1e-8):raise ValueError('Roof field does not cover top domain')
+        def cap(x,y):return max(float(floor[2]),min(max(float(c@[x,y,1]) for c in functions) for functions in constraints))
+        def polygons(p):
+            if p.geom_type=='Polygon':return [p]
+            if hasattr(p,'geoms'):return [q for a in p.geoms for q in polygons(a)]
+            return []
+        # Standardise only the free upper caps. All lower room interfaces and
+        # the bottom of this band remain the original local face plan.
+        draft=deepcopy(rooms)
+        for i in active:draft[i]['top']=nominal
+        old,owners=IFC._AnalyticalNew_local_face_plan(draft,tol)
+        plan=[];ownership=[];volumes={i:0. for i in active};ranges={i:[] for i in active}
+        def append(outer,holes,ids):
+            clean=[]
+            for ring in [outer]+holes:
+                pts=[]
+                for p in ring:
+                    p=tuple(map(float,p))
+                    if not pts or math.dist(pts[-1],p)>1e-8:pts.append(p)
+                if len(pts)>1 and math.dist(pts[0],pts[-1])<=1e-8:pts.pop()
+                if len(pts)<3:raise ValueError('Degenerate roof ring')
+                clean.append(pts)
+            plan.append((clean[0],clean[1:]));ownership.append(set(ids))
+        # Split cap rings at each plane seam. Both sides of a vertical face
+        # use identical cap heights, so no topological sewing is needed.
+        functions=[c for group in constraints for c in group]+[floor]
+        def warp_ring(ring):
+            out=[]
+            for a,b in zip(ring,ring[1:]+ring[:1]):
+                if abs(a[2]-nominal)<tol and abs(b[2]-nominal)<tol:
+                    a=np.asarray(a);b=np.asarray(b);u=np.r_[a[:2],1.];v=np.r_[b[:2],1.];ts=[0.]
+                    for i,c in enumerate(functions):
+                        for d in functions[i+1:]:
+                            f=float((c-d)@u);g=float((c-d)@v)
+                            if f*g<0:
+                                t=f/(f-g)
+                                if 1e-8<t<1-1e-8:ts.append(t)
+                    # Discard redundant crossings that lie along one plane.
+                    points=[]
+                    for t in sorted(set(ts+[1.])):
+                        q=a+(b-a)*t;points.append((q[0],q[1],cap(q[0],q[1])))
+                    reduced=[]
+                    for p in points:
+                        while len(reduced)>=2:
+                            u=np.asarray(reduced[-1])-reduced[-2];v=np.asarray(p)-reduced[-1]
+                            if np.linalg.norm(np.cross(u,v))>1e-9*max(np.linalg.norm(u)+np.linalg.norm(v),1):break
+                            reduced.pop()
+                        reduced.append(p)
+                    out.extend(reduced[:-1])
+                elif abs(a[2]-nominal)<tol:out.append((a[0],a[1],cap(a[0],a[1])))
+                else:out.append(a)
+            return out
+        for (outer,holes),ids in zip(old,owners):
+            is_cap=all(abs(p[2]-nominal)<tol for p in outer) and bool(ids&active)
+            if is_cap:
+                if len(ids)!=1:raise ValueError('Roof cap has multiple owners')
+                i=next(iter(ids));host=Polygon([p[:2] for p in outer],[[p[:2] for p in ring] for ring in holes]);covered=0.
+                for c,region in regions:
+                    for p in polygons(host.intersection(region)):
+                        if p.area<=max(tol**2,1e-8,min(tol*.01,1e-7)*p.length):continue
+                        p=orient(p,sign=1.);q=p.centroid;covered+=p.area;volumes[i]+=p.area*(float(c@[q.x,q.y,1])-base)
+                        rs=[[(x,y,cap(x,y)) for x,y in list(r.coords)[:-1]] for r in [p.exterior,*p.interiors]]
+                        ranges[i].extend(v[2] for ring in rs for v in ring)
+                        append(rs[0],rs[1:],ids)
+                if abs(covered-host.area)>max(1e-6,host.area*1e-8):raise ValueError('Roof cap lost projected area')
+            elif any(abs(p[2]-nominal)<tol for p in outer) and ids&active:
+                append(warp_ring(outer),[warp_ring(r) for r in holes],ids)
+            else:append(outer,holes,ids)
+        for i in active:
+            r=rooms[i];target=shape(r['footprint']).area*(r['top']-r['bottom'])
+            if not ranges[i] or not .35*target<=volumes[i]<=3*target:raise ValueError('Roof fit changes room volume excessively: '+r['id'])
+        for i in active:
+            rooms[i].update(exterior_cap=True,envelope_height_range=[min(ranges[i]),max(ranges[i])],
+                            planned_cap_volume=volumes[i],roof_source_ids=sorted(set(sources)))
+        return plan,ownership,dict(roof_planes=len(planes),inclined_wall_planes=wall_count,crown_planes=roof_count,
+                                  shaped_rooms=len(active),eave_clamp_area_m2=float(low.area))
+
+    @staticmethod
+    def _AnalyticalNew_local_face_plan(rooms, tol):
+        """Build only interfaces that meet in Z; merge coplanar side strips by ownership.
+
+        The old global XY overlay nodes even vertically unrelated floors. Here
+        horizontal arrangements involve only rooms ending or starting at that
+        level; side arrangements involve only rooms active in each Z interval.
+        Coplanar strips of the same owners are dissolved before face creation.
+        The output is a native-independent list of 3D rings and room-owner sets.
+        """
+        import numpy as np
+        from collections import defaultdict
+        from shapely.geometry import shape,box
+        from shapely.geometry.polygon import orient
+        from shapely.ops import polygonize,unary_union
+        from shapely.strtree import STRtree
+        from shapely import union_all
+        # Use the already reconciled coverage exactly; independent simplification
+        # could introduce tiny overlaps at shared boundaries.
+        shapes=[shape(r['footprint']) for r in rooms]
+        levels=sorted({r['bottom'] for r in rooms}|{r['top'] for r in rooms})
+        faces=[];owners=[]
+        def arrangement(ids):
+            if not ids:return [],[]
+            ps=[shapes[i] for i in ids];tree=STRtree(ps)
+            noded=union_all([p.boundary for p in ps],grid_size=0)
+            atoms=[];os=[]
+            for p in polygonize(noded):
+                point=p.representative_point();owner=tuple(sorted(ids[int(j)] for j in tree.query(point) if ps[int(j)].covers(point)))
+                if owner:atoms.append(p);os.append(owner)
+            return atoms,os
+        def polys(g):
+            if g.geom_type=='Polygon':return [g]
+            if hasattr(g,'geoms'):return [p for c in g.geoms for p in polys(c)]
+            return []
+        def clean_ring(points):
+            # Only remove consecutive roundoff-level coincidences, not modelling details.
+            out=[]
+            for p in points:
+                if not out or np.linalg.norm(np.asarray(p)-out[-1])>1e-9:out.append(np.array(p))
+            if len(out)>1 and np.linalg.norm(out[0]-out[-1])<=1e-9:out.pop()
+            if len(out)<3:raise ValueError('Degenerate local face ring')
+            return [tuple(p) for p in out]
+        def emit(p,ids,convert):
+            if not ids or len(ids)>2:raise ValueError('Invalid local face ownership')
+            # GEOS floating-point overlay can emit a numerically nonzero
+            # polygon whose entire ring collapses at roundoff scale. Such a
+            # polygon cannot represent a physical face. Discard only artifacts
+            # far below the native modelling tolerance, never ordinary slivers.
+            roundoff_area = tol**2
+            if p.area <= roundoff_area:
+                return
+            p=orient(p,sign=1.0)
+            rings=[clean_ring([convert(x,y) for x,y in list(r.coords)[:-1]]) for r in [p.exterior,*p.interiors]]
+            faces.append((rings[0],rings[1:]));owners.append(set(ids))
+        for z in levels:
+            below={i for i,r in enumerate(rooms) if abs(r['top']-z)<tol};above={i for i,r in enumerate(rooms) if abs(r['bottom']-z)<tol}
+            atoms,os=arrangement(sorted(below|above));groups=defaultdict(list)
+            for p,o in zip(atoms,os):
+                b=tuple(sorted(set(o)&below));a=tuple(sorted(set(o)&above))
+                if len(b)>1 or len(a)>1:raise ValueError('Overlapping rooms at horizontal interface')
+                groups[b,a].append(p)
+            for key,parts in groups.items():
+                for p in polys(unary_union(parts)):emit(p,set(key[0])|set(key[1]),lambda x,y:(x,y,z))
+        side_groups={}
+        for lower,upper in zip(levels,levels[1:]):
+            mid=(lower+upper)/2;ids=[i for i,r in enumerate(rooms) if r['bottom']<mid<r['top']]
+            if not ids:continue
+            atoms,os=arrangement(ids);edges=defaultdict(list)
+            for p,owner in zip(atoms,os):
+                if len(owner)!=1:raise ValueError('Overlapping rooms in active vertical interval')
+                for r in [p.exterior,*p.interiors]:
+                    coords=list(r.coords)
+                    for a,b in zip(coords,coords[1:]):edges[tuple(sorted((a,b)))].append(owner)
+            for (a,b),sides in edges.items():
+                if len(sides)==2 and sides[0]==sides[1]:continue
+                delta=np.array(b)-a;length=np.linalg.norm(delta)
+                if length<=1e-10:continue
+                tangent=delta/length
+                # canonical direction
+                if next(c for c in tangent if abs(c)>1e-9)<0:tangent=-tangent
+                normal=np.array([-tangent[1],tangent[0]])
+                ids=tuple(sorted({i for side in sides for i in side}));key=(ids,tuple(np.round(normal,12)),round(float(normal@a),10))
+                if key not in side_groups:side_groups[key]=(np.asarray(a),tangent,[])
+                origin,u,parts=side_groups[key]
+                ta,tb=round(float((np.asarray(a)-origin)@u),10),round(float((np.asarray(b)-origin)@u),10)
+                if abs(ta-tb)>1e-10:parts.append(box(min(ta,tb),lower,max(ta,tb),upper))
+        for (ids,*_), (origin,u,parts) in side_groups.items():
+            for p in polys(unary_union(parts)):
+                emit(p,ids,lambda t,z:(float(origin[0]+u[0]*t),float(origin[1]+u[1]*t),z))
+        # Confirm surface-area conservation independently of native sewing. Each
+        # planned shared face contributes its area to both of its owning rooms.
+        actual=np.zeros(len(rooms))
+        for (outer,holes),ids in zip(faces,owners):
+            area=0.
+            for k,ring in enumerate([outer]+holes):
+                p=np.asarray(ring);v=p-p[0]
+                value=.5*float(np.linalg.norm(np.sum(np.cross(v,np.roll(v,-1,axis=0)),axis=0)))
+                area+=value if k==0 else -value
+            if not math.isfinite(area) or area<=max(tol**2,1e-8):
+                raise ValueError('Microscopic or invalid local shared face')
+            for i in ids:actual[i]+=area
+        for i,p in enumerate(shapes):
+            expected=2*p.area+p.length*(rooms[i]['top']-rooms[i]['bottom'])
+            if abs(actual[i]-expected)>max(1e-6,expected*1e-7):
+                raise ValueError('Local face plan changed designed boundary area: '+rooms[i]['id'])
+        return faces,owners
+
+    @staticmethod
+    def _AnalyticalNew_shared_ring_graph(plan, tolerance):
+        """Node all planned 3D rings and give coincident edges a common identity.
+
+        Only native-scale coincidences are resolved here. The vector layout,
+        ownership, and modelling abstraction remain unchanged. A point on a
+        longer segment must be inserted in every occurrence of that segment;
+        otherwise a T-junction is an open edge in at least one room shell.
+        """
+        import numpy as np
+        from scipy.spatial import cKDTree
+        eps=min(float(tolerance)*.01,1e-7)
+        coordinates=[]; lookup={}; face_rings=[]
+        for outer,holes in plan:
+            rings=[]
+            for ring in [outer]+holes:
+                indices=[]
+                for point in ring:
+                    key=tuple(map(float,point))
+                    if len(key)!=3 or not all(math.isfinite(x) for x in key):
+                        raise ValueError('Invalid planned shared vertex')
+                    if key not in lookup:
+                        lookup[key]=len(coordinates);coordinates.append(key)
+                    indices.append(lookup[key])
+                rings.append(indices)
+            face_rings.append(rings)
+        if not coordinates:raise ValueError('Empty shared face plan')
+        xyz=np.asarray(coordinates,dtype=float)
+        tree=cKDTree(xyz); parent=list(range(len(xyz)))
+        def root(i):
+            while parent[i]!=i:
+                parent[i]=parent[parent[i]];i=parent[i]
+            return i
+        # Stable representative of each roundoff-equivalent vertex cluster.
+        for a,b in tree.query_pairs(eps,output_type='ndarray'):
+            a,b=root(int(a)),root(int(b))
+            if a!=b:parent[max(a,b)]=min(a,b)
+        roots=[root(i) for i in range(len(xyz))]
+        if np.max(np.linalg.norm(xyz-xyz[roots],axis=1))>eps:
+            raise ValueError('Shared vertex coincidence would exceed native precision')
+        used=sorted(set(roots));index={i:j for j,i in enumerate(used)}
+        labels=[index[i] for i in roots];xyz=xyz[used];tree=cKDTree(xyz)
+        cache={}
+        def subdivide(a,b):
+            if a==b:return [a]
+            key=(min(a,b),max(a,b))
+            if key not in cache:
+                u,v=key;x,y=xyz[u],xyz[v];d=y-x;length=float(np.linalg.norm(d));t=d/length
+                candidates=np.asarray(tree.query_ball_point((x+y)*.5,length*.5+eps),dtype=int)
+                delta=xyz[candidates]-x;along=delta@t
+                off=np.linalg.norm(delta-along[:,None]*t,axis=1)
+                mid=sorted((float(s),int(i)) for i,s,o in zip(candidates,along,off)
+                           if eps<s<length-eps and o<=eps)
+                cache[key]=[u]+[i for _,i in mid]+[v]
+            return cache[key] if a==key[0] else cache[key][::-1]
+        noded=[]
+        for fi,rings in enumerate(face_rings):
+            output=[]
+            for ring in rings:
+                ring=[labels[i] for i in ring];result=[]
+                for a,b in zip(ring,ring[1:]+ring[:1]):
+                    result.extend(subdivide(a,b)[:-1])
+                # Overlay can create an exactly retraced zero-area spur.
+                # Remove only an A-B-A traversal, retaining the actual
+                # boundary and every nonzero loop.
+                while len(result)>=3:
+                    k=next((k for k in range(len(result)) if result[k-1]==result[(k+1)%len(result)]),None)
+                    if k is None:break
+                    result=[result[(k+1+j)%len(result)] for j in range(len(result)-2)]
+                if len(result)<3 or len(set(result))!=len(result):
+                    raise ValueError(f'Degenerate or repeated vertex in noded shared face {fi}')
+                output.append(result)
+            noded.append(output)
+        return xyz,noded
+
+    @staticmethod
+    def _AnalyticalNew_local_shared_complex(rooms, tolerance, progress=None, face_plan=None):
+        """Construct a native shared edge/face graph without global sewing.
+
+        Each interface is constructed once. Each edge is constructed once and
+        reused by every incident face, with the appropriate orientation. Room
+        shells reference those same native faces. Validate native closure,
+        volume and exact face incidence before creating the CellComplex.
+        """
+        from collections import Counter
+        from OCC.Core.gp import gp_Pnt
+        from OCC.Core.BRepBuilderAPI import (BRepBuilderAPI_MakeVertex,
+            BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace)
+        from OCC.Core.BRep import BRep_Builder, BRep_Tool
+        from OCC.Core.TopoDS import TopoDS_Wire, TopoDS_Shell, topods
+        from OCC.Core.ShapeFix import ShapeFix_Shell, ShapeFix_Solid
+        from OCC.Core.BRepCheck import BRepCheck_Analyzer
+        from OCC.Core.TopTools import TopTools_IndexedMapOfShape
+        from OCC.Core.TopExp import TopExp_Explorer
+        from OCC.Core.TopAbs import TopAbs_FACE
+        from topologicpy.Topology import Topology
+        from topologicpy.Cell import Cell
+        from shapely.geometry import shape
+        plan,owners=IFC._AnalyticalNew_local_face_plan(rooms,tolerance) if face_plan is None else face_plan
+        if progress:progress('new_local_shared_face_plan',rooms=len(rooms),faces=len(plan),
+                             shared_faces=sum(len(ids)==2 for ids in owners))
+        xyz,rings=IFC._AnalyticalNew_shared_ring_graph(plan,tolerance)
+        members=[[] for _ in rooms];counts=[Counter() for _ in rooms]
+        for fi,(rs,ids) in enumerate(zip(rings,owners)):
+            for i in ids:
+                members[i].append(fi)
+                for ring in rs:
+                    counts[i].update(tuple(sorted((a,b))) for a,b in zip(ring,ring[1:]+ring[:1]))
+        # An unmatched edge cannot bound a closed room. Higher even incidence
+        # is possible at touching rings; require native validity and closure,
+        # and report these cases rather than assume they are simple shells.
+        bad=[rooms[i]['id'] for i,c in enumerate(counts) if not c or any(v%2 for v in c.values())]
+        if bad:raise ValueError('Unmatched noded shared edges for rooms '+str(bad[:10]))
+        unusual=[rooms[i]['id'] for i,c in enumerate(counts) if any(v!=2 for v in c.values())]
+        if progress:progress('new_explicit_shared_edges',vertices=len(xyz),
+            edges=len(set(k for c in counts for k in c)),rooms_with_multiple_edge_incidence=unusual)
+        if unusual:raise ValueError('Non-manifold noded shared edges for rooms '+str(unusual[:10]))
+        vertices=[BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float,p))).Vertex() for p in xyz]
+        builder=BRep_Builder();edges={};faces=[];face_map=TopTools_IndexedMapOfShape()
+        for fi,rs in enumerate(rings):
+            wires=[]
+            for ring in rs:
+                wire=TopoDS_Wire();builder.MakeWire(wire)
+                for a,b in zip(ring,ring[1:]+ring[:1]):
+                    key=(min(a,b),max(a,b))
+                    if key not in edges:
+                        make=BRepBuilderAPI_MakeEdge(vertices[key[0]],vertices[key[1]])
+                        if not make.IsDone():raise ValueError(f'Could not construct shared edge {key} of face {fi}')
+                        edges[key]=make.Edge()
+                    edge=edges[key] if a==key[0] else topods.Edge(edges[key].Reversed())
+                    builder.Add(wire,edge)
+                wire.Closed(True);wires.append(wire)
+            make=BRepBuilderAPI_MakeFace(wires[0],True)
+            for hole in wires[1:]:make.Add(hole)
+            if not make.IsDone():raise ValueError(f'Could not construct explicitly noded shared face {fi}')
+            face=make.Face()
+            if not BRepCheck_Analyzer(face).IsValid():
+                raise ValueError(f'Invalid explicitly noded face {fi}; rooms {[rooms[i]["id"] for i in sorted(owners[fi])]}')
+            if face_map.Add(face)!=fi+1:raise ValueError('Unexpected duplicate native shared face')
+            faces.append(face)
+        cells=[];volume_errors=[];incidence=[set() for _ in faces]
+        for i,(room,indices) in enumerate(zip(rooms,members)):
+            shell=TopoDS_Shell();builder.MakeShell(shell)
+            for fi in indices:builder.Add(shell,faces[fi])
+            orient=ShapeFix_Shell(shell);orient.FixFaceOrientation(shell,True,False)
+            fixed=orient.Shell()
+            if fixed.IsNull() or not BRep_Tool.IsClosed(fixed):
+                raise ValueError('Explicitly noded shared faces did not close room '+room['id'])
+            solid=ShapeFix_Solid().SolidFromShell(fixed)
+            if solid.IsNull() or not BRepCheck_Analyzer(solid).IsValid():
+                raise ValueError('Invalid explicitly noded room solid '+room['id'])
+            cell=Topology.ByOCCTShape(solid,silent=True)
+            if not Topology.IsInstance(cell,'Cell'):
+                raise ValueError('Native wrapper did not retain room solid '+room['id'])
+            expected=room.get('planned_cap_volume',shape(room['footprint']).area*(room['top']-room['bottom']))
+            actual=float(Cell.Volume(cell,mantissa=12));error=abs(actual-expected)
+            if not math.isfinite(actual) or actual<=0 or error>max(.001,expected*1e-5):
+                raise ValueError('Explicit shared room volume differs from plan '+room['id'])
+            volume_errors.append(error)
+            ex=TopExp_Explorer(cell.shape,TopAbs_FACE);seen=set()
+            while ex.More():
+                fi=face_map.FindIndex(ex.Current())-1;ex.Next()
+                if fi<0 or fi in seen:raise ValueError('Native solid changed shared face identity '+room['id'])
+                seen.add(fi);incidence[fi].add(i)
+            if seen!=set(indices):raise ValueError('Native solid changed owned face set '+room['id'])
+            cells.append(cell)
+        if incidence!=[set(ids) for ids in owners]:
+            raise ValueError('Explicit native shared face incidence differs from plan')
+        result=IFC._Analytical_native_cell_collection(cells)
+        if result is None:raise ValueError('Could not collect explicit native shared solids')
+        Topology.SetDictionary(result,{'native_shared_face_assembly':'explicit_shared_edges',
+            'native_interface_precision_m':min(float(tolerance)*.01,1e-7),
+            'maximum_room_volume_error_m3':max(volume_errors,default=0.)})
+        if progress:progress('new_explicit_shared_complex_complete',rooms=len(cells),faces=len(faces),
+            shared_faces=sum(len(ids)==2 for ids in incidence),maximum_room_volume_error_m3=max(volume_errors,default=0.))
+        return result
+
+    @staticmethod
+    def _AnalyticalNew_components(rooms, tolerance):
+        """Identify expected face adjacency and independent reconstruction groups."""
+        from shapely.geometry import shape
+        from shapely.strtree import STRtree
+        polygons=[shape(r['footprint']) for r in rooms]
+        tree=STRtree(polygons)
+        neighbours=[set() for r in rooms]
+        pairs=set()
+        for i,p in enumerate(polygons):
+            for j in tree.query(p):
+                j=int(j)
+                if j<=i: continue
+                a,b=rooms[i],rooms[j]
+                height=min(a['top'],b['top'])-max(a['bottom'],b['bottom'])
+                overlap=p.intersection(polygons[j])
+                if height>tolerance and overlap.area>tolerance**2*10:
+                    raise ValueError('Overlapping analytical room volumes: '+a['id']+' / '+b['id'])
+                touching=(height>tolerance and p.boundary.intersection(polygons[j].boundary).length>tolerance*10)
+                touching |= (abs(height)<=tolerance and overlap.area>tolerance**2*10)
+                if touching:
+                    neighbours[i].add(j); neighbours[j].add(i)
+                    pairs.add(tuple(sorted((a['id'],b['id']))))
+        remaining=set(range(len(rooms))); groups=[]
+        while remaining:
+            pending=[min(remaining)];remaining.remove(pending[0]);group=[]
+            while pending:
+                i=pending.pop();group.append(i)
+                new=neighbours[i]&remaining;remaining.difference_update(new);pending.extend(sorted(new))
+            groups.append([rooms[i] for i in sorted(group)])
+        return groups,pairs
+
+    @staticmethod
+    def _AnalyticalNew_native_check(topology, rooms, expected_pairs, tolerance, shaped=False):
+        """Validate ownership, volume, native closure, shared incidence and export rings."""
+        from shapely.geometry import shape
+        from topologicpy.Topology import Topology
+        from topologicpy.Cell import Cell
+        from topologicpy.Face import Face
+        from topologicpy.Edge import Edge
+        if topology is None: raise ValueError('Native assembly returned no topology')
+        if Topology.IsInstance(topology,'Cell'):
+            from topologicpy.Core import Core
+            topology=Core.CellComplex.ByCells([topology],tolerance=tolerance)
+        if not Topology.IsInstance(topology,'CellComplex'):
+            topology=IFC._Simplified_component_collection(topology,tolerance)
+        cells=Topology.Cells(topology) or []
+        if len(cells)!=len(rooms): raise ValueError('Native assembly changed the designed room count')
+        used=set(); incidence={}
+        for room in rooms:
+            p=shape(room['footprint']); q=p.representative_point()
+            seed=None; index=None
+            for f in (.5,.25,.75,.1,.02):
+                candidate=[q.x,q.y,room['bottom']+f*(room['top']-room['bottom'])]
+                hits=[i for i,c in enumerate(cells) if IFC._Analytical_validation_contains(c,candidate,tolerance)]
+                if len(hits)==1 and hits[0] not in used:
+                    seed=candidate; index=hits[0]; break
+            if index is None: raise ValueError('Native cell ownership failed for '+room['id'])
+            used.add(index); cell=cells[index]; volume=float(Cell.Volume(cell,mantissa=10))
+            target=p.area*(room['top']-room['bottom'])
+            if not math.isfinite(volume) or volume <= tolerance**3 or (not shaped and abs(volume-target)>max(.001,target*1e-5)):
+                raise ValueError('Native cell volume differs from designed prism: '+room['id'])
+            if shaped and not .35*target <= volume <= 3*target:
+                raise ValueError('Shaped cell volume differs excessively from spatial evidence: '+room['id'])
+            if 'planned_cap_volume' in room and abs(volume-room['planned_cap_volume'])>max(.001,room['planned_cap_volume']*1e-5):
+                raise ValueError('Native cell volume differs from designed roof cap: '+room['id'])
+            room.update(seed=seed,analytical_volume=volume)
+            Topology.SetDictionary(cell,dict(bim2bem_space_id=room['id'],TOPOLOGIC_name=room['name'],source_space_id=room['source_space_id'],role=room.get('role','room')))
+            for face in Topology.Faces(cell):
+                bucket=incidence.setdefault(hash(face.shape),[])
+                match=next((entry for entry in bucket if Topology.IsSame(entry[0],face)),None)
+                if match is None: bucket.append([face,{room['id']}])
+                else: match[1].add(room['id'])
+        actual_pairs=set()
+        for bucket in incidence.values():
+            for face, owners in bucket:
+                if len(owners)>2: raise ValueError('More than two rooms share one face')
+                if len(owners)==2: actual_pairs.add(tuple(sorted(owners)))
+                if Face.Area(face,mantissa=12)<=max(tolerance**2,.00000001):
+                    raise ValueError('Native microscopic or zero-area face')
+        if expected_pairs-actual_pairs:
+            raise ValueError('Native assembly did not preserve expected shared room interfaces: '+str(sorted(expected_pairs-actual_pairs)[:5]))
+        if any(Edge.Length(e,mantissa=12)<=tolerance*.5 for e in Topology.Edges(topology)):
+            raise ValueError('Native assembly contains edges below modelling tolerance')
+        IFC._Analytical_validate_polygon_planarity(topology,tolerance=max(tolerance,1e-7))
+        signature=IFC._Analytical_persistence_geometry_signature(topology,tolerance)
+        return topology,signature,incidence
+
+    @staticmethod
+    def _AnalyticalNew_merge_small_room(rooms, settings):
+        """One bounded, evidence-preserving local coalescence candidate."""
+        from copy import deepcopy
+        from shapely.geometry import shape, mapping
+        from shapely.strtree import STRtree
+        rows=deepcopy(rooms);polygons=[shape(r['footprint']) for r in rows];tree=STRtree(polygons)
+        limit=settings['max_merge_room_area'];tol=settings['tolerance']
+        choices=[]
+        for i,p in enumerate(polygons):
+            if p.area>limit:continue
+            for j in tree.query(p):
+                j=int(j)
+                if i==j or polygons[j].area<p.area:continue
+                a,b=rows[i],rows[j]
+                if abs(a['bottom']-b['bottom'])>tol or abs(a['top']-b['top'])>tol:continue
+                length=p.boundary.intersection(polygons[j].boundary).length
+                if length<=max(tol*10,settings['drafting_grid']):continue
+                union=p.union(polygons[j])
+                if union.geom_type!='Polygon' or not union.is_valid:continue
+                choices.append((p.area,-length,-polygons[j].area,str(a['id']),str(b['id']),i,j,union))
+        if not choices:return None,None
+        *_,i,j,union=min(choices,key=lambda c:c[:5]);small,large=rows[i],rows[j]
+        absorbed=list(large.get('absorbed_source_spaces',[]))+list(small.get('absorbed_source_spaces',[]))
+        absorbed.append(dict(source=small['source_space_id'],name=small['name'],footprint=small['footprint']))
+        large.update(footprint=mapping(union),area=float(union.area),
+            source_space_ids=sorted(set(large['source_space_ids'])|set(small['source_space_ids'])),
+            absorbed_source_spaces=absorbed,source_footprint_iou=None)
+        return [r for k,r in enumerate(rows) if k!=i],dict(absorbed=small['id'],retained=large['id'],
+            source=small['source_space_id'],area_m2=float(polygons[i].area))
+
+    @staticmethod
+    def _AnalyticalNew_source_cap_evidence(records, rooms):
+        """Recover roof/ceiling evidence from the upper faces of source spaces.
+
+        Used as an alternative to explicit IFC roof elements. The synthetic
+        records are computational evidence only; they are never source entities.
+        """
+        import numpy as np
+        from shapely.geometry import shape
+        from shapely.strtree import STRtree
+        source_by_id={str(r['source']):r for r in records if r['type']=='IFCSPACE'}
+        polygons=[shape(r['footprint']) for r in rooms];tree=STRtree(polygons)
+        output=[];inclined=False;seen=set()
+        for i,room in enumerate(rooms):
+            r=source_by_id.get(room['source_space_id'])
+            if r is None or r['id'] in seen or not r.get('faces'):continue
+            p=polygons[i]
+            if any(rooms[int(j)]['bottom']>=room['top']-.1 and int(j)!=i and p.intersection(polygons[int(j)]).area>.25*p.area for j in tree.query(p)):
+                continue
+            points=np.asarray(r['points'],float);faces=[]
+            for ids in r['faces']:
+                vertices=points[np.asarray(ids,dtype=int)]
+                if len(vertices)<3 or vertices[:,2].mean()<(r['z0']+r['z1'])/2:continue
+                v=vertices-vertices[0];normal=np.cross(v,np.roll(v,-1,axis=0)).sum(axis=0)
+                size=float(np.linalg.norm(normal))
+                if size<1e-8:continue
+                vertical=abs(float(normal[2]))/size
+                if vertical<.35:continue
+                if vertical<.999 and np.ptp(vertices[:,2])>.03:inclined=True
+                faces.append(ids)
+            if faces:
+                seen.add(r['id']);output.append(dict(r,type='IFCROOF',faces=faces))
+        return output if inclined else []
+
+    @staticmethod
+    def _AnalyticalNew_opening_evidence(opening_records, records):
+        """Retain the solid opening mesh and its evidenced source host normal.
+
+        The legacy mapper projects every vertex of the opening solid and
+        guesses the host from proximity. Here the section plane is established
+        from the actual construction face where possible, with a thin-axis
+        geometric fallback. Keep the source normal in the calculation frame.
+        """
+        import numpy as np
+        from shapely.geometry import Polygon, MultiPoint
+        from collections import defaultdict
+        by_id={r['id']:r for r in records};cache={}
+        openings,fill_types=IFC._Simplified_opening_evidence(opening_records)
+        originals={r['id']:r for r in opening_records}
+        def planes(rec):
+            if rec['id'] in cache:return cache[rec['id']]
+            result=[];pts=np.asarray(rec.get('points',[]),float)
+            for ids in rec.get('faces',[]):
+                v=pts[np.asarray(ids,int)]
+                if len(v)<3:continue
+                try:plane=IFC._Analytical_geometry_Plane.polygon(v,1e-5)
+                except ValueError:continue
+                poly=Polygon(plane.project(v))
+                if poly.is_valid and poly.area>.05:result.append((plane,poly))
+            cache[rec['id']]=result;return result
+        for o in openings:
+            raw=originals[o['id']];host=by_id.get(raw.get('host_id'));pts=np.asarray(o['points'],float)
+            o.update(faces=raw.get('faces',[]),source_host_id=raw.get('host_id'),source_host_type=host.get('type') if host else None,
+                     source_storey=raw.get('storey'))
+            if len(pts)<3:continue
+            centre=pts.mean(0);matches=[]
+            if host is not None:
+                for plane,poly in planes(host):
+                    dist=abs(float(centre@plane.normal-plane.offset))
+                    if dist>.8:continue
+                    projected=MultiPoint(plane.project(pts)).convex_hull
+                    if projected.area<.02:continue
+                    coverage=poly.intersection(projected).area/projected.area
+                    if coverage<.45:continue
+                    thickness=float(np.ptp(pts@plane.normal))
+                    # Prefer the broad side of the opening over a reveal,
+                    # jamb or an incidental horizontal construction face.
+                    aspect=thickness/max(math.sqrt(projected.area),1e-9)
+                    matches.append((aspect+.2*(1-coverage)+.1*dist,plane.normal))
+            if matches:
+                o['source_normal']=min(matches,key=lambda t:t[0])[1].tolist()
+                o['source_normal_basis']='ifc_host_surface'
+            else:
+                # The opening's own face normals give a stable thickness axis
+                # without a LAPACK/SVD call or a plan-only direction guess.
+                choices=[]
+                for plane,poly in planes(raw):
+                    projected=MultiPoint(plane.project(pts)).convex_hull
+                    if projected.area<.02:continue
+                    thickness=float(np.ptp(pts@plane.normal));aspect=thickness/max(math.sqrt(projected.area),1e-9)
+                    choices.append((aspect,-projected.area,plane.normal))
+                if choices:
+                    aspect,_,normal=min(choices,key=lambda t:t[:2])
+                    if aspect<=.8:
+                        o['source_normal']=normal.tolist();o['source_normal_basis']='opening_thickness_axis'
+                if 'source_normal' not in o:
+                    normal=IFC._Analytical_opening_normal(pts)
+                    if normal is not None:o['source_normal']=normal.tolist();o['source_normal_basis']='planar_opening'
+        return openings,fill_types
+
+    @staticmethod
+    def _AnalyticalNew_aperture_section(opening, anchor):
+        """Return the central 2D opening section in a stable local plane.
+
+        Intersect the mesh faces with the plane through the middle of the
+        source thickness. This avoids inflating inclined apertures by the
+        projected convex hull of a thick opening solid.
+        """
+        import numpy as np
+        from shapely.geometry import Polygon, MultiPoint, LineString
+        from shapely import union_all
+        from shapely.ops import polygonize
+        pts=np.asarray(opening.get('points',[]),float)-anchor
+        n=np.asarray(opening.get('source_normal',[]),float)
+        if len(pts)<3 or n.shape!=(3,) or not np.isfinite(n).all():return None
+        norm=float(np.linalg.norm(n))
+        if norm<1e-10:return None
+        n=n/norm;dist=pts@n;offset=float((dist.min()+dist.max())/2)
+        axis=np.eye(3)[int(np.argmin(np.abs(n)))];u=np.cross(axis,n);u/=np.linalg.norm(u)
+        plane=IFC._Analytical_geometry_Plane(n,offset,u,np.cross(n,u))
+        if np.ptp(dist)<1e-7:
+            poly=MultiPoint(plane.project(pts)).convex_hull
+            return (plane,poly,pts) if poly.area>.02 else None
+        segments=[];broad=[]
+        for ids in opening.get('faces',[]):
+            v=pts[np.asarray(ids,int)]
+            if len(v)<3:continue
+            d=v@n-offset
+            if np.max(np.abs(d))<=1e-7:
+                segments.extend(LineString(plane.project([a,b])) for a,b in zip(v,np.roll(v,-1,axis=0)) if np.linalg.norm(a-b)>1e-7)
+                continue
+            hits=[]
+            for a,b,da,db in zip(v,np.roll(v,-1,axis=0),d,np.roll(d,-1)):
+                if abs(da)<=1e-7:hits.append(a)
+                if da*db<0 and abs(da)>1e-7 and abs(db)>1e-7:hits.append(a+(b-a)*(da/(da-db)))
+            unique=[]
+            for q in hits:
+                if not any(np.linalg.norm(q-r)<1e-7 for r in unique):unique.append(q)
+            if len(unique)>=2:
+                # All intersection points of a planar mesh face lie on one
+                # line; order them before pairing intersections of a concave face.
+                p=np.asarray(unique);axis2=p[np.argmax(np.linalg.norm(p-p[0],axis=1))]-p[0]
+                order=np.argsort(p@axis2);p=p[order]
+                for a,b in zip(p[::2],p[1::2]):
+                    if np.linalg.norm(a-b)>1e-7:segments.append(LineString(plane.project([a,b])))
+            try:fp=IFC._Analytical_geometry_Plane.polygon(v,1e-5)
+            except ValueError:continue
+            if abs(float(fp.normal@n))>.98:
+                poly=Polygon(plane.project(v))
+                if poly.is_valid and poly.area>.02:broad.append(poly)
+        if segments:
+            parts=list(polygonize(union_all(segments,grid_size=1e-7)))
+            region=union_all(parts) if parts else None
+            if region is not None and region.is_valid and region.area>.02:return plane,region,pts
+        # A planar broad face is a conservative alternative for a missing or
+        # incomplete section. Avoid the full-solid convex hull fallback.
+        if broad:return plane,max(broad,key=lambda p:p.area),pts
+        return None
+
+    @staticmethod
+    def _AnalyticalNew_aperture_candidates(boundaries, openings, fill_types, tolerance,
+                                          map_unfilled=False, progress=None):
+        """Select one physical host plane per source aperture, then clip to it.
+
+        All returned pieces are planar, inset, nonoverlapping, and lie inside
+        their host polygon. Ambiguous parallel hosts, uncertain unfilled voids
+        and unsupported source sections are explicitly left for review.
+        This function is native-independent and regression-testable.
+        """
+        import numpy as np
+        from shapely.geometry import Polygon, MultiPoint
+        from shapely.strtree import STRtree
+        from shapely import union_all
+        from collections import defaultdict
+        if not boundaries:return [],[dict(source=o['source'],reason='no_analytical_boundaries') for o in openings]
+        anchor=np.asarray(boundaries[0]['vertices'][0],float)
+        hosts=[];bottom=min(float(p[2]) for b in boundaries for p in b['vertices'])
+        for b in boundaries:
+            pts=np.asarray(b['vertices'],float)-anchor
+            try:plane=IFC._Analytical_geometry_Plane.polygon(pts,max(tolerance,1e-6))
+            except ValueError:continue
+            host=Polygon(plane.project(pts),[plane.project(np.asarray(h,float)-anchor) for h in b.get('holes',[])])
+            if not host.is_valid or host.area<.02:continue
+            if abs(float(plane.normal[2]))>.95 and np.ptp(pts[:,2])<.05 and abs(float(pts[:,2].mean()+anchor[2]-bottom))<.05:continue
+            inset=host.buffer(-.001,join_style=2)
+            if inset.is_empty:continue
+            hosts.append((b,plane,host,inset,MultiPoint(pts[:,:2]).convex_hull,pts.min(0),pts.max(0)))
+        tree=STRtree([h[4] for h in hosts]);occupied=defaultdict(list);output=[];review=[]
+        # Filled windows and doors are considered before optional voids.
+        def kind(o):return fill_types.get(str(o['id']),{}).get('kind','void')
+        ordered=sorted(openings,key=lambda o:(kind(o) not in ('window','door'),str(o['source'])))
+        for o in ordered:
+            fill=fill_types.get(str(o['id']),{'kind':'void','source':o['source']});k=fill['kind']
+            def reject(reason):review.append(dict(source=o['source'],kind=k,reason=reason,source_host_id=o.get('source_host_id')))
+            if k not in ('window','door') and not map_unfilled:
+                reject('unfilled_opening_requires_review');continue
+            if k not in ('window','door') and not o.get('source_host_id'):
+                reject('unfilled_opening_has_no_source_host');continue
+            section=IFC._AnalyticalNew_aperture_section(o,anchor)
+            if section is None:reject('no_reliable_source_section');continue
+            source_plane,region,pts=section;centre=pts.mean(0);normal=source_plane.normal
+            if k=='door' and abs(float(normal[2]))>.25:reject('door_source_is_not_wall_like');continue
+            foot=MultiPoint(pts[:,:2]).convex_hull;matches=[]
+            for index in tree.query(foot.buffer(.65)):
+                i=int(index);b,p,host,inset,_,lo,hi=hosts[i]
+                dot=abs(float(p.normal@normal))
+                if dot<.965:continue
+                if hi[2]<pts[:,2].min()-.25 or lo[2]>pts[:,2].max()+.25:continue
+                dist=abs(float(centre@p.normal-p.offset));d=pts@p.normal
+                gap=max(0.,float(d.min()-p.offset),float(p.offset-d.max()))
+                if dist>.65 or gap>.25:continue
+                parts=[]
+                for poly in IFC._Analytical_evidence_polygons(region):
+                    outer=p.project(source_plane.lift(np.asarray(poly.exterior.coords[:-1])))
+                    holes=[p.project(source_plane.lift(np.asarray(h.coords[:-1]))) for h in poly.interiors]
+                    q=Polygon(outer,holes)
+                    if q.is_valid and q.area>.02:parts.append(q)
+                if not parts:continue
+                projected=union_all(parts);clip=projected.intersection(host)
+                if clip.area<.02:continue
+                matches.append((i,dist,gap,projected,clip))
+            if not matches:reject('no_aligned_host');continue
+            # Group coplanar fragments, with sign-independent plane comparison.
+            groups=[]
+            for match in sorted(matches,key=lambda m:(m[1],m[0])):
+                p=hosts[match[0]][1];group=None
+                for g in groups:
+                    q=hosts[g[0][0]][1];sign=1 if float(p.normal@q.normal)>=0 else -1
+                    if abs(float(p.normal@q.normal))>=.999999 and abs(p.offset-sign*q.offset)<=.003:
+                        group=g;break
+                if group is None:groups.append([match])
+                else:group.append(match)
+            ranked=[]
+            for g in groups:
+                reference=max(m[3].area for m in g);coverage=min(1.,sum(m[4].area for m in g)/reference)
+                distance=min(m[1] for m in g);gap=min(m[2] for m in g)
+                if coverage<.60:continue
+                score=(1-coverage)+.40*distance+.5*gap
+                ranked.append((score,distance,coverage,g))
+            if not ranked:reject('insufficient_host_area_coverage');continue
+            ranked.sort(key=lambda x:x[:3]);best=ranked[0]
+            if len(ranked)>1 and ranked[1][0]-best[0]<.04:
+                reject('ambiguous_parallel_host_planes');continue
+            pending=[]
+            for i,dist,gap,projected,clip in best[3]:
+                b,p,host,inset,_,_,_=hosts[i];bid=b['id']
+                # GEOS negative buffer fixes aperture/host coincidence without
+                # relying on native face normal orientation or offset direction.
+                safe=projected.intersection(inset).buffer(-.001,join_style=2)
+                if occupied[bid]:safe=safe.difference(union_all(occupied[bid]).buffer(.001))
+                for poly in IFC._Analytical_evidence_polygons(safe):
+                    if poly.area<.02 or not poly.is_valid or poly.interiors:continue
+                    if not inset.buffer(1e-8).covers(poly):continue
+                    vertices=(p.lift(np.asarray(poly.exterior.coords[:-1]))+anchor).tolist()
+                    record=dict(id=fill.get('source') or o['source'],reference_opening_id=o['source'],boundary_id=bid,
+                        vertices=vertices,area=float(poly.area),kind=k,owners=b['owners'],sources=[o['source']]+([o['source_parent_opening']] if o.get('source_parent_opening') else []),
+                        source_element_id=fill.get('source') or o['source'],source_host_id=o.get('source_host_id'),
+                        source_normal_basis=o.get('source_normal_basis'),projection_distance_m=dist,projection_offset_m=.001,
+                        area_retention=min(1.,float(poly.area/projected.area)))
+                    pending.append((record,poly))
+            if not pending:reject('no_nonoverlapping_inset_fragment');continue
+            # Do not accept an opening whose remaining fragment is a tiny
+            # remnant of an overlapping or incorrectly clipped source aperture.
+            if sum(r['area_retention'] for r,_ in pending)<.50:reject('insufficient_unoccupied_aperture_area');continue
+            for r,poly in pending:occupied[r['boundary_id']].append(poly);output.append(r)
+        if progress:progress('new_aperture_candidates',accepted=len(output),review=len(review),reference_openings=len(openings))
+        return output,review
+
+    @staticmethod
+    def _AnalyticalNew_attach_openings(result, plan, native_faces, settings, progress=None):
+        """Attach only validated aperture polygons; records follow attachment."""
         from collections import defaultdict
         from topologicpy.Topology import Topology
-        defaults = dict(minimum_clear_width=0.6, minimum_clear_height=1.8,
-                        simplification=0.1, drafting_grid=0.05, tolerance=1e-5,
-                        network_wall_thickness=0.35, network_angular_tolerance=2.5,
-                        role_overrides={})
-        if coordinateFrame not in {'local', 'world'}:
-            raise ValueError("coordinateFrame must be 'local' or 'world'")
-        settings = dict(defaults)
-        if options is not None:
-            if not isinstance(options, dict) or set(options) - set(defaults):
-                raise ValueError('Unsupported simplified analytical options')
-            settings.update(options)
-        for key in set(defaults) - {'role_overrides'}:
-            value = settings[key]
-            if not isinstance(value, (float, int)) or not math.isfinite(value) or value <= 0:
-                raise ValueError(key + ' must be finite and positive')
-        if not isinstance(settings['role_overrides'], dict):
-            raise TypeError('role_overrides must be a dictionary')
-        config = IFC._Analytical_model_Config(role_overrides=settings['role_overrides'])
-        try:
-            evidence = IFC._Analytical_evidence_read_evidence(file, progress, config)
-            membership = IFC._Simplified_membership(evidence.entities)
-            groups = defaultdict(list)
-            ignored = 0
-            # IfcOpeningElement is commonly related to a wall through
-            # IfcRelVoidsElement rather than spatially contained in a storey.
-            # Carry such openings with their in-scope host wall, while still
-            # excluding unrelated site geometry.
-            opening_hosts, opening_fills = {}, {}
-            for entity in evidence.entities.values():
-                if entity.type == 'IFCRELVOIDSELEMENT' and len(entity.args) > 5:
-                    host = IFC._Analytical_evidence_ref(entity.args[4])
-                    opening = IFC._Analytical_evidence_ref(entity.args[5])
-                    if host is not None and opening is not None:
-                        opening_hosts[opening] = host
-                elif entity.type == 'IFCRELFILLSELEMENT' and len(entity.args) > 5:
-                    opening = IFC._Analytical_evidence_ref(entity.args[4])
-                    fill = IFC._Analytical_evidence_ref(entity.args[5])
-                    if opening is not None and fill is not None:
-                        fill_entity = evidence.entities.get(fill)
-                        if fill_entity is not None:
-                            kind = IFC._Simplified_filling_kind(fill_entity.type)
-                            if kind:
-                                opening_fills[opening] = (kind, fill)
-            for record in evidence.records:
-                parent = membership.get(record['id'])
-                if record['type'] == 'IFCOPENINGELEMENT':
-                    host = opening_hosts.get(record['id'])
-                    if parent is None:
-                        parent = membership.get(host) if host is not None else None
-                    if parent is not None:
-                        fill = opening_fills.get(record['id'])
-                        record = {**record, 'host_id': host,
-                                  'fill_type': fill[0] if fill else 'void',
-                                  'fill_source': fill[1] if fill else None}
-                if parent is None:
-                    ignored += 1
-                    continue
-                groups[parent[0]].append({**record, 'building': parent[0], 'storey': parent[1]})
-            buildings = []
-            evidence.context['_source_dictionary_cache'] = IFCFastTopology._entity_metadata_cache(evidence.entities, dictionaryMode='full')
-            source_dictionary_cache = {}
-            for building, records in sorted(groups.items()):
-                if progress:
-                    progress('simplified_building', building=building, products=len(records))
-                name = str(evidence.entities[building].args[0])
+        from topologicpy.Vertex import Vertex
+        from topologicpy.Face import Face
+        from topologicpy.Wire import Wire
+        from topologicpy.Context import Context
+        from topologicpy.Aperture import Aperture
+        rows,review=IFC._AnalyticalNew_aperture_candidates(result.boundaries,plan.get('reference_openings',[]),
+            plan.get('fill_types',{}),settings['tolerance'],settings.get('map_unfilled_openings',False),progress)
+        grouped=defaultdict(list);boundaries={b['id']:b for b in result.boundaries}
+        for r in rows:grouped[str(r['source_element_id'])].append(r)
+        mapped=set()
+        for identity,entries in grouped.items():
+            for index,r in enumerate(entries,1):
+                if len(entries)>1:r['id']=f'{identity}:fragment{index}'
+                host=native_faces.get(r['boundary_id']);face=None
                 try:
-                    opening_records, opening_review = IFC._Simplified_resolve_openings(
-                        records, evidence.entities, evidence.context, membership)
-                    result = IFC._Simplified_building(records, evidence.context, settings, progress,
-                                                      opening_records=opening_records)
-                    if opening_review:
-                        result.statistics['opening_classification_review'] = opening_review
-                        unresolved = [r for r in opening_review if r['action'] == 'review']
-                        if unresolved:
-                            result.diagnostics.append(IFC._Analytical_model_Diagnostic(
-                                'OPENING_CLASSIFICATION_REVIEW',
-                                f'{len(unresolved)} source openings have unresolved filling evidence; review before energy simulation',
-                                'warning', [str(r['source']) for r in unresolved]))
-                except (ValueError, RuntimeError) as exc:
-                    result = IFC._Analytical_model_Result(diagnostics=[
-                        IFC._Analytical_model_Diagnostic('SIMPLIFIED_BUILDING_FAILED', str(exc), 'error')])
-                result.building_id, result.origin = name, evidence.origin
-                if result.editable_plan:
-                    result.editable_plan.update(origin=evidence.origin, building_id=name,
-                                                coordinate_frame='local_metres')
-                result.statistics.update(building_membership='strict_ifc_hierarchy')
-                if result.topology is not None:
+                    wire=IFC._Analytical_safe_wire(r['vertices'],tolerance=min(settings['tolerance'],1e-7))
+                    if wire is not None:face=Face.ByWire(wire,tolerance=min(settings['tolerance'],1e-7),silent=True)
+                    if face is None:raise ValueError('Native aperture construction failed')
+                    area=float(Face.Area(face,mantissa=10))
+                    if not math.isfinite(area) or abs(area-r['area'])>max(1e-6,r['area']*1e-5):raise ValueError('Native aperture area differs from projected area')
+                    r['vertices']=[Vertex.Coordinates(v,mantissa=10) for v in Wire.Vertices(Face.ExternalBoundary(face))]
+                    r['area']=area
+                    Topology.SetDictionary(face,{'opening_id':r['id'],'source_element_id':r['source_element_id'],'kind':r['kind'],
+                        'host_boundary_id':r['boundary_id'],'projection_offset_m':r['projection_offset_m']})
+                    if host is None or Aperture.ByTopologyContext(face,Context.ByTopologyParameters(host)) is None:
+                        raise ValueError('Native aperture attachment failed')
+                except (ValueError,RuntimeError,TypeError,AttributeError) as exc:
+                    review.append(dict(source=r['reference_opening_id'],kind=r['kind'],reason=str(exc)));continue
+                result.openings.append(r);mapped.add(r['reference_opening_id']);boundaries[r['boundary_id']]['net_opaque_area']-=area
+        missing=sorted({o['source'] for o in plan.get('reference_openings',[])}-mapped)
+        plan['fidelity'].update(reference_openings=len(plan.get('reference_openings',[])),mapped_reference_openings=len(mapped),
+            opening_mapping_coverage=len(mapped)/max(1,len(plan.get('reference_openings',[]))),unmapped_openings=missing,
+            opening_fragment_count=len(result.openings),aperture_faces_attached=len(result.openings),opening_mapping_review=review)
+        if review:result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_OPENINGS_REQUIRE_REVIEW',
+            f'{len(review)} opening evidence records require review; ambiguous and unfilled openings are retained in the editable plan.','warning'))
+        if progress:progress('new_aperture_attachment_complete',mapped_reference_openings=len(mapped),attached=len(result.openings),review=len(review))
+
+    @staticmethod
+    def _AnalyticalNew_building(records, context, settings, progress=None, opening_records=None,
+                                angle=0., origin=(0.,0.,0.), coordinate_frame='local'):
+        from copy import deepcopy
+        from shapely.geometry import shape, mapping
+        from shapely.errors import GEOSException
+        from topologicpy.Topology import Topology
+        from topologicpy.Cell import Cell
+        from topologicpy.Cluster import Cluster
+        from topologicpy.Face import Face
+        from topologicpy.Wire import Wire
+        from topologicpy.Vertex import Vertex
+        from topologicpy.Edge import Edge
+        tolerance=settings['tolerance']
+        method='space_first_vector'
+        # Retry at a coarser detail scale, then a smaller detail scale. Each
+        # candidate is a fresh vector layout, never a raster redraw or a hull.
+        # Retain the first fully validated candidate; retain the best partial
+        # candidate only if all attempts fail, with an explicit error status.
+        best=None; attempt_errors=[]
+        for scale in (1.,2.,.5):
+            trial=dict(settings,simplification=settings['simplification']*scale)
+            if progress: progress('new_layout_attempt',detail=trial['simplification'])
+            try:
+                rooms, diagnostics, fidelity=IFC._AnalyticalNew_layout(records,context,trial,progress)
+                rooms,repairs=IFC._AnalyticalNew_repair_touching_holes(rooms,trial,progress)
+                if repairs:
+                    fidelity['manifold_footprint_repairs']=repairs
+                    diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_MANIFOLD_FOOTPRINT_REPAIR',f'{len(repairs)} bounded footprint transfers eliminated touching rings; no space removed.','warning'))
+                groups,pairs=IFC._AnalyticalNew_components(rooms,tolerance)
+            except (ValueError,RuntimeError,GEOSException) as exc:
+                attempt_errors.append(str(exc));continue
+            accepted=[]; kept=[]; rejected=[]; modes=[]; roof_failures=[]
+            source_caps=IFC._AnalyticalNew_source_cap_evidence(records,rooms)
+            for group_no,group in enumerate(groups,1):
+                ids={r['id'] for r in group}; expected={p for p in pairs if set(p)<=ids}
+                if progress: progress('new_native_component',index=group_no,total=len(groups),rooms=len(group))
+                errors=[]
+                # Inclined source mesh route: preserve a genuinely nonvertical
+                # source envelope when it is already a compatible clean spatial
+                # partition. It must pass the same ownership/incidence checks.
+                source_by_id={str(r['source']):r for r in records if r['type']=='IFCSPACE'}
+                def source_mesh_candidate(rs):
+                    import numpy as np
+                    source_cells=[]; inclined=False; seen=set()
+                    for room in rs:
+                        source=source_by_id.get(room['source_space_id'])
+                        if (source is None or room['source_space_id'] in seen or len(room['source_space_ids'])!=1
+                                or room['source_footprint_iou']<.93 or not source.get('faces')
+                                or abs(source['z0']-room['bottom'])>settings['level_tolerance']
+                                or abs(source['z1']-room['top'])>settings['level_tolerance']):
+                            raise ValueError('Source meshes do not correspond to the cleaned partition')
+                        seen.add(room['source_space_id'])
+                        points=np.asarray(source['points'],float)
+                        for face in source['faces']:
+                            p=points[np.asarray(face,dtype=int)]
+                            if len(p)<3:continue
+                            n=np.sum(np.cross(p-p[0],np.roll(p-p[0],-1,axis=0)),axis=0)
+                            size=float(np.linalg.norm(n))
+                            if size>.5 and .03<abs(float(n[2]))/size<.995:
+                                inclined=True
+                        if len(source['faces'])>settings['max_source_faces']:
+                            raise ValueError('Source mesh exceeds the native face budget')
+                    if not inclined: raise ValueError('No inclined source-face evidence')
+                    for room in rs:
+                        source=source_by_id[room['source_space_id']]
+                        cell=Topology.ByGeometry(vertices=source['points'].tolist(),faces=source['faces'],topologyType='cell',tolerance=tolerance,silent=True)
+                        if not Topology.IsInstance(cell,'Cell'):raise ValueError('Source mesh does not close a native cell')
+                        if any(Edge.Length(e,mantissa=10)<settings['simplification']*.1 for e in Topology.Edges(cell)):
+                            raise ValueError('Inclined source mesh retains short noisy edges')
+                        # Keep the vector footprint as the room's 2D reference;
+                        # an inclined shared wall may produce overlapping XY
+                        # projections even for a valid non-overlapping 3D partition.
+                        room['source_mesh_3d']=True
+                        source_cells.append(cell)
+                    return source_cells[0] if len(source_cells)==1 else IFC._Analytical_redraw_sew_cells(source_cells,tolerance)
+                methods=[]
+                if settings['preserve_inclined_source'] and len(groups)==1:
+                    methods.append('inclined_source_mesh')
+                methods.extend(('explicit_roof_cap','shaped_roof','source_cap_roof','local_shared_vector_faces','shared_vector_faces','native_prisms'))
+                for mode in methods:
+                    candidate_rooms=deepcopy(group)
                     try:
-                        IFC._Simplified_source_metadata(result, evidence, building, records, source_dictionary_cache)
-                    except (ValueError, RuntimeError, TypeError, AttributeError) as exc:
-                        result.diagnostics.append(IFC._Analytical_model_Diagnostic('IFC_SOURCE_METADATA_INCOMPLETE', str(exc), 'warning'))
-                if coordinateFrame == 'world' and result.topology is not None:
-                    result = IFC._Analytical_api_world(result)
-                    from shapely.affinity import translate
-                    from shapely.geometry import shape, mapping
-                    for space in result.spaces:
-                        space['footprint'] = mapping(translate(shape(space['footprint']),
-                            xoff=evidence.origin[0], yoff=evidence.origin[1]))
-                        space['bottom'] += evidence.origin[2]
-                        space['top'] += evidence.origin[2]
-                    from topologicpy.Core import Core
-                    from topologicpy.Dictionary import Dictionary
-                    if Topology.IsInstance(result.topology, 'Cell'):
-                        result.topology = Core.CellComplex.ByCells([result.topology], tolerance=settings['tolerance'])
-                    metadata = Dictionary.PythonDictionary(Topology.Dictionary(result.topology)) or {}
-                    Topology.SetDictionary(result.topology, {**metadata, **result.statistics.get('ifc_source_provenance', {}), 'method':'simplified_spatial_redraw'})
-                    IFC._Analytical_persistence_geometry_signature(result.topology, settings['tolerance'])
-                if result.topology is not None:
-                    try:
-                        IFC._AssignAnalyticalIdentity(result)
-                    except (ValueError, RuntimeError, TypeError, AttributeError) as exc:
-                        result.diagnostics.append(IFC._Analytical_model_Diagnostic(
-                            'ANALYTICAL_IDENTITY_INCOMPLETE', str(exc), 'error'))
-                buildings.append(result)
-            result = IFC._Analytical_buildings_combine(buildings, evidence.origin)
-            result.statistics.update(method='simplified_spatial_redraw',
-                                     ignored_nonhierarchical_products=ignored,
-                                     geometry_verified=bool(buildings) and all(
-                                         b.statistics.get('geometry_verified', False) for b in buildings))
-            if not buildings:
-                result.diagnostics.append(IFC._Analytical_model_Diagnostic(
-                    'NO_BUILDING_STOREY_EVIDENCE', 'No evidence belongs to a storey within a building', 'error'))
-            return result
-        except (ValueError, RuntimeError, OSError) as exc:
-            return IFC._Analytical_model_Result(diagnostics=[IFC._Analytical_model_Diagnostic(
-                'SIMPLIFIED_RECONSTRUCTION_FAILED', str(exc), 'error')])
+                        if mode=='inclined_source_mesh':
+                            topology=source_mesh_candidate(candidate_rooms)
+                        elif mode=='explicit_roof_cap':
+                            cap_plan,cap_owners,cap_info=IFC._AnalyticalNew_roof_cap_plan(candidate_rooms,records,trial)
+                            if progress:progress('new_explicit_roof_plan',**cap_info)
+                            topology=IFC._AnalyticalNew_local_shared_complex(candidate_rooms,tolerance,progress,face_plan=(cap_plan,cap_owners))
+                        elif mode in {'shaped_roof','source_cap_roof'}:
+                            # Determine roof eligibility in the context of the
+                            # entire floor plan, even for disconnected components.
+                            all_rooms=deepcopy(rooms)
+                            roof_records=records if mode=='shaped_roof' else source_caps
+                            if not roof_records:continue
+                            envelope=IFC._Simplified_roof_envelope(roof_records,all_rooms,trial)
+                            shaped={r['id']:r for r in all_rooms if r.get('exterior_cap')}
+                            if not envelope or not ids.intersection(shaped):continue
+                            for r in candidate_rooms:
+                                if r['id'] in shaped:r.update(exterior_cap=True,envelope_height_range=shaped[r['id']]['envelope_height_range'])
+                            envelope['config']['exact_roof_noding']=True
+                            topology=IFC._Analytical_piecewise_shaped_complex(candidate_rooms,envelope,tolerance,progress)
+                        elif mode=='local_shared_vector_faces':
+                            topology=IFC._AnalyticalNew_local_shared_complex(candidate_rooms,tolerance,progress)
+                        elif mode=='shared_vector_faces':
+                            topology=IFC._Analytical_cellular_shared_complex(candidate_rooms,tolerance,progress,grid=0)
+                        else:
+                            prisms=[IFC._Analytical_redraw_prism(shape(r['footprint']),r['bottom'],r['top'],tolerance) for r in candidate_rooms]
+                            topology=prisms[0] if len(prisms)==1 else IFC._Analytical_redraw_sew_cells(prisms,tolerance)
+                        topology,_,_=IFC._AnalyticalNew_native_check(topology,candidate_rooms,expected,tolerance,shaped=mode in {'explicit_roof_cap','shaped_roof','source_cap_roof','inclined_source_mesh'})
+                        for r in candidate_rooms:r['assembly_method']=mode
+                        accepted.append(topology);kept.extend(candidate_rooms);modes.append(mode)
+                        if progress:progress('new_native_component_complete',index=group_no,method=mode,rooms=len(candidate_rooms))
+                        break
+                    except (ValueError,RuntimeError,TypeError,AttributeError,GEOSException) as exc:
+                        errors.append(mode+': '+str(exc))
+                        if mode in {'explicit_roof_cap','shaped_roof','source_cap_roof'}:roof_failures.append(str(exc))
+                        if progress:progress('new_native_candidate_rejected',index=group_no,method=mode,reason=str(exc))
+                else:
+                    # Recover locally before discarding a connected component.
+                    # Merges are confined to small adjacent same-height rooms.
+                    merged=deepcopy(group);merge_log=[];recovered=False
+                    for _ in range(settings['max_local_merges']):
+                        merged,entry=IFC._AnalyticalNew_merge_small_room(merged,trial)
+                        if entry is None:break
+                        merge_log.append(entry)
+                        if progress:progress('new_local_room_merge_trial',**entry)
+                        for mode in ('local_shared_vector_faces','shared_vector_faces','native_prisms'):
+                            candidate_rooms=deepcopy(merged)
+                            try:
+                                _,merged_pairs=IFC._AnalyticalNew_components(candidate_rooms,tolerance)
+                                if mode=='local_shared_vector_faces':
+                                    topology=IFC._AnalyticalNew_local_shared_complex(candidate_rooms,tolerance,progress)
+                                elif mode=='shared_vector_faces':
+                                    topology=IFC._Analytical_cellular_shared_complex(candidate_rooms,tolerance,progress,grid=0)
+                                else:
+                                    prisms=[IFC._Analytical_redraw_prism(shape(r['footprint']),r['bottom'],r['top'],tolerance) for r in candidate_rooms]
+                                    topology=prisms[0] if len(prisms)==1 else IFC._Analytical_redraw_sew_cells(prisms,tolerance)
+                                topology,_,_=IFC._AnalyticalNew_native_check(topology,candidate_rooms,merged_pairs,tolerance)
+                                for r in candidate_rooms:r['assembly_method']=mode
+                                accepted.append(topology);kept.extend(candidate_rooms);modes.append(mode);recovered=True
+                                diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_LOCAL_ROOM_MERGE',
+                                    f'Native recovery absorbed {len(merge_log)} small adjacent rooms; source identities retained: {merge_log}',
+                                    'warning',[m['source'] for m in merge_log]))
+                                break
+                            except (ValueError,RuntimeError,TypeError,AttributeError,GEOSException) as exc:
+                                errors.append('local_merge_'+mode+': '+str(exc))
+                        if recovered:break
+                    if not recovered:
+                        rejected.extend(r['id'] for r in group);attempt_errors.extend(errors)
+            if not accepted:continue
+            topology=accepted[0] if len(accepted)==1 else Cluster.ByTopologies(accepted)
+            try:
+                _,retained_pairs=IFC._AnalyticalNew_components(kept,tolerance)
+                # Preserve the original expected interfaces as well, where both
+                # rooms remain. This prevents a source mesh route from erasing
+                # a wall interface just by changing its planned footprint.
+                retained_pairs.update(p for p in pairs if set(p)<={r['id'] for r in kept})
+                topology,signature,incidence=IFC._AnalyticalNew_native_check(topology,kept,
+                    retained_pairs,tolerance,shaped=any(m in {'explicit_roof_cap','shaped_roof','source_cap_roof','inclined_source_mesh'} for m in modes))
+            except (ValueError,RuntimeError,TypeError,AttributeError,GEOSException) as exc:
+                attempt_errors.append('combined components: '+str(exc));continue
+            score=(sum(r['area']*(r['top']-r['bottom']) for r in kept),len(kept))
+            candidate=(score,topology,kept,signature,incidence,diagnostics,fidelity,rejected,modes,roof_failures,trial)
+            if best is None or score>best[0]: best=candidate
+            if not rejected:
+                best=candidate;break
+        if best is None:
+            raise ValueError('Vector reconstruction did not yield verified CellComplexes: '+'; '.join(attempt_errors[-12:]))
+        _,topology,rooms,signature,incidence,diagnostics,fidelity,rejected,modes,roof_failures,trial=best
+        # Transform the accepted native geometry before assigning boundary
+        # identities and apertures. This avoids the old serialise/rotate/match
+        # BREP path and preserves native shared incidence through the backend.
+        from shapely.geometry import mapping
+        transform=IFC._Simplified_transform_plan_record
+        local_rooms=[transform(r,angle) for r in rooms] if angle else deepcopy(rooms)
+        local_origin=list(origin)
+        offset=tuple(origin) if coordinate_frame=='world' else (0.,0.,0.)
+        if angle or any(offset):
+            if progress:progress('restore_original_coordinates',angle=angle,coordinate_frame=coordinate_frame)
+            # Use the planned pair set before transforming coordinates; floating
+            # point polygon overlay after inverse rotation is not an adjacency test.
+            _,expected_pairs=IFC._AnalyticalNew_components(rooms,tolerance)
+            expected_pairs.update(tuple(sorted(ids)) for bucket in incidence.values() for _,ids in bucket if len(ids)==2)
+            if angle:
+                topology=Topology.Rotate(topology,origin=Vertex.ByCoordinates(0,0,0),axis=[0,0,1],
+                    angle=angle,angTolerance=1e-6,transferDictionaries=False,tolerance=tolerance,silent=True)
+            if topology is not None and any(offset):
+                topology=Topology.Translate(topology,*offset,transferDictionaries=False,silent=True)
+            placed_rooms=[transform(r,angle,offset) for r in rooms]
+            topology,placed_signature,incidence=IFC._AnalyticalNew_native_check(topology,placed_rooms,expected_pairs,tolerance,
+                shaped=any(m in {'explicit_roof_cap','shaped_roof','source_cap_roof','inclined_source_mesh'} for m in modes))
+            if (set(signature[0])!=set(placed_signature[0]) or signature[2]!=placed_signature[2]
+                    or sum(signature[1].values())!=sum(placed_signature[1].values())
+                    or any(not math.isclose(signature[0][k],placed_signature[0][k],rel_tol=1e-8,abs_tol=2e-6) for k in signature[0])):
+                raise ValueError('Coordinate restoration changed native volumes or shared incidence')
+            rooms,signature=placed_rooms,placed_signature
+        result=IFC._Analytical_model_Result(topology=topology,spaces=rooms,diagnostics=diagnostics,
+            origin=[0.,0.,0.] if coordinate_frame=='world' else local_origin)
+        result.editable_plan=dict(method=method,rooms=local_rooms,options=trial)
+        result.statistics.update(topology_coordinate_frame='ifc_world_metres' if coordinate_frame=='world' else 'local_metres',
+            calculation_origin=local_origin,inverse_rotation_verified=True)
+        result.fidelity=dict(fidelity,native_cell_coverage=len(rooms)/max(1,len(rooms)+len(rejected)),
+            rejected_native_rooms=rejected,roof_surface_fit_applied=any(m in {'explicit_roof_cap','shaped_roof','source_cap_roof'} for m in modes),
+            source_cap_fit_applied='source_cap_roof' in modes,
+            inclined_source_mesh_applied='inclined_source_mesh' in modes,
+            curve_representation='tolerance-controlled planar facets',independent_ground_truth=False)
+        if rejected:
+            ids=set(fidelity['reference_source_ids']); represented={sid for r in rooms for sid in r['source_space_ids']} & ids
+            result.fidelity.update(draft_source_area_coverage=fidelity['source_area_coverage'],
+                source_area_coverage=0.,represented_source_spaces=len(represented),
+                source_space_coverage=len(represented)/max(1,len(ids)),unrepresented_source_spaces=sorted(ids-represented))
+            # Compute retained planar coverage in the common unrotated local
+            # frame. Inferred rooms have no independent source-area reference.
+            from shapely import union_all
+            source_polygons=[(str(r['source']),shape(transform({'footprint':mapping(r['footprint'])},angle)['footprint'])) for r in records if str(r['source']) in ids]
+            if source_polygons:
+                result.fidelity['source_area_coverage']=sum(p.intersection(union_all([shape(g['footprint']) for g in local_rooms if sid in g['source_space_ids']])).area for sid,p in source_polygons)/max(sum(p.area for _,p in source_polygons),1e-9)
+            result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_PARTIAL_GEOMETRY',
+                f'{len(rejected)} rooms could not be assembled; verified independent components retained. Review before export.','error',rejected))
+        result.fidelity['explicit_roof_cap_rooms']=sum('planned_cap_volume' in r for r in rooms)
+        if result.fidelity['explicit_roof_cap_rooms']:
+            result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_EXPLICIT_ROOF_APPROXIMATION',
+                'Dominant crown and supported inclined wall planes form a continuous approximate roof cap; secondary dormers and small roof details may be omitted.','warning'))
+        if roof_failures:
+            result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_ROOF_FALLBACK',
+                'A shaped roof candidate failed; review the selected alternative: '+'; '.join(roof_failures[:3]),'warning'))
+        result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_EXPERIMENTAL_APPROXIMATION',
+            'Approximate spatial partition. Curves are represented by facets; unmatched inclined walls may be verticalised. Aperture and thermal semantics require review.','warning'))
+        volume=sum(r['analytical_volume'] for r in rooms)
+        edge_lengths=[Edge.Length(e,mantissa=10) for e in Topology.Edges(topology)]
+        short_count=sum(length<.02 for length in edge_lengths)
+        result.statistics.update(method=method,rooms=len(rooms),analytical_volume=volume,geometry_verified=True,
+            verified_shared_faces=signature[2],topology_type=Topology.TypeAsString(topology),
+            assembly_methods=modes,connected_partition=Topology.IsInstance(topology,'CellComplex'),
+            connected_components=len(result.cell_complexes),minimum_edge_length=min(edge_lengths),short_edges_under_20mm=short_count,edge_count=len(edge_lengths),face_count=len(Topology.Faces(topology)),
+            minimum_face_area=min(Face.Area(f,mantissa=10) for f in Topology.Faces(topology)),
+            selected_simplification_m=trial['simplification'],failed_candidates=attempt_errors)
+        if short_count:
+            result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_SHORT_EDGES_RETAINED',
+                f'{short_count} verified native edges shorter than 20 mm remain; review if they represent modelling noise.','warning'))
+        native_faces={}
+        for index,face in enumerate(Topology.Faces(topology)):
+            owners=sorted(next((ids for member,ids in incidence.get(hash(face.shape),[]) if Topology.IsSame(face,member)),set()))
+            if not owners:raise ValueError('Native face has no verified owning room')
+            fid=f'new-face-{index+1}'
+            area=Face.Area(face,mantissa=10)
+            result.boundaries.append(dict(id=fid,owners=owners,
+                vertices=[Vertex.Coordinates(v,mantissa=10) for v in Wire.Vertices(Face.ExternalBoundary(face))],
+                holes=[[Vertex.Coordinates(v,mantissa=10) for v in Wire.Vertices(w)] for w in Face.InternalBoundaries(face)],
+                area=area,net_opaque_area=area,kind='internal' if len(owners)==2 else 'external',semantics_verified=False))
+            native_faces[fid]=face;Topology.SetDictionary(face,dict(bim2bem_boundary_id=fid,owners=owners))
+        try:
+            reference_openings,fill_types=IFC._AnalyticalNew_opening_evidence(records if opening_records is None else opening_records,records)
+        except (ValueError,RuntimeError,TypeError,AttributeError,GEOSException) as exc:
+            reference_openings,fill_types=[],{}
+            result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_OPENING_EVIDENCE_INCOMPLETE',str(exc),'warning'))
+        def opening_transform(r,shift):
+            out=transform(r,angle,shift)
+            if angle and 'source_normal' in r:out['source_normal']=IFC._Simplified_rotate_points(r['source_normal'],angle).tolist()
+            return out
+        local_openings=[opening_transform(r,(0.,0.,0.)) for r in reference_openings]
+        if angle or any(offset):reference_openings=[opening_transform(r,offset) for r in reference_openings]
+        if reference_openings:
+            plan=dict(rooms=rooms,reference_openings=reference_openings,fill_types=fill_types,removed_orphan_doors=[],fidelity=result.fidelity)
+            # Apertures are ancillary; malformed individual evidence must not
+            # erase the already validated cell partition. The mapper normally
+            # reports unmatched openings rather than raising.
+            try:
+                IFC._AnalyticalNew_attach_openings(result,plan,native_faces,settings,progress)
+            except (ValueError,RuntimeError,TypeError,AttributeError,GEOSException) as exc:
+                result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_OPENING_MAPPING_INCOMPLETE',str(exc),'warning'))
+            result.editable_plan.update(reference_openings=local_openings,fill_types=fill_types,removed_orphan_doors=plan['removed_orphan_doors'])
+        result.fidelity.setdefault('reference_openings',len(reference_openings))
+        result.fidelity.setdefault('mapped_reference_openings',len({r['reference_opening_id'] for r in result.openings}))
+        Topology.SetDictionary(topology,{'method':method})
+        return result
+
+    @staticmethod
+    def _Simplified_building_orientation(records, settings):
+        """Length-weighted orthogonal consensus, refined without angular snapping.
+
+        Prefer wall edges; use space edges only when usable wall evidence is
+        absent. A 75% length consensus within the existing network angular
+        tolerance is required. Angles are equivalent modulo 90 degrees.
+        """
+        minimum_length = max(0.5, 10.0 * settings['tolerance'])
+        angular_tolerance = min(5.0, float(settings['network_angular_tolerance']))
+
+        def edges(types):
+            samples = []
+            for record in records:
+                if not types(str(record.get('type', '')).upper()):
+                    continue
+                footprint = record.get('footprint')
+                if footprint is None:
+                    continue
+                for polygon in IFC._Analytical_evidence_polygons(footprint):
+                    points = list(polygon.exterior.coords)
+                    for a, b in zip(points, points[1:]):
+                        dx, dy = b[0]-a[0], b[1]-a[1]
+                        length = math.hypot(dx, dy)
+                        if length >= minimum_length and math.isfinite(length):
+                            samples.append((math.degrees(math.atan2(dy, dx)) % 90.0, length))
+            return samples
+
+        samples = edges(lambda t: t.startswith('IFCWALL') or t == 'IFCCURTAINWALL')
+        basis = 'wall_edges'
+        if not samples:
+            samples = edges(lambda t: t == 'IFCSPACE')
+            basis = 'space_edges'
+        if not samples:
+            return dict(angle_degrees=0.0, confidence=0.0, basis='no_orientation_evidence', applied=False)
+        import numpy as np
+        values = np.asarray(samples, dtype=float)
+        angles, lengths = values[:, 0], values[:, 1]
+        # Evaluate a fixed 0.25-degree grid in O(360*n), then refine using
+        # the fourth-angle circular mean of the consensus edges.
+        def distance(a, b):
+            return np.abs((a-b+45.0) % 90.0-45.0)
+        centre = max((i*0.25 for i in range(360)),
+                     key=lambda a: float(lengths[distance(angles, a) <= angular_tolerance].sum()))
+        mask = distance(angles, centre) <= angular_tolerance
+        if not mask.any():
+            return dict(angle_degrees=0.0, confidence=0.0, basis=basis, applied=False)
+        phases = np.deg2rad(4.0 * angles[mask])
+        weights = lengths[mask]
+        centre = math.degrees(math.atan2(float(np.dot(weights, np.sin(phases))),
+                                         float(np.dot(weights, np.cos(phases))))) / 4.0
+        angle = (centre+45.0) % 90.0-45.0
+        confidence = float(lengths[distance(angles, angle) <= angular_tolerance].sum()/lengths.sum())
+        applied = confidence >= 0.75 and abs(angle) > 1e-6
+        return dict(angle_degrees=float(angle) if applied else 0.0,
+                    detected_angle_degrees=float(angle), confidence=confidence,
+                    basis=basis, applied=bool(applied))
+
+    @staticmethod
+    def _Simplified_rotate_points(points, angle, offset=(0., 0., 0.)):
+        """Rigid XY rotation of XYZ rows, followed by optional translation."""
+        import numpy as np
+        coordinates = np.asarray(points, dtype=float).copy()
+        if not coordinates.size:
+            return coordinates
+        theta = math.radians(angle)
+        c, s = math.cos(theta), math.sin(theta)
+        coordinates[..., :2] = coordinates[..., :2] @ np.array([[c, s], [-s, c]])
+        coordinates += np.asarray(offset, dtype=float)
+        return coordinates
+
+    @staticmethod
+    def _Simplified_rotate_evidence(records, angle):
+        """Rotate independent record copies; preserve elevations and indices."""
+        from shapely.affinity import rotate
+        return [dict(record, points=IFC._Simplified_rotate_points(record['points'], angle),
+                     footprint=rotate(record['footprint'], angle, origin=(0., 0.)))
+                for record in records]
+
+    @staticmethod
+    def _Simplified_rotate_context(context, angle):
+        """Copy spatial boundary evidence, keeping semantic relationships intact."""
+        return dict(context, boundaries=[dict(b, points=IFC._Simplified_rotate_points(
+            b.get('points', []), angle).tolist()) for b in context.get('boundaries', [])])
+
+    @staticmethod
+    def _Simplified_transform_plan_record(record, angle, offset=(0., 0., 0.)):
+        """Transform geometry-bearing fields of simplified room/opening records."""
+        from copy import deepcopy
+        from shapely.affinity import rotate, translate
+        from shapely.geometry import shape, mapping
+        out = deepcopy(record)
+        def footprint(value):
+            return mapping(translate(rotate(shape(value), angle, origin=(0., 0.)),
+                                     xoff=offset[0], yoff=offset[1]))
+        if out.get('footprint') is not None:
+            out['footprint'] = footprint(out['footprint'])
+        for key in ('points', 'vertices'):
+            if key in out:
+                out[key] = IFC._Simplified_rotate_points(out[key], angle, offset).tolist()
+        if 'holes' in out:
+            out['holes'] = [IFC._Simplified_rotate_points(ring, angle, offset).tolist() for ring in out['holes']]
+        if 'seed' in out:
+            out['seed'] = IFC._Simplified_rotate_points(out['seed'], angle, offset).tolist()
+        for key in ('bottom', 'top', 'air_top'):
+            if key in out:
+                out[key] += offset[2]
+        if 'envelope_height_range' in out:
+            out['envelope_height_range'] = [v+offset[2] for v in out['envelope_height_range']]
+        if 'absorbed_internal_footprints' in out:
+            out['absorbed_internal_footprints'] = [footprint(p) for p in out['absorbed_internal_footprints']]
+        if 'absorbed_source_spaces' in out:
+            out['absorbed_source_spaces'] = [IFC._Simplified_transform_plan_record(r, angle, offset)
+                                             for r in out['absorbed_source_spaces']]
+        return out
 
     @staticmethod
     def _AssignAnalyticalIdentity(result):
@@ -4492,8 +6756,12 @@ class IFC:
                                             faces=native_faces.Extent(), apertures=len(aperture_ids)))
 
     @staticmethod
-    def _Simplified_source_metadata(result, evidence, building_id, records, cache):
-        """Attach source evidence without changing geometry or asserting thermal semantics."""
+    def _Simplified_source_metadata(result, evidence, building_id, records):
+        """Attach identifier-only source evidence without changing geometry.
+
+        Source construction links remain candidates unless verified separately.
+        No full source dictionary or property cache is constructed.
+        """
         import json
         from collections import defaultdict
         from topologicpy.Topology import Topology
@@ -4527,33 +6795,34 @@ class IFC:
             aliases[key] = r['id']
         for gid in ambiguous:
             aliases.pop(gid, None)
-        def metadata(i):
-            if i not in cache:
-                d = IFCFastTopology._entity_dictionary(entities[i], dictionaryMode='full',
-                    metadataCache=evidence_metadata, ontology=False)
-                cache[i] = dict(d) if isinstance(d, dict) else (Dictionary.PythonDictionary(d) or {} if d is not None else {})
-            return cache[i]
-        evidence_metadata = evidence.context['_source_dictionary_cache']
         doc = evidence.statistics.get('source_sha256') or evidence.statistics.get('native_model_id') or ''
+        if not evidence.statistics.get('source_sha256') and doc:
+            revision = evidence.statistics.get('native_model_revision')
+            if revision is not None:
+                doc = f'{doc}:revision:{revision}'
         def payload(links, basis):
             # Explicit roles distinguish direct provenance from candidate evidence.
             rows = []
-            for role, i in sorted(set(links)):
+            for role, i in sorted({(role, i) for role, i in links if i in entities}):
                 if i not in entities:
                     continue
                 e = entities[i]
                 gid = IFCFastTopology._root_attr(e, 0)
                 gid = gid if isinstance(gid, str) and len(gid) == 22 else ''
-                rows.append(dict(role=role, step_id=i, step_key=f'#{i}', global_id=gid,
-                                 ifc_type=e.type, source_uid=f'{doc}:#{i}', dictionary=metadata(i)))
+                row = dict(role=role, step_id=i, step_key=f'#{i}', global_id=gid,
+                           ifc_type=e.type, source_uid=f'{doc}:#{i}')
+                rows.append(row)
             out = dict(ifc_source_document_id=doc, ifc_source_basis=basis,
                        ifc_source_count=len(rows),
                        ifc_source_records=json.dumps(rows, ensure_ascii=False, default=str, sort_keys=True))
+            step_ids = sorted({r['step_id'] for r in rows})
+            out.update(ifc_source_count=len(step_ids),
+                       ifc_source_step_ids=step_ids,
+                       ifc_source_global_ids=sorted({r['global_id'] for r in rows if r['global_id']}))
             direct = [r for r in rows if r['role'] in ('building', 'primary_space', 'filling', 'opening')]
             if direct:
                 primary = direct[0]
                 # Source fields cannot replace analytical name/type/identity keys.
-                out.update({k:v for k,v in primary['dictionary'].items() if k.startswith(('IFC_', 'ifc_'))})
                 out.update(ifc_source_step_id=primary['step_id'], ifc_source_global_id=primary['global_id'],
                            ifc_source_uid=primary['source_uid'])
             return out
@@ -4636,7 +6905,7 @@ class IFC:
         building_data = payload([('building', building_id)], 'source_building')
         Topology.SetDictionary(result.topology, {**read(result.topology), **building_data})
         result.statistics['ifc_source_provenance'] = building_data
-        result.statistics['ifc_source_metadata_mode'] = 'full'
+        result.statistics['ifc_source_metadata_mode'] = 'ids'
 
     @staticmethod
     def _Simplified_membership(entities):
@@ -4667,889 +6936,6 @@ class IFC:
             if len(matches) == 1:
                 result[identity] = next(iter(matches))
         return result
-
-    @staticmethod
-    def _Simplified_occupiable(polygon, height, settings):
-        # Erosion tests a circle in the actual footprint, not its bounding box.
-        # Allow kernel tolerance at exact tangency, including rotated corridors.
-        radius = max(0., settings['minimum_clear_width']/2-settings.get('tolerance',1e-5))
-        if height < settings['minimum_clear_height'] or polygon.is_empty:
-            return False
-        core = polygon.buffer(-radius)
-        if core.is_empty:
-            return False
-        # A small pocket must not legitimise an otherwise wall-shaped cell.
-        usable = core.buffer(radius).intersection(polygon)
-        return usable.area >= .9 * polygon.area
-
-    @staticmethod
-    def _Simplified_filter_partition_walls(members, context, spaces, domain, settings,
-                                           opening_records=None):
-        """Remove likely duplicate interior faces at the exterior envelope.
-
-        Some IFC exports contain an interior wall face or a second partition
-        immediately inside an exterior wall.  Treating that geometry as a
-        genuine analytical partition creates a thin strip and can also cover a
-        window.  Keep walls that define the envelope, but omit non-envelope
-        walls that are parallel and within 0.5 m of an envelope wall, or that
-        geometrically obstruct an exterior window.
-        """
-        import numpy as np
-        from shapely.geometry import LineString, Point
-        if not members or domain is None or domain.is_empty:
-            return list(members or [])
-        tolerance = settings['tolerance']
-        outer_limit = 0.5
-        # In IFC, an opening is normally the storey-member record.  The
-        # IfcWindow that fills it is reached through IfcRelFillsElement and is
-        # carried as ``fill_type``.  Looking only for an IFCWINDOW record
-        # therefore misses the very windows this filter must protect.
-        window_pool = list(members or []) + list(opening_records or [])
-        window_records = [record for record in window_pool
-                          if ('WINDOW' in record.get('type', '') or
-                              str(record.get('fill_type', '')).lower() == 'window')]
-        wall_data = []
-        envelope_boundary = domain.boundary
-        for wall in members:
-            if 'WALL' not in wall.get('type', ''):
-                continue
-            footprint = wall.get('footprint')
-            axis_data = IFC._Analytical_redraw_axis(wall)
-            if footprint is None or footprint.is_empty or axis_data is None:
-                continue
-            axis, width = axis_data
-            # The wall may be slightly outside the union of the space
-            # footprints because the space boundary is its inner face.  Use a
-            # tight contact test here: a second wall 0.1--0.5 m inside the
-            # envelope must remain classifiable as an interior duplicate.
-            contact_length = footprint.boundary.intersection(envelope_boundary).length
-            outer = contact_length >= max(0.5, 0.2 * float(axis.length))
-            direction = np.asarray(axis.coords[-1]) - np.asarray(axis.coords[0])
-            length = float(np.linalg.norm(direction))
-            if length <= tolerance:
-                continue
-            wall_data.append((wall, footprint, axis, width, outer,
-                              direction / length))
-        outer_data = [item for item in wall_data if item[4]]
-        # Do not return early when the space union is slightly inset from all
-        # wall footprints.  In that common IFC condition no wall has enough
-        # exact contact with ``domain.boundary`` to be classified as an
-        # envelope wall, but the window-blocking test below is still decisive.
-        if not wall_data:
-            return list(members)
-
-        relations = {}
-        for boundary in context.get('boundaries', []):
-            relations.setdefault(boundary.get('element'), []).append(boundary)
-
-        def is_explicit_internal(wall):
-            rels = relations.get(wall.get('source'), [])
-            label = str(wall.get('name', '')).upper()
-            return (any(str(r.get('internal_or_external', '')).lower() == 'internal'
-                        for r in rels) or
-                    any(token in label for token in
-                        ('INTERIOR', 'PARTITION', 'FURRING', 'PLUMBING')) or
-                    'PARTY WALL' in label or 'DIMISING WALL' in label)
-
-        removed = set()
-        removed_data = []
-        for wall, footprint, axis, width, outer, direction in wall_data:
-            if outer:
-                continue
-            suspicious_parallel = False
-            for _, outer_fp, outer_axis, _, _, outer_direction in outer_data:
-                parallel = abs(float(direction @ outer_direction)) >= 0.985
-                close = min(footprint.distance(outer_fp),
-                            axis.distance(outer_axis)) < outer_limit
-                if parallel and close:
-                    suspicious_parallel = True
-                    break
-            blocks_window = False
-            for window in window_records:
-                window_fp = window.get('footprint')
-                if window_fp is None or window_fp.is_empty:
-                    continue
-                if window.get('z1', 0.0) <= wall.get('z0', 0.0) + tolerance or \
-                   window.get('z0', 0.0) >= wall.get('z1', 0.0) - tolerance:
-                    continue
-                if footprint.distance(window_fp) < max(0.25, 2.0 * width):
-                    blocks_window = True
-                    break
-            if suspicious_parallel or blocks_window:
-                # Explicit interior labels increase confidence, but the
-                # geometric tests are intentionally sufficient when labels are
-                # absent.  A non-envelope wall meeting either test is the
-                # duplicate geometry this filter is intended to remove.
-                removed.add(wall.get('source') or id(wall))
-                removed_data.append((wall, footprint, axis, width))
-
-        retained = [wall for wall in members
-                    if (wall.get('source') or id(wall)) not in removed]
-
-        # A false interior wall often terminates several legitimate partitions.
-        # Once it is removed, continue each attached partition from its endpoint
-        # to the analytical exterior boundary. Add only a one-sided extension
-        # away from the removed wall, so this cannot create a new partition
-        # across the whole building.
-        if removed_data:
-            bounds = domain.bounds if domain is not None and not domain.is_empty else (0, 0, 0, 0)
-            reach = max(10.0, 4.0 * max(bounds[2] - bounds[0], bounds[3] - bounds[1], 1.0))
-            for wall in retained:
-                axis_data = IFC._Analytical_redraw_axis(wall)
-                if axis_data is None:
-                    continue
-                axis, width = axis_data
-                coordinates = list(axis.coords)
-                if len(coordinates) < 2:
-                    continue
-                direction = np.asarray(coordinates[-1], dtype=float) - np.asarray(coordinates[0], dtype=float)
-                length = float(np.linalg.norm(direction))
-                if length <= tolerance:
-                    continue
-                direction /= length
-                extensions = []
-                for _, removed_fp, removed_axis, removed_width in removed_data:
-                    removed_direction = np.asarray(removed_axis.coords[-1], dtype=float) - np.asarray(removed_axis.coords[0], dtype=float)
-                    removed_length = float(np.linalg.norm(removed_direction))
-                    if removed_length <= tolerance:
-                        continue
-                    removed_direction /= removed_length
-                    if abs(float(direction @ removed_direction)) >= 0.985:
-                        continue
-                    # Use the real wall footprints for attachment.  The
-                    # analytical centre-line deliberately extends beyond the
-                    # source footprint, so testing the centre-line here would
-                    # incorrectly attach unrelated nearby partitions.
-                    connection_limit = max(
-                        0.1,
-                        0.5 * (width + removed_width) + tolerance * 10.0)
-                    if wall.get('footprint').distance(removed_fp) > connection_limit:
-                        continue
-                    endpoint = min((Point(coordinates[0]), Point(coordinates[-1])),
-                                   key=lambda point: point.distance(removed_fp))
-                    if endpoint.distance(removed_fp) > connection_limit:
-                        continue
-                    nearest = removed_fp.boundary.interpolate(
-                        removed_fp.boundary.project(endpoint))
-                    away = np.asarray([endpoint.x - nearest.x, endpoint.y - nearest.y], dtype=float)
-                    away_length = float(np.linalg.norm(away))
-                    if away_length <= tolerance:
-                        probes = [direction, -direction]
-                        away = max(probes, key=lambda vector: endpoint.distance(
-                            Point(endpoint.x + vector[0] * max(width, 0.1),
-                                  endpoint.y + vector[1] * max(width, 0.1))))
-                        away_length = float(np.linalg.norm(away))
-                    away /= max(away_length, tolerance)
-                    ray = LineString([
-                        (endpoint.x, endpoint.y),
-                        (endpoint.x + away[0] * reach, endpoint.y + away[1] * reach)])
-                    clipped = ray.intersection(domain)
-                    if clipped.is_empty:
-                        continue
-                    parts = [clipped] if clipped.geom_type == 'LineString' else list(getattr(clipped, 'geoms', []))
-                    parts = [part for part in parts if part.geom_type == 'LineString' and part.length > tolerance]
-                    if parts:
-                        extensions.append(max(parts, key=lambda part: part.length))
-                if extensions:
-                    wall['_simplified_extended_axes'] = extensions
-        return retained
-
-    @staticmethod
-    def _Simplified_internal_wall_fill(members, context, spaces, domain, settings):
-        """Return wall strips that must not be left as exterior gaps.
-
-        IFC space-boundary relationships are not consistently authored.  In
-        particular, a party wall in a duplex is often reported as ``EXTERNAL``
-        for both dwelling units even though it is an interior separator of the
-        building as a whole.  The simplified model must therefore use both the
-        relationship semantics and the construction label, and close only the
-        narrow wall gaps that are already adjacent to usable spaces.  Exterior
-        walls are deliberately excluded.
-        """
-        from collections import defaultdict
-        from shapely.ops import unary_union
-
-        tolerance = settings['tolerance']
-        # Include one drafting-grid step so a wall whose faces are exactly at
-        # the nominal clearance radius is not lost to floating-point noise.
-        reach = max(settings['minimum_clear_width'] / 2.0 +
-                    settings.get('drafting_grid', tolerance), tolerance * 10.0)
-        space_ids = {r.get('source') for r in spaces}
-        relations = defaultdict(list)
-        for boundary in context.get('boundaries', []):
-            element = boundary.get('element')
-            space = boundary.get('space')
-            if element and space in space_ids:
-                relations[element].append(boundary)
-
-        fills = []
-        for wall in members:
-            if 'WALL' not in wall.get('type', ''):
-                continue
-            label = str(wall.get('name', '')).upper()
-            rels = relations.get(wall.get('source'), [])
-            explicit_internal = any(
-                str(r.get('internal_or_external', '')).lower() == 'internal'
-                for r in rels)
-            # These labels are stable construction evidence in IFC exports,
-            # while ``EXTERNAL`` space-boundary flags are not reliable for
-            # party walls between separately named dwelling units.
-            labelled_internal = any(token in label for token in (
-                'INTERIOR', 'PARTITION', 'FURRING', 'PLUMBING'))
-            party_wall = 'PARTY WALL' in label or 'DIMISING WALL' in label
-            if not (explicit_internal or labelled_internal or party_wall):
-                continue
-            footprint = wall.get('footprint')
-            if footprint is None or footprint.is_empty:
-                continue
-            # Include short bridges from each wall face to the adjacent room
-            # footprint.  Clipping to the existing rotated envelope prevents
-            # an internal wall from growing the building envelope at its free
-            # ends.
-            candidate = footprint.buffer(reach, join_style=2).intersection(
-                domain.minimum_rotated_rectangle)
-            if candidate.is_empty or candidate.area <= tolerance ** 2:
-                continue
-            nearby = sum(
-                1 for source in spaces
-                if candidate.buffer(tolerance * 10.0).intersection(
-                    source['footprint']).area > tolerance ** 2)
-            if nearby < 2 and not (explicit_internal or labelled_internal):
-                continue
-            fills.append(candidate)
-        return unary_union(fills) if fills else None
-
-    @staticmethod
-    def _Simplified_supported_gap_fill(spaces, walls, domain, settings):
-        """Close only gaps occupied by a wall between two enclosed spaces.
-
-        A global morphological closing is attractive because it removes wall
-        thicknesses, but it also fills genuine exterior setbacks.  Restrict
-        the closing additions to wall footprints that touch at least two room
-        footprints.  Exterior walls, terraces and open recesses touch only one
-        enclosed space and therefore remain part of the exterior boundary.
-        """
-        from shapely.ops import unary_union
-
-        if domain is None or domain.is_empty or not walls or len(spaces) < 2:
-            return domain
-        tolerance = settings['tolerance']
-        radius = max(settings['minimum_clear_width'] / 2.0,
-                     tolerance * 10.0)
-        reach = radius + settings.get('drafting_grid', tolerance)
-        supports = []
-        for wall in walls:
-            footprint = wall.get('footprint')
-            if footprint is None or footprint.is_empty:
-                continue
-            probe = footprint.buffer(reach, join_style=2)
-            nearby = sum(
-                probe.intersection(space['footprint']).area > tolerance ** 2
-                for space in spaces)
-            if nearby < 2:
-                continue
-            supports.append(probe)
-        if not supports:
-            return domain
-        closed = domain.buffer(radius, join_style=2).buffer(
-            -radius, join_style=2).union(domain)
-        additions = closed.difference(domain)
-        if additions.is_empty:
-            return domain
-        supported = unary_union(supports)
-        return domain.union(additions.intersection(supported)).buffer(0)
-
-    @staticmethod
-    def _Simplified_resulting_partition_lines(candidates, linework, exterior_walls,
-                                              opening_records, domain, bottom, top,
-                                              settings):
-        """Remove analytical partitions that reproduce false exterior walls.
-
-        The source-wall filter cannot see a partition created later from two
-        separate room footprints. This pass examines the resulting shared room
-        boundaries, removes qualifying segments, and continues attached
-        boundaries to the exterior before polygonization is repeated.
-        """
-        import numpy as np
-        from shapely.geometry import LineString, Point
-        from shapely.ops import unary_union
-
-        if not candidates or domain is None or domain.is_empty:
-            return linework, set(), []
-        tolerance = settings['tolerance']
-        clearance = 0.5
-
-        def line_parts(geometry):
-            if geometry is None or geometry.is_empty:
-                return []
-            if geometry.geom_type == 'LineString':
-                return [geometry]
-            if geometry.geom_type == 'MultiLineString':
-                return list(geometry.geoms)
-            if geometry.geom_type == 'GeometryCollection':
-                return [part for part in geometry.geoms if part.geom_type == 'LineString']
-            return []
-
-        def direction(line):
-            coordinates = list(line.coords)
-            if len(coordinates) < 2:
-                return None
-            vector = np.asarray(coordinates[-1], dtype=float) - np.asarray(coordinates[0], dtype=float)
-            length = float(np.linalg.norm(vector))
-            return vector / length if length > tolerance else None
-
-        # Use walls that actually define the analytical exterior.  In many
-        # IFCs the External flag is absent or false, so retain the common
-        # type/name conventions as a second source of evidence.  A wall must
-        # also lie against the occupied footprint; nearby interior walls are
-        # not eligible reference walls even when they are close to a room
-        # boundary.
-        exterior = []
-        fallback = []
-        for wall in exterior_walls or []:
-            footprint = wall.get('footprint')
-            axis_data = IFC._Analytical_redraw_axis(wall)
-            if footprint is None or footprint.is_empty or axis_data is None:
-                continue
-            axis, width = axis_data
-            contact = footprint.boundary.intersection(domain.boundary).length
-            distance = footprint.distance(domain.boundary)
-            label = str(wall.get('name', '')).upper()
-            explicit_external = bool(wall.get('external')) or any(token in label for token in
-                                  ('EXTERNAL', 'OUTER', 'FACADE', 'EW.', 'EW '))
-            item = (footprint, axis, width)
-            if explicit_external and distance <= clearance:
-                exterior.append(item)
-            if contact >= max(0.5, 0.2 * float(axis.length)) or distance <= clearance:
-                fallback.append(item)
-        if not exterior:
-            exterior = fallback
-        if not exterior:
-            return linework, set(), []
-
-        windows = []
-        for record in opening_records or []:
-            if 'WINDOW' not in str(record.get('type', '')).upper() and \
-               str(record.get('fill_type', '')).lower() != 'window':
-                continue
-            footprint = record.get('footprint')
-            if footprint is None or footprint.is_empty:
-                continue
-            windows.append((footprint, float(record.get('z0', bottom)),
-                            float(record.get('z1', top))))
-
-        removals = []
-        removed_sources = set()
-        for index, (source_a, polygon_a) in enumerate(candidates):
-            for source_b, polygon_b in candidates[index + 1:]:
-                shared = polygon_a.boundary.intersection(polygon_b.boundary)
-                for segment in line_parts(shared):
-                    if segment.length <= max(tolerance * 10.0, 1e-6):
-                        continue
-                    # A point contact at the end of a polygon edge is not a
-                    # wall.  Require a meaningful run before considering the
-                    # resulting boundary for removal.
-                    if segment.length < max(0.5, 10.0 * tolerance):
-                        continue
-                    segment_direction = direction(segment)
-                    if segment_direction is None:
-                        continue
-                    parallel_close = False
-                    for footprint, axis, width in exterior:
-                        axis_direction = direction(axis)
-                        if axis_direction is None or abs(float(segment_direction @ axis_direction)) < 0.985:
-                            continue
-                        distance = min(segment.distance(footprint), segment.distance(axis))
-                        overlap = segment.intersection(footprint.buffer(clearance)).length
-                        if distance <= clearance and overlap / segment.length >= 0.6:
-                            parallel_close = True
-                            break
-                    blocks_window = any(
-                        segment.distance(footprint) <= clearance and
-                        segment.intersection(footprint.buffer(clearance)).length / segment.length >= 0.5 and
-                        min(top, z1) - max(bottom, z0) > tolerance
-                        for footprint, z0, z1 in windows)
-                    # Require both independent signals for a resulting face:
-                    # it must reproduce a near-parallel exterior strip and
-                    # obstruct an opening.  This avoids merging legitimate
-                    # partitions that merely share a facade axis.
-                    if parallel_close and blocks_window:
-                        removals.append(segment)
-                        removed_sources.update((source_a.get('source'), source_b.get('source')))
-
-        if not removals:
-            return linework, set(), []
-
-        # Continue any non-parallel boundary that terminates at a removed
-        # segment. This preserves legitimate room partitions while the false
-        # strip is merged away.
-        extensions = []
-        reach = max(10.0, 4.0 * max(domain.bounds[2] - domain.bounds[0],
-                                   domain.bounds[3] - domain.bounds[1], 1.0))
-        all_edges = []
-        for _, polygon in candidates:
-            all_edges.extend(line_parts(polygon.boundary))
-        for removed in removals:
-            removed_direction = direction(removed)
-            if removed_direction is None:
-                continue
-            for edge in all_edges:
-                edge_direction = direction(edge)
-                if edge_direction is None or abs(float(edge_direction @ removed_direction)) >= 0.985:
-                    continue
-                if edge.distance(removed) > max(tolerance * 10.0, 1e-5):
-                    continue
-                coordinates = list(edge.coords)
-                endpoint = min((Point(coordinates[0]), Point(coordinates[-1])),
-                               key=lambda point: point.distance(removed))
-                nearest = removed.boundary.interpolate(removed.boundary.project(endpoint))
-                away = np.asarray([endpoint.x - nearest.x, endpoint.y - nearest.y], dtype=float)
-                length = float(np.linalg.norm(away))
-                if length <= tolerance:
-                    continue
-                away /= length
-                ray = LineString([(endpoint.x, endpoint.y),
-                                  (endpoint.x + away[0] * reach,
-                                   endpoint.y + away[1] * reach)])
-                clipped = ray.intersection(domain)
-                parts = line_parts(clipped)
-                if parts:
-                    extensions.append(max(parts, key=lambda part: part.length))
-
-        cleaned = unary_union(linework).difference(unary_union(removals))
-        if extensions:
-            cleaned = unary_union([cleaned] + extensions)
-        return cleaned, removed_sources, removals
-
-    @staticmethod
-    def _Simplified_cleanup_resulting_rooms(rooms, records, settings,
-                                            max_merges=None):
-        """Merge false partitions introduced by a later room redraw.
-
-        ``_Simplified_layout`` removes source-wall evidence before the first
-        polygonization.  Coarser retry grids can introduce a new shared edge
-        afterwards, however.  This pass therefore operates on the resulting
-        room polygons immediately before cell construction and merges the two
-        owning rooms across a qualifying edge.  It deliberately changes the
-        room count rather than leaving a false partition as an exterior face.
-        """
-        from collections import defaultdict
-        from shapely.geometry import mapping, shape
-        from shapely.ops import unary_union
-
-        if not rooms:
-            return rooms
-        groups = defaultdict(list)
-        for room in rooms:
-            if room.get('roof_space'):
-                continue
-            groups[(room.get('bottom'), room.get('top'), room.get('storey'))].append(room)
-        for key, members in groups.items():
-            if len(members) < 2:
-                continue
-            bottom, top, _ = key
-            walls = [record for record in records
-                     if 'WALL' in str(record.get('type', '')).upper() and
-                     min(float(record.get('z1', top)), top) > max(float(record.get('z0', bottom)), bottom)]
-            openings = [record for record in records
-                        if record.get('type') == 'IFCOPENINGELEMENT' and
-                        min(float(record.get('z1', top)), top) > max(float(record.get('z0', bottom)), bottom)]
-            active = list(members)
-            merges_done = 0
-            # A single pass can expose another qualifying edge after a merge;
-            # repeat to a bounded fixed point, never more than the number of
-            # original room boundaries.
-            for _ in range(max(1, len(members))):
-                candidates = []
-                for room in active:
-                    polygon = shape(room['footprint'])
-                    if polygon.is_empty:
-                        continue
-                    proxy = dict(room)
-                    proxy['source'] = room.get('id') or room.get('source_space_id')
-                    candidates.append((proxy, polygon))
-                if len(candidates) < 2:
-                    break
-                if max_merges is not None and merges_done >= max_merges:
-                    break
-                domain = unary_union([polygon for _, polygon in candidates]).buffer(0)
-                linework = [domain.boundary] + [polygon.boundary.intersection(domain)
-                                                for _, polygon in candidates]
-                _, _, removals = IFC._Simplified_resulting_partition_lines(
-                    candidates, linework, walls, openings, domain, bottom, top, settings)
-                if not removals:
-                    break
-                merged = False
-                for removal in sorted(removals, key=lambda segment: segment.length, reverse=True):
-                    pair = None
-                    for i, (left, left_polygon) in enumerate(candidates):
-                        for j, (right, right_polygon) in enumerate(candidates[i + 1:], i + 1):
-                            shared = left_polygon.boundary.intersection(right_polygon.boundary)
-                            if shared.is_empty or shared.distance(removal) > settings['tolerance'] * 10:
-                                continue
-                            if shared.length + settings['tolerance'] >= removal.length:
-                                pair = (i, j)
-                                break
-                        if pair is not None:
-                            break
-                    if pair is None:
-                        continue
-                    i, j = pair
-                    left_room, left_polygon = candidates[i][0], candidates[i][1]
-                    right_room, right_polygon = candidates[j][0], candidates[j][1]
-                    united = unary_union([left_polygon, right_polygon]).buffer(0)
-                    if united.is_empty or united.geom_type != 'Polygon':
-                        continue
-                    # Retain the larger identity and let it absorb the smaller
-                    # room.  This keeps dictionaries and aperture ownership
-                    # stable while eliminating the false analytical boundary.
-                    survivor = active[i] if left_polygon.area >= right_polygon.area else active[j]
-                    removed = active[j] if survivor is active[i] else active[i]
-                    survivor['footprint'] = mapping(united)
-                    active.remove(removed)
-                    merged = True
-                    merges_done += 1
-                    break
-                if not merged:
-                    break
-            for room in list(members):
-                if room not in active and room in rooms:
-                    rooms.remove(room)
-        return rooms
-
-    @staticmethod
-    def _Simplified_layout(records, context, settings, scale):
-        from collections import defaultdict
-        import numpy as np
-        import shapely
-        from shapely import set_precision
-        from shapely.geometry import mapping, LineString
-        from shapely.ops import unary_union, polygonize
-        config = IFC._Analytical_model_Config(role_overrides=settings['role_overrides'])
-        by_storey = defaultdict(list)
-        for record in records:
-            by_storey[record['storey']].append(record)
-        bands, excluded = [], []
-        for storey, members in sorted(by_storey.items()):
-            spaces, protected = [], []
-            for record in members:
-                if record['type'] != 'IFCSPACE':
-                    continue
-                role, basis = IFC._Analytical_semantics_role(record, context, config)
-                label = (record.get('name', '') + ' ' + record.get('long_name', '')).upper()
-                unusable = role in {'outdoor', 'void', 'roof', 'plenum', 'inaccessible', 'area_measurement'}
-                # Keep an enclosed shaft as its own cell when its source
-                # footprint and height satisfy the geometric occupancy rule.
-                unusable |= role == 'shaft' and not IFC._Simplified_occupiable(
-                    record['footprint'], record['z1'] - record['z0'], settings)
-                # Roof/attic spaces are handled in a separate final pass so
-                # they cannot overlap or distort the ordinary floor layout.
-                unusable |= 'ROOF' in label or 'ATTIC' in label
-                unusable |= any(word in label for word in ('INACCESSIBLE', 'CEILING VOID', 'SERVICE VOID'))
-                unusable |= record.get('name','').upper().startswith('AREA:')
-                if unusable or record['z1']-record['z0'] < settings['minimum_clear_height']:
-                    excluded.append(record['source'])
-                    if role in {'outdoor', 'void'}:
-                        protected.append(record['footprint'])
-                    continue
-                spaces.append(record)
-            # Overlapping floor/area summaries are reference envelopes, not rooms.
-            # Identify them by containment of several smaller rooms, regardless
-            # of language or IFC label. Preserve actual rooms and their identities.
-            aggregates = []
-            for parent in spaces:
-                p = parent['footprint']
-                children = [r['footprint'] for r in spaces if r is not parent
-                            and r['footprint'].area < .8*p.area
-                            and p.intersection(r['footprint']).area >= .98*r['footprint'].area]
-                if len(children) >= 2 and unary_union(children).area >= .7*p.area:
-                    aggregates.append(parent)
-            excluded.extend(r['source'] for r in aggregates)
-            spaces = [r for r in spaces if not any(r is a for a in aggregates)]
-            inferred = not any(r['type'] == 'IFCSPACE' for r in members)
-            if not spaces and not inferred:
-                continue
-            if inferred and any(r['type'] == 'IFCSPACE' for r in records):
-                # A model with explicit rooms does not establish occupancy on
-                # a roomless roof/service storey merely through walls and slabs.
-                continue
-            if inferred:
-                walls = [r for r in members if 'WALL' in r['type']]
-                declared = context.get('storeys', {}).get(storey, {}).get('elevation')
-                enclosing = [r for r in walls if r['z1']-r['z0'] >= settings['minimum_clear_height']
-                             and (declared is None or abs(r['z0']-declared) <= .8)]
-                if enclosing:
-                    walls = enclosing
-                slabs = [r for r in members if r['type'].startswith('IFCSLAB') and r.get('predefined_type') != 'ROOF']
-                if declared is not None and slabs:
-                    slabs = [r for r in slabs if min(abs(r['z0']-declared),abs(r['z1']-declared)) <= .35]
-                    if not slabs:
-                        continue
-                if not walls and not slabs:
-                    continue
-                if not slabs:
-                    # Walls/parapets alone do not establish an occupied roof floor.
-                    continue
-                refs = slabs or walls
-                domain = unary_union([r['footprint'] for r in refs])
-                if walls:
-                    enclosure = unary_union([r['footprint'] for r in walls]).convex_hull
-                    domain = domain.intersection(enclosure.buffer(.25, join_style=2)) if slabs else enclosure
-                else:
-                    # A slab alone provides no evidence of an enclosed occupiable floor.
-                    continue
-                domain = domain.buffer(.1, join_style=2).buffer(-.1, join_style=2)
-                components = IFC._Analytical_evidence_polygons(domain)
-                if not components:
-                    continue
-                # Detached paving/landscape fragments are not joined by a hull.
-                domain = max(components, key=lambda p:p.area)
-                bottom = float(np.median([r['z0'] for r in walls or slabs]))
-                top = float(np.median([r['z1'] for r in walls])) if walls else bottom + 3.0
-                lines = [domain.boundary]
-                for wall in walls:
-                    axis = IFC._Analytical_redraw_axis(wall)
-                    if axis:
-                        lines.append(axis[0].intersection(domain))
-                pieces = list(polygonize(unary_union(lines)))
-                for i, p in enumerate(pieces):
-                    if domain.covers(p.representative_point()) and IFC._Simplified_occupiable(p, top-bottom, settings):
-                        spaces.append(dict(source=f'inferred-{storey}-{i}', name=f'Inferred space {i+1}',
-                                           footprint=p, z0=bottom, z1=top))
-            if not spaces:
-                continue
-            bottom = float(np.median([r['z0'] for r in spaces]))
-            top = float(np.median([r['z1'] for r in spaces]))
-            bands.append(dict(storey=storey, bottom=bottom, top=top, spaces=spaces, protected=protected,
-                              inferred=inferred, inferred_domain=domain if inferred else None,
-                              walls=[r for r in members if 'WALL' in r['type']],
-                              opening_records=[r for r in members
-                                               if r.get('type') == 'IFCOPENINGELEMENT']))
-        bands.sort(key=lambda b: (b['bottom'], b['storey']))
-        rooms = []
-        grid = settings['drafting_grid'] * scale
-        for index, band in enumerate(bands):
-            bottom, top = band['bottom'], band['top']
-            if index + 1 < len(bands):
-                # One common floor plane; accept height changes to eliminate gaps.
-                top = bands[index + 1]['bottom']
-            if top-bottom < settings['minimum_clear_height']:
-                excluded.extend(r['source'] for r in band['spaces'])
-                continue
-            references = []
-            for source in sorted(band['spaces'], key=lambda r: r['source']):
-                p = set_precision(source['footprint'].simplify(settings['simplification']*scale, preserve_topology=True), grid)
-                if not p.is_empty:
-                    references.append((source, p))
-                else:
-                    excluded.append(source['source'])
-            if not references:
-                continue
-            # Preserve the pre-cleanup interior domain. Thin extensions belong
-            # to this domain and must be reassigned, never eroded or deleted.
-            radius = settings['minimum_clear_width']/2
-            domain = unary_union([p for _,p in references])
-            if band['inferred_domain'] is not None:
-                domain = band['inferred_domain']
-            if band['protected']:
-                domain = domain.difference(unary_union(band['protected']))
-            # Remove duplicate interior wall faces before they can add
-            # partitions, gap fills, or artificial exterior strips.
-            analytical_walls = IFC._Simplified_filter_partition_walls(
-                band['walls'], context, band['spaces'], domain, settings,
-                opening_records=band.get('opening_records'))
-            # Remove only wall-supported internal gaps.  Closing the complete
-            # footprint here erases genuine exterior setbacks and recessed
-            # facades that are not occupiable spaces.
-            domain = IFC._Simplified_supported_gap_fill(
-                band['spaces'], analytical_walls, domain, settings)
-            # Close narrow gaps occupied by original internal partitions.  A
-            # wall must become a shared analytical boundary or be absorbed by
-            # a neighbouring room, never an exterior face of the complex.
-            internal_wall_fill = IFC._Simplified_internal_wall_fill(
-                analytical_walls, context, band['spaces'], domain, settings)
-            if internal_wall_fill is not None and not internal_wall_fill.is_empty:
-                domain = domain.union(internal_wall_fill)
-                domain = domain.buffer(0)
-            domain = set_precision(domain, grid)
-            lines = [domain.boundary] + [p.boundary.intersection(domain) for _,p in references]
-            extension_lines = []
-            for wall in analytical_walls:
-                axis = IFC._Analytical_redraw_axis(wall)
-                if axis and wall['footprint'].area >= .85*wall['footprint'].minimum_rotated_rectangle.area:
-                    # A straight wall is an analytical centreline, not a space.
-                    lines.append(set_precision(axis[0].intersection(domain),grid))
-                    for extension in wall.get('_simplified_extended_axes', []):
-                        if extension is not None and not extension.is_empty:
-                            extension_lines.append(set_precision(extension.intersection(domain), grid))
-
-            def candidates_from_lines(linework):
-                geometry = unary_union(linework) if isinstance(linework, (list, tuple)) else linework
-                atoms = [p for p in polygonize(geometry)
-                         if domain.covers(p.representative_point())]
-                candidates = []
-                for atom in atoms:
-                    overlaps = [atom.intersection(p).area for _,p in references]
-                    if max(overlaps,default=0) > settings['tolerance']**2:
-                        owner = max(range(len(references)),key=lambda i:(round(overlaps[i]/atom.area,6),-references[i][1].area))
-                    else:
-                        owner = min(range(len(references)),key=lambda i:(atom.representative_point().distance(references[i][1]),-atom.boundary.intersection(references[i][1].boundary).length,i))
-                    candidates.append([references[owner][0],atom])
-                return sorted(IFC._Simplified_convex_reassign(candidates,top-bottom,settings),key=lambda item:(item[0]['source'],item[1].bounds))
-
-            # Add extensions one at a time.  If an extension would absorb a
-            # room that survived the ordinary partitioning, reject that
-            # extension rather than changing room count to force the rule.
-            candidates = candidates_from_lines(lines)
-            base_retained = {source['source'] for source,_ in candidates}
-            selected_extensions = []
-            for extension in extension_lines:
-                trial = candidates_from_lines(lines + selected_extensions + [extension])
-                trial_retained = {source['source'] for source,_ in trial}
-                if base_retained.issubset(trial_retained):
-                    selected_extensions.append(extension)
-                    candidates = trial
-            if selected_extensions:
-                candidates = candidates_from_lines(lines + selected_extensions)
-
-            # A partition can be created by the room footprints themselves,
-            # even when its IFC wall was rejected above.  Inspect those
-            # resulting shared boundaries before accepting the layout.  If a
-            # boundary is a near-parallel strip beside the analytical exterior
-            # or blocks an exterior opening, remove that boundary and let the
-            # surviving room absorb the resulting area.  The retained-source
-            # guard prevents this cleanup from consuming unrelated rooms.
-            resulting_linework, resulting_removed_sources, resulting_removals = \
-                IFC._Simplified_resulting_partition_lines(
-                    candidates, lines + selected_extensions, band['walls'],
-                    band.get('opening_records'), domain, bottom, top, settings)
-            if resulting_removals:
-                # Apply the cleanup conservatively, one resulting boundary at
-                # a time.  A whole band can contain many near-envelope edges;
-                # removing all of them at once would merge unrelated rooms.
-                # One genuine false partition is enough to close the defect,
-                # while the guard preserves the rest of the room identities.
-                opening_footprints = [r.get('footprint') for r in band.get('opening_records', [])
-                                      if r.get('footprint') is not None]
-                def removal_priority(segment):
-                    window_overlap = max((segment.intersection(fp.buffer(.5)).length /
-                                          max(segment.length, 1e-9)
-                                          for fp in opening_footprints), default=0.0)
-                    return (window_overlap, segment.length)
-                accepted_linework = unary_union(lines + selected_extensions)
-                accepted_candidates = candidates
-                max_loss = max(1, min(3, len(base_retained) // 20))
-                for removal in sorted(resulting_removals, key=removal_priority, reverse=True):
-                    trial_linework = accepted_linework.difference(removal)
-                    trial_candidates = candidates_from_lines(trial_linework)
-                    trial_retained = {source['source'] for source, _ in trial_candidates}
-                    lost = base_retained - trial_retained
-                    geometrically_clean = all(
-                        polygon.area > settings['tolerance'] ** 2 and
-                        polygon.minimum_clearance >= max(settings['drafting_grid'], 0.05)
-                        for _, polygon in trial_candidates)
-                    if len(lost) <= max_loss and geometrically_clean:
-                        accepted_linework = trial_linework
-                        accepted_candidates = trial_candidates
-                        if len(lost) >= max_loss:
-                            break
-                candidates = accepted_candidates
-            coverage = unary_union([p for _,p in candidates])
-            if domain.symmetric_difference(coverage).area > max(settings['tolerance']**2,domain.area*1e-8):
-                raise ValueError('Fragment reassignment changed the interior/exterior boundary')
-            retained = {source['source'] for source,_ in candidates}
-            excluded.extend(source['source'] for source,_ in references if source['source'] not in retained)
-            polygons = [p for _,p in candidates]
-            for (source, _), p in zip(candidates, polygons):
-                rooms.append(dict(id=f'simplified-{len(rooms)}', name=source.get('name') or source['source'],
-                                  source_space_id=source['source'], storey=band['storey'],
-                                  footprint=mapping(p), bottom=bottom, top=top,
-                                  inferred=band['inferred']))
-        if not rooms:
-            raise ValueError('No human-occupiable spaces within the building/storey hierarchy')
-        rooms = IFC._Simplified_vertical_coverage(rooms, records, context, settings)
-        rooms = IFC._Simplified_axis_regularize(rooms, settings)
-        return rooms, excluded
-
-    @staticmethod
-    def _Simplified_roof_layout(records, context, settings, base_rooms):
-        """Build explicit roof/attic spaces after the ordinary floors.
-
-        Roof-labelled ``IfcSpace`` records are deliberately kept out of the
-        ordinary floor pass.  They are redrawn as a final layer, clipped to
-        the highest occupied footprint when they have a supporting floor, and
-        vertically started at the top of the ordinary model.  This prevents a
-        roof space from becoming a second, overlapping cell around the top
-        storey while retaining an attic that can accommodate a person.
-        """
-        from shapely.geometry import shape, mapping, Polygon
-        from shapely.ops import unary_union
-        from shapely import set_precision
-        config = IFC._Analytical_model_Config(role_overrides=settings['role_overrides'])
-        candidates = []
-        for record in records:
-            if record.get('type') != 'IFCSPACE':
-                continue
-            role, _ = IFC._Analytical_semantics_role(record, context, config)
-            label = (record.get('name', '') + ' ' + record.get('long_name', '')).upper()
-            if role != 'roof' and 'ROOF' not in label and 'ATTIC' not in label:
-                continue
-            # Mechanical plenums, shafts, voids and explicitly inaccessible
-            # areas remain excluded even when they are located in a roof zone.
-            if role in {'plenum', 'shaft', 'void', 'inaccessible', 'area_measurement'}:
-                continue
-            if any(word in label for word in ('INACCESSIBLE', 'CEILING VOID', 'SERVICE VOID')):
-                continue
-            height = record['z1'] - record['z0']
-            if height < settings['minimum_clear_height']:
-                continue
-            polygon = shape(record['footprint']).simplify(
-                settings['simplification'], preserve_topology=True)
-            if polygon.is_empty:
-                continue
-            candidates.append((record, polygon))
-        if not candidates or not base_rooms:
-            return []
-
-        # Use the uppermost ordinary room as the support plane.  A roof cell
-        # that starts below it is trimmed vertically rather than intersecting
-        # the upper-floor cells.  This is deliberately global: it keeps one
-        # clean horizontal interface for a storey roof even when the source
-        # roof has a slightly irregular z range.
-        support_top = max(float(room['top']) for room in base_rooms)
-        support = unary_union([shape(room['footprint']) for room in base_rooms
-                               if room['top'] >= support_top - settings['tolerance']])
-        output = []
-        grid = settings['drafting_grid']
-        for record, polygon in candidates:
-            overlap = polygon.intersection(support)
-            if not overlap.is_empty and overlap.area > settings['tolerance']**2:
-                # Preserve the roof footprint where possible, but remove
-                # unsupported overhangs so the new cell meets the complex.
-                polygon = overlap
-            # The source roof often starts a few centimetres above the last
-            # floor because of modelling tolerances or a finish layer.  Start
-            # it exactly at the simplified support plane so the resulting
-            # cell shares a real horizontal face with the complex.
-            bottom = support_top
-            top = float(record['z1'])
-            if top - bottom < settings['minimum_clear_height']:
-                continue
-            polygon = set_precision(polygon, grid)
-            if polygon.is_empty:
-                continue
-            cleaned = IFC._Simplified_convex_reassign(
-                [[record, polygon]], top-bottom, settings)
-            for index, (source, piece) in enumerate(cleaned):
-                if not IFC._Simplified_occupiable(piece, top-bottom, settings):
-                    continue
-                output.append(dict(
-                    id=f"simplified-roof-{len(output)}",
-                    name=source.get('name') or source.get('source'),
-                    source_space_id=source['source'], storey=source.get('storey'),
-                    footprint=mapping(piece), bottom=bottom, top=top,
-                    inferred=False, roof_space=True))
-        return output
 
     @staticmethod
     def _Simplified_roof_envelope(records, rooms, settings):
@@ -5905,627 +7291,6 @@ class IFC:
         return openings, fill_types
 
     @staticmethod
-    def _Analytical_offset_aperture_face(face, offset, tolerance):
-        """Offset a projected aperture toward its host-face interior."""
-        from topologicpy.Face import Face
-        from topologicpy.Topology import Topology
-        result = Face.ByOffset(face, offset=offset, smooth=False,
-                               tolerance=tolerance, silent=True)
-        if Topology.IsInstance(result, 'Face'):
-            return [result]
-        if Topology.IsInstance(result, 'Cluster'):
-            return [f for f in Topology.Faces(result) if Topology.IsInstance(f, 'Face')]
-        return []
-
-    @staticmethod
-    def _Simplified_convex_reassign(candidates, height, settings):
-        """Preserve usable concave rooms; reassign narrow pieces along source axes."""
-        import shapely
-        from shapely.ops import unary_union
-        from collections import defaultdict
-        tolerance = settings['tolerance']
-        radius = max(0., settings['minimum_clear_width']/2-tolerance)
-        groups = defaultdict(list)
-        sources = {}
-        for source,p in candidates:
-            groups[source.get('source',source.get('id'))].append(p)
-            sources[source.get('source',source.get('id'))] = source
-        def source_key(source):
-            return source.get('source', source.get('id'))
-        pieces=[]
-        for identity,polygons in groups.items():
-            for polygon in IFC._Analytical_evidence_polygons(unary_union(polygons)):
-                # Concavity does not imply an unusable room. In particular,
-                # triangulating an L-shaped room can transfer one triangle to
-                # its neighbour and invent a diagonal partition.
-                if IFC._Simplified_occupiable(polygon, height, settings):
-                    pieces.append([sources[identity], polygon])
-                    continue
-                from math import atan2, degrees
-                from shapely.affinity import rotate
-                from shapely.geometry import box
-                coords = list(polygon.exterior.coords)
-                a, b = max(zip(coords, coords[1:]),
-                           key=lambda edge: (edge[1][0]-edge[0][0])**2 +
-                                            (edge[1][1]-edge[0][1])**2)
-                angle = degrees(atan2(b[1]-a[1], b[0]-a[0]))
-                aligned = rotate(polygon, -angle, origin=(0, 0))
-                levels = sorted({y for ring in [aligned.exterior, *aligned.interiors]
-                                 for x, y in ring.coords})
-                columns = sorted({x for ring in [aligned.exterior, *aligned.interiors]
-                                  for x, y in ring.coords})
-                triangles = []
-                for low, high in zip(levels, levels[1:]):
-                    for left, right in zip(columns, columns[1:]):
-                        strip = aligned.intersection(box(left, low, right, high))
-                        triangles.extend(rotate(part, angle, origin=(0, 0))
-                                         for part in IFC._Analytical_evidence_polygons(strip))
-                # Merge adjacent strips where their union remains convex.
-                # New cuts follow a source boundary axis, never a triangulation
-                # diagonal. Existing oblique source edges remain untouched.
-                changed=True
-                while changed:
-                    changed=False
-                    for i,a in enumerate(triangles):
-                        for j in range(i+1,len(triangles)):
-                            b=triangles[j]
-                            if a.boundary.intersection(b.boundary).length <= tolerance:continue
-                            merged=a.union(b)
-                            if merged.geom_type=='Polygon' and merged.convex_hull.area-merged.area <= tolerance**2:
-                                triangles[i]=merged;triangles.pop(j);changed=True;break
-                        if changed:break
-                pieces.extend([sources[identity],p] for p in triangles)
-        before=unary_union([p for _,p in pieces])
-        microscopic_debris = []
-        def usable(p):
-            return IFC._Simplified_occupiable(p,height,settings)
-        # A room's main convex regions remain. Only its narrow appendages move.
-        while True:
-            bad=sorted([item for item in pieces if not usable(item[1])],key=lambda x:x[1].area)
-            if not bad:break
-            progressed=False
-            for item in bad:
-                # A long narrow fragment can run past several rooms. Split it
-                # at existing neighbour wall endpoints before choosing its owner;
-                # otherwise one slightly longer total contact claims the whole strip.
-                x0, y0, x1, y1 = item[1].bounds
-                dx, dy = x1-x0, y1-y0
-                short, long = min(dx, dy), max(dx, dy)
-                if (short < settings['minimum_clear_width'] and
-                        long > max(3 * short, settings['minimum_clear_width'])):
-                    vertical = dy > dx
-                    low, high = (y0, y1) if vertical else (x0, x1)
-                    levels = set()
-                    for other in pieces:
-                        if other is item:
-                            continue
-                        contact = item[1].boundary.intersection(other[1].boundary)
-                        if contact.length <= tolerance:
-                            continue
-                        levels.update(point[1 if vertical else 0]
-                                      for line in shapely.get_parts(contact)
-                                      if line.geom_type == 'LineString'
-                                      for point in (line.coords[0], line.coords[-1]))
-                    cuts = sorted(level for level in levels
-                                  if low + short / 2 < level < high - short / 2)
-                    cuts = [level for i, level in enumerate(cuts)
-                            if i == 0 or level - cuts[i-1] > tolerance]
-                    if 0 < len(cuts) <= 30:
-                        from shapely.geometry import box
-                        fragments = []
-                        for start, end in zip([low, *cuts], [*cuts, high]):
-                            region = (box(x0-1, start, x1+1, end) if vertical else
-                                      box(start, y0-1, end, y1+1))
-                            fragments.extend(IFC._Analytical_evidence_polygons(
-                                item[1].intersection(region)))
-                        if (len(fragments) > 1 and
-                                abs(sum(p.area for p in fragments)-item[1].area)
-                                <= max(tolerance**2, item[1].area*1e-8)):
-                            pieces.remove(item)
-                            pieces.extend([item[0], p] for p in fragments)
-                            progressed = True
-                            break
-                choices=[]
-                for other in pieces:
-                    if other is item:continue
-                    shared=item[1].boundary.intersection(other[1].boundary).length
-                    if shared<=tolerance:continue
-                    merged=item[1].union(other[1])
-                    if merged.geom_type!='Polygon':continue
-                    # Among occupiable merges, prefer the longest shared
-                    # wall; the source identity breaks equal-length ties.
-                    same_source = source_key(item[0]) == source_key(other[0])
-                    choices.append((usable(merged), shared, same_source,
-                                    usable(other[1]), other[1].area, other, merged))
-                if choices:
-                    *_,target,merged=max(choices,key=lambda c:c[:5])
-                    target[1]=merged;pieces.remove(item);progressed=True;break
-            if not progressed:
-                # Point contacts cannot support a room merge. Remove only a
-                # microscopic orphan adjacent to substantial retained space.
-                # This avoids inventing a bridge or an unsupported partition.
-                debris = next((item for item in bad
-                               if item[1].area < .1 and
-                               any(other is not item and other[1].area >= .1 and
-                                   item[1].distance(other[1]) <= .05
-                                   for other in pieces)), None)
-                if debris is None:
-                    # A larger isolated piece has no evidenced merge. Retain
-                    # it as an independent room fragment rather than fail.
-                    break
-                microscopic_debris.append(debris[1])
-                pieces.remove(debris)
-        groups=defaultdict(list)
-        for source,p in pieces:groups[source.get('source',source.get('id'))].append(p)
-        result=[]
-        for identity,polygons in groups.items():
-            for p in IFC._Analytical_evidence_polygons(unary_union(polygons)):
-                result.append([sources[identity],p.simplify(0)])
-        after=unary_union([p for _,p in result])
-        unexplained = before.symmetric_difference(after)
-        if microscopic_debris:
-            unexplained = unexplained.difference(unary_union(microscopic_debris))
-        if unexplained.area > max(tolerance**2,before.area*1e-8):
-            raise ValueError('Convex fragment cleanup lost interior coverage')
-        return result
-
-    @staticmethod
-    def _Simplified_vertical_coverage(rooms, records, context, settings):
-        """Close unsupported vertical shafts between adjacent occupied bands.
-
-        A frequent IFC authoring pattern is a lower-storey ``IfcSpace`` whose
-        geometry spans the next floor while the upper-storey spaces are drawn
-        around it.  Trimming every room to a common storey prism then exposes
-        the lower room's ceiling as an open shaft.  Where the source contains
-        no explicit void/outdoor space, assign that missing footprint to the
-        nearest upper room instead.
-        """
-        from collections import defaultdict
-        from shapely.geometry import Polygon, shape, mapping
-        from shapely.ops import unary_union
-
-        tolerance = settings['tolerance']
-        config = IFC._Analytical_model_Config(
-            role_overrides=settings['role_overrides'])
-        by_band = defaultdict(list)
-        for room in rooms:
-            if room.get('roof_space'):
-                continue
-            by_band[(round(float(room['bottom']), 6),
-                     round(float(room['top']), 6))].append(room)
-        bands = sorted(by_band, key=lambda key: (key[0], key[1]))
-        for lower_key, upper_key in zip(bands, bands[1:]):
-            lower_top = lower_key[1]
-            upper_bottom = upper_key[0]
-            if abs(lower_top - upper_bottom) > max(tolerance, .01):
-                continue
-            lower = by_band[lower_key]
-            upper = by_band[upper_key]
-            lower_domain = unary_union([shape(r['footprint']) for r in lower])
-            upper_domain = unary_union([shape(r['footprint']) for r in upper])
-            missing = lower_domain.difference(upper_domain)
-            if missing.is_empty or missing.area <= tolerance ** 2:
-                continue
-            # Only fill a gap supported by a source space that genuinely spans
-            # the interface. Explicit void/outdoor/service spaces remain open.
-            spanning = []
-            spanning_sources = []
-            protected_voids = []
-            for source in records:
-                if source.get('type') != 'IFCSPACE':
-                    continue
-                # A roof/attic record many metres above this interface must
-                # not preserve a pinhole in the floor below it.  Protect only
-                # an explicit void whose vertical span actually crosses the
-                # interface being repaired.
-                if source.get('z1', 0) <= upper_bottom - .05 or source.get('z0', 0) >= upper_bottom + .05:
-                    continue
-                role, _ = IFC._Analytical_semantics_role(source, context, config)
-                label = (str(source.get('name', '')) + ' ' +
-                         str(source.get('long_name', ''))).upper()
-                if label.startswith('AREA:'):
-                    continue
-                explicitly_open = role in {'outdoor', 'void', 'roof', 'plenum',
-                                           'shaft', 'inaccessible', 'area_measurement'}
-                if explicitly_open or any(word in label for word in
-                                          ('VOID', 'SHAFT', 'INACCESSIBLE',
-                                           'CEILING VOID')):
-                    if source.get('footprint') is not None:
-                        protected_voids.append(source['footprint'])
-                    continue
-                if source.get('z1', 0) <= upper_bottom + .05:
-                    continue
-                part = missing.intersection(source['footprint'])
-                if not part.is_empty and part.area > tolerance ** 2:
-                    if (source['z0'] < upper_bottom - .05 and
-                            not label.startswith('AREA:')):
-                        spanning_sources.append((source, part))
-                    else:
-                        spanning.append(part)
-            # Keep a lower-storey IFC space that spans this interface as its
-            # own upper-band cell. Never transfer its entire footprint to an
-            # unrelated upstairs room merely because that room has a long edge.
-            claimed = []
-            for source, part in sorted(spanning_sources,
-                                       key=lambda entry: entry[1].area):
-                unclaimed = part.difference(unary_union(claimed)) if claimed else part
-                for piece in IFC._Analytical_evidence_polygons(unclaimed):
-                    if piece.area < .1 or not IFC._Simplified_occupiable(
-                            piece, upper_key[1]-upper_key[0], settings):
-                        spanning.append(piece)
-                        continue
-                    room = dict(id=f'simplified-span-{len(rooms)}',
-                                name=source.get('name') or source['source'],
-                                source_space_id=source['source'],
-                                storey=upper[0]['storey'],
-                                footprint=mapping(piece),
-                                bottom=upper_key[0], top=upper_key[1],
-                                inferred=False, spanning_source=True)
-                    rooms.append(room)
-                    upper.append(room)
-                    claimed.append(piece)
-            # The lower storey may extend well beyond the upper storey.
-            # That is not evidence of upper-floor rooms. Close only small
-            # interior pinholes without explicit spanning-space support.
-            protected = unary_union(protected_voids) if protected_voids else None
-            fallback = missing if protected is None else missing.difference(protected)
-            if claimed:
-                fallback = fallback.difference(unary_union(claimed))
-            for small_gap in IFC._Analytical_evidence_polygons(fallback):
-                if tolerance ** 2 < small_gap.area < .1:
-                    spanning.append(small_gap)
-            if not spanning:
-                continue
-            fill = unary_union(spanning)
-            for piece in IFC._Analytical_evidence_polygons(fill):
-                choices = []
-                for target in upper:
-                    target_shape = shape(target['footprint'])
-                    shared = target_shape.boundary.intersection(piece.boundary).length
-                    overlap = target_shape.intersection(piece).area
-                    distance = target_shape.distance(piece)
-                    choices.append((shared > tolerance, shared, overlap,
-                                    -distance, -target_shape.area, target, target_shape))
-                if not choices:
-                    continue
-                *_, target, target_shape = max(choices, key=lambda item: item[:5])
-                merged = target_shape.union(piece).buffer(0)
-                # Small rings here are numerical remnants of overlapping IFC
-                # space footprints, not intended shafts. Preserve only a
-                # genuinely large explicit void.
-                cleaned_parts = []
-                for polygon in IFC._Analytical_evidence_polygons(merged):
-                    holes = [list(ring.coords) for ring in polygon.interiors
-                             if Polygon(ring).area >= .1]
-                    cleaned_parts.append(Polygon(polygon.exterior.coords, holes))
-                merged = unary_union(cleaned_parts) if cleaned_parts else merged
-                target['footprint'] = mapping(merged)
-
-        # A second closure pass catches numerical pinholes left where several
-        # independently authored upper-space footprints meet.  These strips
-        # are not meaningful shafts.  Only an explicitly authored void is
-        # protected; every other residual is assigned to its nearest upper
-        # neighbour so a lower room can never acquire an exterior ceiling.
-        for lower_key, upper_key in zip(bands, bands[1:]):
-            if abs(lower_key[1] - upper_key[0]) > max(tolerance, .01):
-                continue
-            lower = by_band[lower_key]
-            upper = by_band[upper_key]
-            residual = unary_union([shape(r['footprint']) for r in lower]).difference(
-                unary_union([shape(r['footprint']) for r in upper]))
-            if residual.is_empty or residual.area <= tolerance ** 2:
-                continue
-            protected_voids = []
-            for source in records:
-                if source.get('type') != 'IFCSPACE':
-                    continue
-                if source.get('z1', 0) <= upper_key[0] - .05 or source.get('z0', 0) >= upper_key[0] + .05:
-                    continue
-                role, _ = IFC._Analytical_semantics_role(source, context, config)
-                label = (str(source.get('name', '')) + ' ' +
-                         str(source.get('long_name', ''))).upper()
-                if role in {'outdoor', 'void', 'roof', 'plenum', 'shaft',
-                            'inaccessible', 'area_measurement'} or any(
-                                word in label for word in
-                                ('VOID', 'SHAFT', 'INACCESSIBLE', 'CEILING VOID')):
-                    if source.get('footprint') is not None:
-                        protected_voids.append(source['footprint'])
-            if protected_voids:
-                residual = residual.difference(unary_union(protected_voids))
-            if residual.is_empty or residual.area <= tolerance ** 2:
-                continue
-            for piece in IFC._Analytical_evidence_polygons(residual):
-                # This pass repairs numerical pinholes, not missing upper
-                # storeys or atria spanning substantial floor area.
-                if piece.area >= .1:
-                    continue
-                target = max(upper, key=lambda r: (
-                    shape(r['footprint']).boundary.intersection(piece.boundary).length > tolerance,
-                    shape(r['footprint']).boundary.intersection(piece.boundary).length,
-                    -shape(r['footprint']).distance(piece),
-                    shape(r['footprint']).area))
-                target['footprint'] = mapping(
-                    shape(target['footprint']).union(piece).buffer(0))
-        return rooms
-
-    @staticmethod
-    def _Simplified_axis_regularize(rooms, settings):
-        """Replace oblique internal cuts with a small, building-axis grid.
-
-        IFC room footprints frequently contain a diagonal remnant of a wall
-        junction.  Keeping that edge creates a diagonal analytical partition,
-        and it is especially undesirable when the same remnant is exposed at
-        several storeys.  This pass keeps the union of each floor band fixed,
-        but partitions it with vertical and horizontal lines in the dominant
-        building orientation.  The resulting boundaries are therefore either
-        axis aligned or a short stair-step approximation of the source edge.
-        """
-        import math
-        from collections import defaultdict
-        from shapely.affinity import rotate
-        from shapely.geometry import LineString, mapping, shape
-        from shapely.ops import polygonize, unary_union
-
-        if not rooms:
-            return rooms
-        tolerance = settings.get('tolerance', 1e-5)
-        grid = max(float(settings.get('drafting_grid', .01)), tolerance * 10.0)
-
-        # Estimate the principal orientation from all room edges.  Angles are
-        # reduced modulo 90 degrees so the two orthogonal axes share one vote.
-        votes = defaultdict(float)
-        diagonal = 0.0
-        total = 0.0
-        for room in rooms:
-            if room.get('roof_space'):
-                continue
-            polygon = shape(room['footprint'])
-            for part in IFC._Analytical_evidence_polygons(polygon):
-                rings = [part.exterior, *part.interiors]
-                for ring in rings:
-                    points = list(ring.coords)
-                    for a, b in zip(points, points[1:]):
-                        dx, dy = b[0] - a[0], b[1] - a[1]
-                        length = math.hypot(dx, dy)
-                        if length <= tolerance:
-                            continue
-                        total += length
-                        angle = math.degrees(math.atan2(dy, dx)) % 90.0
-                        votes[round(angle) % 90] += length
-                        if abs(dx) > tolerance and abs(dy) > tolerance:
-                            diagonal += length
-        if not votes or total <= tolerance or diagonal / total < .03:
-            return rooms
-        angle = float(max(votes, key=votes.get))
-        # A nearly axis-aligned model needs no rotation.  Keeping this explicit
-        # avoids introducing floating point noise into an otherwise clean plan.
-        if abs(angle) < .25 or abs(angle - 90.0) < .25:
-            angle = 0.0
-
-        bands = defaultdict(list)
-        for room in rooms:
-            if room.get('roof_space'):
-                continue
-            bands[(room['bottom'], room['top'], room.get('storey'))].append(room)
-
-        for _, members in sorted(bands.items(), key=lambda item: item[0]):
-            original = [shape(room['footprint']) for room in members]
-            domain = unary_union(original)
-            if domain.is_empty or domain.area <= tolerance ** 2:
-                continue
-            rotated = [rotate(p, -angle, origin=(0, 0)) for p in original]
-            rotated_domain = rotate(domain, -angle, origin=(0, 0))
-            minx, miny, maxx, maxy = rotated_domain.bounds
-            # Coordinates are taken from the source vertices, rather than a
-            # dense raster.  This keeps the stair-step simple and prevents a
-            # performance regression on large IFC files.
-            xs, ys = set(), set()
-            for polygon in rotated:
-                for part in IFC._Analytical_evidence_polygons(polygon):
-                    rings = [part.exterior, *part.interiors]
-                    for ring in rings:
-                        for x, y in ring.coords:
-                            xs.add(round(x / grid) * grid)
-                            ys.add(round(y / grid) * grid)
-            xs = sorted(x for x in xs if minx + tolerance < x < maxx - tolerance)
-            ys = sorted(y for y in ys if miny + tolerance < y < maxy - tolerance)
-            if not xs or not ys or len(xs) * len(ys) > 2500:
-                continue
-            extent = max(maxx - minx, maxy - miny, 1.0) + 2.0 * grid
-            linework = [rotated_domain.boundary]
-            for x in xs:
-                linework.append(LineString([(x, miny - extent), (x, maxy + extent)]))
-            for y in ys:
-                linework.append(LineString([(minx - extent, y), (maxx + extent, y)]))
-            atoms = [p for p in polygonize(unary_union(linework))
-                     if rotated_domain.covers(p.representative_point()) and
-                     p.intersection(rotated_domain).area > tolerance ** 2]
-            if not atoms:
-                continue
-            assigned = defaultdict(list)
-            for atom in atoms:
-                overlaps = [atom.intersection(p).area for p in rotated]
-                owner = max(range(len(rotated)), key=lambda i: overlaps[i])
-                if overlaps[owner] <= tolerance ** 2:
-                    continue
-                assigned[owner].append(atom)
-            if len(assigned) != len(members):
-                # Never discard a usable source room merely to regularise a
-                # boundary.  The caller retains the original band in this case.
-                continue
-            rebuilt = []
-            for index, room in enumerate(members):
-                polygon = unary_union(assigned[index])
-                polygon = rotate(polygon, angle, origin=(0, 0)).buffer(0)
-                if polygon.is_empty or polygon.area <= tolerance ** 2:
-                    rebuilt = []
-                    break
-                rebuilt.append((room, polygon))
-            if not rebuilt:
-                continue
-            rebuilt_domain = unary_union([p for _, p in rebuilt])
-            if rebuilt_domain.symmetric_difference(domain).area > max(
-                    tolerance ** 2, domain.area * 1e-7):
-                continue
-            for room, polygon in rebuilt:
-                room['footprint'] = mapping(polygon)
-        return rooms
-
-    @staticmethod
-    def _Simplified_grid_partition(rooms, settings, grid, bridge_gaps=False):
-        """Redraw all floors on one building-oriented grid without losing room labels."""
-        import math
-        import numpy as np
-        import shapely
-        from shapely.errors import GEOSException
-        from collections import defaultdict
-        from shapely.geometry import shape, mapping
-        from shapely.affinity import rotate
-        from shapely.ops import unary_union
-        votes = defaultdict(float)
-        for room in rooms:
-            for p in IFC._Analytical_evidence_polygons(shape(room['footprint'])):
-                points = list(p.exterior.coords)
-                for a,b in zip(points,points[1:]):
-                    angle = math.degrees(math.atan2(b[1]-a[1], b[0]-a[0])) % 90
-                    votes[round(angle) % 90] += math.dist(a,b)
-        angle = max(votes, key=votes.get) if votes else 0
-        bands = defaultdict(list)
-        for room in rooms:
-            bands[room['bottom'],room['top'],room['storey']].append(room)
-        output = []
-        for (bottom,top,storey), members in sorted(bands.items()):
-            polygons = [rotate(shape(r['footprint']), -angle, origin=(0,0)) for r in members]
-            original_domain=unary_union(polygons)
-            bounds = original_domain.bounds
-            xs = np.arange(math.floor(bounds[0]/grid), math.ceil(bounds[2]/grid))*grid
-            ys = np.arange(math.floor(bounds[1]/grid), math.ceil(bounds[3]/grid))*grid
-            xx,yy = np.meshgrid(xs,ys)
-            xx,yy = xx.ravel(), yy.ravel()
-            labels = np.full(len(xx), -1, dtype=int)
-            for index in sorted(range(len(members)), key=lambda i: (polygons[i].area,members[i]['id'])):
-                inside = shapely.intersects_xy(polygons[index],xx+grid/2,yy+grid/2)
-                labels[inside & (labels<0)] = index
-            closing_radius=0.
-            protected=[]
-            if bridge_gaps:
-                # Only fill bounded inter-room gaps. Never replace an entire
-                # disconnected storey with its convex hull or bounding box.
-                from scipy.ndimage import distance_transform_edt, label as label_components
-                from collections import Counter
-                from shapely.geometry import Polygon
-                domain=original_domain
-                closing_radius=min(.5,max(2*grid,settings['simplification']))
-                closed=domain.buffer(closing_radius,join_style=2).buffer(-closing_radius,join_style=2)
-                protected=[Polygon(ring) for part in IFC._Analytical_evidence_polygons(domain)
-                           for ring in part.interiors if Polygon(ring).area>=.1]
-                if protected:closed=closed.difference(unary_union(protected))
-                mask=shapely.intersects_xy(closed,xx+grid/2,yy+grid/2)
-                missing=(labels<0)&mask
-                if missing.any() and (labels>=0).any():
-                    image=labels.reshape(len(ys),len(xs))
-                    nearest=distance_transform_edt(image<0,return_distances=False,return_indices=True)
-                    sources=image[tuple(nearest)].ravel()
-                    original_labels = image.copy()
-                    labels[missing]=sources[missing]
-                    # Correct only small, unambiguous gap components. Broad
-                    # changes to the nearest-room raster can consume real
-                    # rooms, so retain its assignments for larger gaps.
-                    components, component_count = label_components(
-                        missing.reshape(len(ys), len(xs)))
-                    for component in range(1, component_count + 1):
-                        mask = components == component
-                        if mask.sum() * grid * grid > 1.0:
-                            continue
-                        adjacent = []
-                        for neighbour, edge in (
-                            (original_labels[:-1, :], mask[1:, :]),
-                            (original_labels[1:, :], mask[:-1, :]),
-                            (original_labels[:, :-1], mask[:, 1:]),
-                            (original_labels[:, 1:], mask[:, :-1])):
-                            adjacent.extend(neighbour[edge & (neighbour >= 0)].tolist())
-                        counts = Counter(adjacent)
-                        if len(counts) < 2:
-                            continue
-                        ranked = counts.most_common()
-                        if ranked[0][1] > 1.5 * ranked[1][1]:
-                            image[mask] = ranked[0][0]
-            rectangles=defaultdict(list)
-            active={}
-            for row_index,row in enumerate(labels.reshape(len(ys),len(xs))):
-                cuts=np.r_[0,np.flatnonzero(np.diff(row))+1,len(xs)]
-                current={}
-                for left,right in zip(cuts,cuts[1:]):
-                    label=int(row[left])
-                    if label<0:continue
-                    key=(label,int(left),int(right))
-                    rectangle=active.get(key,[xs[left],ys[row_index],xs[right-1]+grid,ys[row_index]+grid])
-                    rectangle[3]=ys[row_index]+grid
-                    current[key]=rectangle
-                for key,rectangle in active.items():
-                    if key not in current:rectangles[key[0]].append(rectangle)
-                active=current
-            for key,rectangle in active.items():rectangles[key[0]].append(rectangle)
-            pieces=[]
-            for index,room in enumerate(members):
-                if not rectangles[index]:
-                    continue
-                boxes=shapely.box(*np.asarray(rectangles[index]).T)
-                polygon=shapely.union_all(boxes,grid_size=grid).simplify(0)
-                if protected:polygon=polygon.difference(unary_union(protected))
-                for part in IFC._Analytical_evidence_polygons(polygon):
-                    pieces.append([room,part])
-            # Retrying on a coarse grid may erase a corner room or cut a
-            # facade recess. Compare against the original occupied envelope;
-            # interior wall-gap additions are allowed, but large losses at
-            # the exterior are not.
-            rebuilt_domain = unary_union([p for _, p in pieces]) if pieces else shapely.GeometryCollection()
-            exterior_loss = original_domain.difference(rebuilt_domain)
-            exterior_boundary = unary_union([part.exterior for part in IFC._Analytical_evidence_polygons(original_domain)])
-            exterior_loss = exterior_loss.intersection(exterior_boundary.buffer(max(grid, settings['tolerance'] * 10)))
-            allowed_exterior_loss = max(0.5, original_domain.area * 0.02)
-            if grid >= 0.4 - settings['tolerance']:
-                # Only the last, coarsest retry may accept a slightly larger
-                # local edge loss; cell closure and ownership are still checked.
-                allowed_exterior_loss = max(allowed_exterior_loss,
-                                            min(0.75, original_domain.area * 0.04))
-            if exterior_loss.area > allowed_exterior_loss:
-                raise ValueError(
-                    f'Grid redrawing would substantially alter the source exterior boundary: '
-                    f'loss={exterior_loss.area:.3f}, domain={original_domain.area:.3f}, '
-                    f'grid={grid:.3f}')
-            pieces=IFC._Simplified_convex_reassign(pieces,top-bottom,settings)
-            for room,p in pieces:
-                if bridge_gaps:p=shapely.set_precision(p,grid)
-                # Gap area is diagnostic only. Independently rotated and
-                # snapped rings can make GEOS reject a difference even when
-                # the accepted room partition and its exterior are valid.
-                gap_area_unavailable = False
-                try:
-                    gap_area = float(p.difference(original_domain).area)
-                except GEOSException:
-                    try:
-                        gap_area = float(shapely.difference(
-                            shapely.make_valid(p),
-                            shapely.make_valid(original_domain),
-                            grid_size=grid).area)
-                    except GEOSException:
-                        gap_area = 0.0
-                        gap_area_unavailable = True
-                output.append(dict(room,id=f"{room['id']}:grid{len(output)}",
-                    footprint=mapping(rotate(p,angle,origin=(0,0))),
-                    gap_fill_area_m2=gap_area,
-                    gap_fill_area_unavailable=gap_area_unavailable,
-                    coarse_exterior_loss_m2=float(exterior_loss.area) if
-                        exterior_loss.area > max(0.5, original_domain.area * 0.02) else 0.0,
-                    gap_closing_radius_m=closing_radius))
-        expected={r['source_space_id'] for r in rooms}
-        represented={r['source_space_id'] for r in output}
-        if len(represented)<.95*len(expected):
-            raise ValueError('Grid redrawing would discard too many usable room identities')
-        return output
-
-    @staticmethod
     def _Simplified_component_collection(topology,tolerance):
         """Retain genuine connected CellComplexes without inventing bridges."""
         from topologicpy.Topology import Topology
@@ -6548,416 +7313,6 @@ class IFC:
                 raise ValueError('Disconnected partition contains an unsupported native topology')
         if not parts:raise ValueError('No closed spatial components could be retained')
         return parts[0] if len(parts)==1 else Cluster.ByTopologies(parts)
-
-    @staticmethod
-    def _Simplified_building(records, context, settings, progress=None, opening_records=None):
-        from shapely.geometry import shape, mapping, box
-        from shapely.ops import unary_union
-        from shapely.errors import GEOSException
-        from topologicpy.Topology import Topology
-        from topologicpy.Cell import Cell
-        from topologicpy.Core import Core
-        from topologicpy.Face import Face
-        from topologicpy.Wire import Wire
-        from topologicpy.Vertex import Vertex
-        from topologicpy.Edge import Edge
-        from copy import deepcopy
-        failures, base_rooms, excluded = [], None, []
-        best_disconnected=None
-        roof_shape_applied = False
-        roof_fit_rejection = None
-        base_floor_rooms = None
-        roof_rooms = []
-        has_spaces = any(r['type']=='IFCSPACE' for r in records)
-        role_config = IFC._Analytical_model_Config(role_overrides=settings['role_overrides'])
-        protected_voids = []
-        for source in records:
-            if source.get('type') != 'IFCSPACE' or source.get('footprint') is None:
-                continue
-            role, _ = IFC._Analytical_semantics_role(source, context, role_config)
-            label = (str(source.get('name', '')) + ' ' +
-                     str(source.get('long_name', ''))).upper()
-            if (role in {'void', 'shaft', 'outdoor', 'inaccessible'} or
-                    any(word in label for word in ('VOID', 'SHAFT', 'INACCESSIBLE'))):
-                protected_voids.append((source['z0'], source['z1'], source['footprint']))
-        for attempt in range(4 if has_spaces else 5):
-            roof_shape_applied=False
-            roof_fit_rejection = None
-            try:
-                if attempt < 4:
-                    if base_rooms is None:
-                        base_floor_rooms, excluded = IFC._Simplified_layout(records, context, settings, 1)
-                        # Roof spaces are a separate last pass. They are not
-                        # allowed to alter the ordinary floor partition.
-                        roof_rooms = IFC._Simplified_roof_layout(
-                            records, context, settings, base_floor_rooms)
-                        rooms = base_floor_rooms + roof_rooms
-                    else:
-                        floor_rooms = IFC._Simplified_grid_partition(
-                            base_floor_rooms, settings,
-                            max(.1,settings['drafting_grid']*2)*2**(attempt-1),bridge_gaps=True)
-                        if attempt >= 3:
-                            floor_rooms = IFC._Simplified_cleanup_resulting_rooms(
-                                floor_rooms, records, settings, max_merges=3)
-                        # Keep the roof layer independent of floor retries so
-                        # a coarse floor grid cannot erase or subdivide it.
-                        rooms = floor_rooms + roof_rooms
-                    if base_rooms is None:
-                        base_rooms = rooms
-                else:
-                    if base_rooms is None:
-                        raise ValueError('No usable spatial layout for coarse reconstruction')
-                    floor_bands = sorted({(r['bottom'], r['top'], r['storey']) for r in base_floor_rooms})
-                    rooms = [dict(base_floor_rooms[0], id=f'simplified-storey-{i}', name=f'Simplified storey {i+1}',
-                                  footprint=mapping(unary_union([shape(r['footprint']) for r in base_rooms
-                                      if (r['bottom'],r['top'],r['storey'])==(low,high,storey) and not r.get('roof_space')])) ,
-                                  bottom=low, top=high, storey=storey,
-                                  source_space_id=f'merged-storey-{storey}')
-                             for i,(low,high,storey) in enumerate(floor_bands)] + roof_rooms
-                # Apply the common-wire cleanup to every floor band, including
-                # roof spaces, before constructing any native 3D prisms.
-                from topologicpy._SimplifiedNetwork import regularize
-                rooms = regularize(rooms, settings, protected_voids)
-                # Preserve every disconnected footprint component as a closed
-                # prism rather than discarding the whole first layout. This
-                # applies only where the native method cannot extrude a
-                # MultiPolygon as a single cell.
-                split_rooms = []
-                for room in rooms:
-                    footprint = shape(room['footprint'])
-                    if footprint.geom_type == 'Polygon':
-                        split_rooms.append(room)
-                        continue
-                    components = IFC._Analytical_evidence_polygons(footprint)
-                    if not components or sum(p.area for p in components) < footprint.area - settings['tolerance']**2:
-                        raise ValueError('A disconnected footprint cannot be represented by closed cells')
-                    for component_index, component in enumerate(components):
-                        split_rooms.append(dict(room,
-                            id=f"{room['id']}:component{component_index+1}",
-                            footprint=mapping(component), area=component.area))
-                rooms = split_rooms
-                # Preserve small isolated source rooms when every geometrically
-                # evidenced shared-wall merge is impossible. A native prism and
-                # final shared-cell validation must still succeed.
-                small_isolated = [r for r in rooms if not IFC._Simplified_occupiable(
-                    shape(r['footprint']), r['top']-r['bottom'], settings)]
-                if any(shape(r['footprint']).area > 2.5 for r in small_isolated):
-                    raise ValueError('Fragment reassignment left an unoccupiable room')
-                if progress:
-                    progress('simplified_assemble', attempt=attempt+1, cells=len(rooms))
-                roof_envelope = IFC._Simplified_roof_envelope(records, rooms, settings)
-                if roof_envelope:
-                    # Keep the drafted room footprints, but node roof-plane
-                    # intersections without rounding them to the drafting grid.
-                    # Try the established assembly path only if the precise
-                    # path fails; neither candidate may contain warped rings.
-                    roof_errors = []
-                    for exact in (True, False):
-                        candidate_envelope = deepcopy(roof_envelope)
-                        candidate_envelope['config']['exact_roof_noding'] = exact
-                        sewing_tolerance = (min(settings['tolerance'], 1e-5)
-                            if exact else max(settings['tolerance'], settings['drafting_grid']))
-                        try:
-                            candidate = IFC._Analytical_piecewise_shaped_complex(
-                                rooms, candidate_envelope, sewing_tolerance, progress)
-                            IFC._Analytical_validate_polygon_planarity(candidate)
-                            # Optional optimization only: the already successful
-                            # shaped roof remains the fallback, not a flat prism.
-                            if exact and any(Edge.Length(e, mantissa=10) < 0.002
-                                             for e in Topology.Edges(candidate)):
-                                try:
-                                    refined_envelope = deepcopy(candidate_envelope)
-                                    refined_envelope['config']['reconcile_short_roof_seams'] = True
-                                    refined = IFC._Analytical_piecewise_shaped_complex(
-                                        rooms, refined_envelope, sewing_tolerance, progress)
-                                    before, after = IFC._Analytical_verify_short_roof_candidate(
-                                        candidate, refined, rooms, settings['tolerance'])
-                                    candidate, candidate_envelope = refined, refined_envelope
-                                    if progress:
-                                        progress('short_roof_seams_accepted', before=before, after=after)
-                                except Exception as exc:
-                                    if progress:
-                                        progress('short_roof_seams_retained', reason=str(exc))
-                            topology = candidate
-                            roof_envelope = candidate_envelope
-                            roof_shape_applied = True
-                            break
-                        except (ValueError, RuntimeError, GEOSException) as exc:
-                            roof_errors.append(('precise' if exact else 'legacy') + ': ' + str(exc))
-                            if progress:
-                                progress('simplified_roof_retry', exact_noding=exact,
-                                         reason=str(exc))
-                    if not roof_shape_applied:
-                        roof_fit_rejection = '; '.join(roof_errors)
-                        # Keep the existing regularised-prism fallback rather
-                        # than publish a shaped roof with invalid export rings.
-                        roof_envelope = None
-                if not roof_envelope:
-                    prisms = [IFC._Analytical_redraw_prism(shape(r['footprint']), r['bottom'], r['top'], settings['tolerance']) for r in rooms]
-                    # OCC's CellsBuilder is sensitive to a large mixture of
-                    # coincident floor and roof solids.  Sewing every prism in
-                    # one native operation can terminate the Python process
-                    # with a C++ exception instead of raising Python's
-                    # ``RuntimeError``.  Assemble one vertical band at a
-                    # time, then add roof cells last.  Each operation is
-                    # smaller, and every intermediate result is already a
-                    # valid collection of closed cells.
-                    bands = {}
-                    for index, room in enumerate(rooms):
-                        if room.get('roof_space'):
-                            continue
-                        key = (room['bottom'], room['top'], room.get('storey'))
-                        bands.setdefault(key, []).append(prisms[index])
-                    roof_prisms = [prisms[index] for index, room in enumerate(rooms)
-                                   if room.get('roof_space')]
-                    topology = None
-                    for key in sorted(bands):
-                        group = bands[key]
-                        if topology is None:
-                            topology = group[0] if len(group) == 1 else \
-                                IFC._Analytical_redraw_sew_cells(group, settings['tolerance'])
-                        else:
-                            existing = [topology] if Topology.IsInstance(topology, 'Cell') else Topology.Cells(topology)
-                            topology = IFC._Analytical_redraw_sew_cells(
-                                existing + group, settings['tolerance'])
-                    if roof_prisms:
-                        existing = [topology] if Topology.IsInstance(topology, 'Cell') else Topology.Cells(topology)
-                        topology = IFC._Analytical_redraw_sew_cells(
-                            existing + roof_prisms, settings['tolerance'])
-                    if topology is None:
-                        raise ValueError('No prism cells were generated')
-                if Topology.IsInstance(topology, 'Cell'):
-                    topology = Core.CellComplex.ByCells([topology], tolerance=settings['tolerance'])
-                if not Topology.IsInstance(topology, 'CellComplex'):
-                    topology=IFC._Simplified_component_collection(topology,settings['tolerance'])
-                # The shortest edge is a fidelity diagnostic. A real short
-                # edge must not discard otherwise closed, individually owned
-                # cells. Reject only an edge below native modelling tolerance.
-                minimum_edge = max(settings['tolerance'] * 0.5, 1e-7)
-                if any(Edge.Length(e, mantissa=10) <= minimum_edge
-                       for e in Topology.Edges(topology)):
-                    raise ValueError('Partition retains edges below the modelling resolution')
-                cells = Topology.Cells(topology)
-                if len(cells) != len(rooms):
-                    raise ValueError('Spatial partition changed cell count')
-                if any(Face.Area(f, mantissa=10) < minimum_edge**2
-                       for f in Topology.Faces(topology)):
-                    raise ValueError('Partition retains microscopic boundary faces')
-                used = set()
-                for room in rooms:
-                    p = shape(room['footprint'])
-                    point = p.representative_point()
-                    seed = [point.x, point.y, (room['bottom']+room['top'])/2]
-                    matches = [i for i,c in enumerate(cells) if IFC._Analytical_validation_contains(c, seed, settings['tolerance'])]
-                    if len(matches) != 1 or matches[0] in used:
-                        raise ValueError('Ambiguous final cell ownership')
-                    used.add(matches[0])
-                    cell = cells[matches[0]]
-                    Topology.SetDictionary(cell, dict(bim2bem_space_id=room['id'], TOPOLOGIC_name=room['name'], source_space_id=room['source_space_id']))
-                    room['analytical_volume'] = Cell.Volume(cell, mantissa=8)
-                    room['seed'] = seed
-                    room['source_space_ids'] = sorted({r['source'] for r in records if r['type']=='IFCSPACE'
-                        and min(r['z1'],room['top']) > max(r['z0'],room['bottom'])
-                        and r['footprint'].intersection(p).area > settings['tolerance']**2})
-                signatures = IFC._Analytical_persistence_geometry_signature(topology, settings['tolerance'])
-                if not Topology.IsInstance(topology,'CellComplex'):
-                    component_count=len(IFC._Analytical_model_Result(topology=topology).cell_complexes)
-                    score=(len({r['source_space_id'] for r in rooms}),-component_count,-attempt)
-                    if best_disconnected is None or score>best_disconnected[0]:
-                        best_disconnected=(score,topology,deepcopy(rooms),cells,signatures,attempt,roof_shape_applied,roof_envelope,roof_fit_rejection)
-                    reason='Spatial partition remains disconnected; retained a fully verified candidate'
-                    failures.append(reason)
-                    if progress:progress('simplified_retry',attempt=attempt+1,reason=reason)
-                    continue
-                break
-            except (ValueError, RuntimeError, GEOSException) as exc:
-                failures.append(str(exc))
-                if progress:
-                    progress('simplified_retry', attempt=attempt+1, reason=str(exc))
-        else:
-            if best_disconnected is None:
-                raise ValueError('Simplified reconstruction exhausted coarse alternatives: '+'; '.join(failures))
-            _,topology,rooms,cells,signatures,attempt,roof_shape_applied,roof_envelope,roof_fit_rejection=best_disconnected
-        result = IFC._Analytical_model_Result(topology=topology, spaces=[dict(r) for r in rooms])
-        result.editable_plan = dict(method='simplified_spatial_redraw', rooms=rooms, options=settings,
-                                    excluded_source_spaces=excluded, reconstruction_attempt=attempt+1)
-        source_volume = sum(r['footprint'].area*(r['z1']-r['z0']) for r in records if r['type']=='IFCSPACE')
-        volume = sum(r['analytical_volume'] for r in rooms)
-        result.statistics.update(method='simplified_spatial_redraw', rooms=len(rooms), analytical_volume=volume,
-                                 geometry_verified=True, verified_shared_faces=signatures[2],
-                                 reconstruction_attempt=attempt+1, topology_type=Topology.TypeAsString(topology),
-                                 connected_partition=Topology.IsInstance(topology,'CellComplex'))
-        result.statistics.update(minimum_edge_length=min(Edge.Length(e, mantissa=10) for e in Topology.Edges(topology)),
-                                 minimum_face_area=min(Face.Area(f, mantissa=10) for f in Topology.Faces(topology)))
-        if result.statistics['minimum_edge_length'] < 0.01:
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic(
-                'SIMPLIFIED_SHORT_EDGES_RETAINED',
-                'Verified closed cells retain edges shorter than 0.01 m; inspect these in the resulting model',
-                'warning'))
-        exterior_loss = max((r.get('coarse_exterior_loss_m2', 0.) for r in rooms), default=0.)
-        if exterior_loss:
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic(
-                'SIMPLIFIED_COARSE_EXTERIOR_LOSS',
-                f'Coarse fallback changed up to {exterior_loss:.3f} m2 along a floor exterior; review the resulting footprint',
-                'warning'))
-        result.fidelity = dict(source_prismatic_volume=source_volume, analytical_volume=volume,
-                               volume_difference=volume-source_volume, native_cell_coverage=1.,
-                               excluded_source_spaces=excluded, merged_envelope=False,
-                               coarsened_partition=attempt>0, simplified_storeys=attempt==4,
-                               accessibility_basis='geometry_and_explicit_roles_only',
-                                roof_surface_fit_applied=roof_shape_applied,
-                                roof_facet_count=len(roof_envelope.get('facets', [])) if roof_shape_applied and roof_envelope else 0,
-                                roof_shaped_cell_count=len(roof_envelope.get('shaped_room_ids', [])) if roof_shape_applied and roof_envelope else 0)
-        if roof_fit_rejection:
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic(
-                'SIMPLIFIED_ROOF_PLANAR_FALLBACK',
-                'Shaped roof candidate rejected; retained regularised room prisms: '
-                + roof_fit_rejection, 'warning'))
-        result.statistics['connected_components']=len(result.cell_complexes)
-        gap_area=sum(r.get('gap_fill_area_m2',0.) for r in rooms)
-        gap_radius=max((r.get('gap_closing_radius_m',0.) for r in rooms),default=0.)
-        result.fidelity.update(inter_room_gap_fill_area_m2=gap_area,gap_closing_radius_m=gap_radius,
-                               connected_partition=Topology.IsInstance(topology,'CellComplex'),
-                               retained_connected_components=len(result.cell_complexes))
-        if not Topology.IsInstance(topology,'CellComplex'):
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic('SIMPLIFIED_DISCONNECTED_COMPONENTS_RETAINED',
-                f'Retained {len(result.cell_complexes)} verified CellComplex components; a single connected partition could not be reconstructed without inventing larger bridges', 'warning'))
-        if gap_radius:
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic('SIMPLIFIED_INTER_ROOM_GAPS_ASSIGNED',
-                f'Assigned {gap_area:.6g} m2 of grid/gap area to existing rooms using a {gap_radius:g} m closing radius; review footprint and volume fidelity', 'warning'))
-        from topologicpy.Dictionary import Dictionary
-        incidence = {}
-        for cell in cells:
-            identity = Dictionary.ValueAtKey(Topology.Dictionary(cell), 'bim2bem_space_id')
-            for face in Topology.Faces(cell):
-                incidence.setdefault(hash(face.shape), []).append((face, identity))
-        native_faces = {}
-        for index, face in enumerate(Topology.Faces(topology)):
-            owners = [identity for member, identity in incidence.get(hash(face.shape), [])
-                      if Topology.IsSame(face, member)]
-            boundary_id = f'simplified-face-{index}'
-            result.boundaries.append(dict(id=boundary_id, owners=owners,
-                vertices=[Vertex.Coordinates(v) for v in Wire.Vertices(Face.ExternalBoundary(face))],
-                holes=[[Vertex.Coordinates(v) for v in Wire.Vertices(w)] for w in Face.InternalBoundaries(face)],
-                area=Face.Area(face), net_opaque_area=Face.Area(face),
-                kind='internal' if len(owners)==2 else 'external', semantics_verified=False))
-            native_faces[boundary_id] = face
-            Topology.SetDictionary(face, {'bim2bem_boundary_id': boundary_id, 'owners': owners})
-        reference_openings, fill_types = IFC._Simplified_opening_evidence(records if opening_records is None else opening_records)
-        if reference_openings:
-            opening_plan = dict(rooms=rooms, reference_openings=reference_openings,
-                                fill_types=fill_types, removed_orphan_doors=[],
-                                fidelity=result.fidelity)
-            IFC._Analytical_redraw_openings(result, opening_plan, native_faces,
-                                            IFC._Analytical_model_Config(
-                                                role_overrides=settings['role_overrides']))
-            result.editable_plan['reference_openings'] = opening_plan['reference_openings']
-            result.editable_plan['fill_types'] = opening_plan['fill_types']
-            result.editable_plan['removed_orphan_doors'] = opening_plan.get('removed_orphan_doors', [])
-            result.fidelity['reference_openings'] = len(reference_openings)
-            result.fidelity['mapped_reference_openings'] = len(result.openings)
-        Topology.SetDictionary(topology, {'method':'simplified_spatial_redraw'})
-        small_isolated = [r['name'] for r in rooms if not IFC._Simplified_occupiable(
-            shape(r['footprint']), r['top']-r['bottom'], settings)]
-        if small_isolated:
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic(
-                'SIMPLIFIED_SMALL_ISOLATED_ROOMS_RETAINED',
-                'Retained small rooms without evidenced shared-wall merges: '+', '.join(small_isolated),
-                'warning'))
-        if failures:
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic('SIMPLIFIED_COARSENED',
-                f'Used reconstruction level {attempt+1}; previous attempts: '+ '; '.join(failures), 'warning'))
-        result.diagnostics.append(IFC._Analytical_model_Diagnostic('SIMPLIFIED_APPROXIMATION',
-            ('Prismatic spatial approximation with a simplified roof surface fit; '
-             'shape, volume and room divisions may change. Apertures and thermal '
-             'semantics are not reconstructed.') if roof_shape_applied else
-            'Prismatic spatial approximation; shape, volume, roof detail and room divisions may change. Apertures and thermal semantics are not reconstructed.', 'warning'))
-        return result
-
-    @staticmethod
-    def AnalyticalModel_old(file, options=None, coordinateFrame: str = "world",
-                        verify: bool = True, progress=None):
-        """Generate an experimental analytical spatial model from IFC evidence.
-
-        Parameters
-        ----------
-        file : IFCModel or path
-            Native parsed IFC model or IFC file path. The source is not modified.
-        options : dict, optional
-            Settings in metres: tolerance (1e-5), geometry_tolerance (0.02),
-            drafting_grid (0.01), minimum_cell_height (0.4),
-            minimum_fragment_area (0.03), include_outdoor (False),
-            and role_overrides (source-space GUID or label to spatial role).
-        coordinateFrame : str, optional
-            'world' (default) or 'local'. World means native IFC engineering
-            placements converted to metres, without GIS reprojection.
-        verify : bool, optional
-            Verify closed cell incidence and genuinely shared native faces.
-        progress : callable, optional
-            Receives the stage name and keyword details.
-
-        Returns
-        -------
-        object
-            A result with topology, cell_complexes, building_models, spaces,
-            boundaries, boundary_patches, openings, editable_plan, fidelity,
-            diagnostics, statistics, readiness and report(). Separate buildings
-            have independent CellComplexes, including when they touch. Unusable
-            buildings remain diagnostic entries while usable ones are retained.
-
-        Notes
-        -----
-        The implementation is included in IFC.py and requires no external
-        reconstruction engine, registration file or IfcOpenShell. Numerical and
-        planar operations use TopologicPy's NumPy, SciPy and Shapely dependencies.
-        Unsupported source conditions remain review items. Verified geometry is
-        not certified IFC second-level boundary or energy-simulation readiness.
-        """
-        result = IFC._Analytical_api_analytical_model(
-            file, options=options, coordinate_frame=coordinateFrame,
-            verify=verify, progress=progress)
-        for building in result.building_models:
-            if building.editable_plan:
-                building.editable_plan["building_id"] = building.building_id
-        return result
-
-    @staticmethod
-    def AnalyticalModelByPlan_old(plan, options=None, coordinateFrame: str = "world",
-                              verify: bool = True, progress=None):
-        """Rebuild an edited analytical plan, retaining its own calculation origin.
-
-        plan may be a result.editable_plan dictionary or its saved JSON path.
-        Returns the same result contract as AnalyticalModel. Building partitions
-        in a site plan are preserved; geometric checks are applied independently.
-        """
-        import json
-        from pathlib import Path
-        if coordinateFrame not in {"world", "local"}:
-            raise ValueError("coordinateFrame must be 'world' or 'local'")
-        if isinstance(plan, (str, Path)):
-            plan = json.loads(Path(plan).read_text(encoding="utf-8"))
-        if not isinstance(plan, dict):
-            raise TypeError("plan must be a dictionary or a JSON path")
-        if not plan.get("rooms") and not plan.get("buildings"):
-            raise ValueError("plan contains no editable spatial geometry")
-        config = IFC._Analytical_model_Config(**options) if isinstance(options, dict) else options or IFC._Analytical_model_Config()
-        if not isinstance(config, IFC._Analytical_model_Config):
-            raise TypeError("options must be an analytical configuration dictionary")
-        result = IFC._Analytical_redraw_assemble(plan, config, progress)
-        result.building_id = plan.get("building_id", result.building_id)
-        for building in result.building_models:
-            if verify and building.topology is not None:
-                signature = IFC._Analytical_persistence_geometry_signature(building.topology, config.tolerance)
-                building.statistics.update(geometry_verified=True, verified_cells=len(signature[0]), verified_shared_faces=signature[2])
-        if result.buildings:
-            result.statistics["geometry_verified"] = all(b.statistics.get("geometry_verified", False) for b in result.buildings)
-        if coordinateFrame == "world":
-            if result.buildings:
-                result = IFC._Analytical_buildings_combine([IFC._Analytical_api_world(b) for b in result.buildings], [0., 0., 0.])
-                result.statistics["geometry_verified"] = all(b.statistics.get("geometry_verified", False) for b in result.buildings)
-            else:
-                result = IFC._Analytical_api_world(result)
-        return result
 
     @staticmethod
     def AnalyticalModelSave(model, directory, tolerance: float = 0.00001):
@@ -7274,11 +7629,6 @@ class IFC:
     def _Analytical_geometry_face_key(points, tolerance):
         points = IFC._Analytical_geometry_clean_polygon(points, tolerance)
         return tuple(sorted((tuple((int(round(float(c) / tolerance)) for c in p)) for p in points)))
-
-    @staticmethod
-    def _Analytical_geometry_stable_id(prefix, points, tolerance):
-        import hashlib
-        return prefix + hashlib.sha256(repr(IFC._Analytical_geometry_face_key(points, tolerance)).encode()).hexdigest()[:16]
 
     @staticmethod
     def _Analytical_geometry_area(points):
@@ -7697,7 +8047,14 @@ class IFC:
             return ('outdoor', 'ifc_property')
         roles = {'void': ('OPEN TO BELOW', 'OPEN TO ABOVE', 'VOID', 'LÃƒÅ“FTRAUM', 'VIDE', 'VIDE SUR'), 'roof': ('ROOF', 'TOITURE', 'DACHTERRASSE'), 'outdoor': ('BALCONY', 'TERRACE', 'BALKONG', 'TERASSE', 'TERRASSE', 'MECH. YARD', 'MECHANICAL YARD', 'BALCON', 'BALKON'), 'plenum': ('PLENUM',), 'shaft': ('SHAFT', 'SCHACHT', 'GAINE'), 'atrium': ('ATRIUM',), 'stair': ('STAIR', 'TREPPE', 'ESCALIER')}
         for r, labels in roles.items():
-            if any((text == token or (r not in {'roof'} and token in text) for token in labels)):
+            if r == 'void':
+                # Recognise whole words/phrases, never embedded substrings
+                # (e.g. VIDE inside PROVIDER). Underscores delimit words.
+                import re
+                match = any(re.search(r'(?<![^\W_])' + re.escape(token) + r'(?![^\W_])', text) for token in labels)
+            else:
+                match = any(text == token or (r != 'roof' and token in text) for token in labels)
+            if match:
                 return (r, 'ifc_property' if structured else 'name_inference')
         return ('room', 'default')
 
@@ -7918,30 +8275,6 @@ class IFC:
             progress('assemble_common_faces', faces=len(faces), planar_regions=len(atoms))
         return IFC._Analytical_cellular_owned_complex(faces, face_owners, rooms, tolerance, 0 if grid == 0 else min(tolerance, 1e-6))
 
-    @staticmethod
-    def _Analytical_facades_fit_facades(plan):
-        import numpy as np
-        walls = [r for r in plan.get('construction_evidence', []) if 'WALL' in r['type']]
-        variable = False
-        small = 0
-        threshold = plan.get('modelling_config', {}).get('minimum_cell_height', 0.4)
-        for wall in walls:
-            p = np.array(wall['points'])
-            for ids in wall.get('faces', []):
-                try:
-                    plane = IFC._Analytical_geometry_Plane.polygon(p[ids], 0.001)
-                except ValueError:
-                    continue
-                if 0.001 < abs(plane.normal[2]) < 0.98:
-                    if np.ptp(p[ids, 2]) >= threshold:
-                        variable = True
-                    else:
-                        small += 1
-        if small:
-            plan['fidelity']['small_exterior_facets_regularised'] = small
-        if variable:
-            plan['facade_envelope'] = {'walls': walls, 'maximum_displacement_m': 1.5, 'representation': 'shared_vertex_exterior_surface_fit', 'limitations': 'Single exterior wall skin; overhangs and re-entrant surfaces remain review items.'}
-
     class _Analytical_facades_FacadeField:
 
         def __init__(self, rooms, envelope, roof=None, grid=0.01):
@@ -8031,73 +8364,6 @@ class IFC:
                 self.cache[key] = [round(float(v), 9) for v in moved]
             return self.cache[key]
 
-    @staticmethod
-    def _Analytical_envelope_fit_exterior(evidence, plan):
-        from collections import defaultdict
-        import numpy as np
-        from shapely.geometry import Polygon, shape, mapping
-        from shapely.ops import unary_union
-        from scipy.spatial import ConvexHull, QhullError
-        patches = defaultdict(list)
-        sources = set()
-        for record in evidence.records:
-            entity = evidence.entities[record['id']]
-            roof = record['type'] == 'IFCROOF' or (record['type'].startswith('IFCSLAB') and len(entity.args) > 8 and (str(entity.args[8]).upper() == 'ROOF'))
-            if not roof:
-                continue
-            points = record['points']
-            faces = record.get('faces', [])
-            if not faces:
-                try:
-                    faces = ConvexHull(points).simplices.tolist()
-                except QhullError:
-                    continue
-            candidates = []
-            for ids in faces:
-                p = points[ids]
-                if len(p) < 3:
-                    continue
-                _, _, vh = np.linalg.svd(p - p.mean(0))
-                n = vh[-1]
-                if abs(n[2]) < 0.08:
-                    continue
-                coeff = np.array([-n[0] / n[2], -n[1] / n[2], n @ p.mean(0) / n[2]])
-                poly = Polygon(p[:, :2])
-                if poly.is_valid and poly.area > 0.02:
-                    candidates.append((poly, coeff))
-            for poly, coeff in candidates:
-                c = poly.representative_point()
-                vector = np.array([c.x, c.y, 1.0])
-                highest = max((other @ vector for region, other in candidates if region.buffer(1e-06).covers(c)), default=coeff @ vector)
-                if coeff @ vector < highest - 0.005:
-                    continue
-                patches[tuple(np.round(coeff, 7))].append(poly)
-                sources.add(record['source'])
-        if not patches:
-            return
-        facets = [{'footprint': mapping(unary_union(parts)), 'plane': list(plane)} for plane, parts in patches.items()]
-        field = IFC._Analytical_envelope_RoofField(facets)
-        selected = []
-        for room in plan['rooms']:
-            poly = shape(room['footprint'])
-            if field.domain.intersection(poly).area < 0.75 * poly.area:
-                continue
-            above = [shape(other['footprint']) for other in plan['rooms'] if other['bottom'] >= room['top'] - 0.01 and other is not room]
-            if above and unary_union(above).intersection(poly).area > 0.1 * poly.area:
-                continue
-            heights = [field.height(x, y, room['top']) for x, y in poly.exterior.coords]
-            if min(heights) < room['bottom'] + plan.get('modelling_config', {}).get('minimum_cell_height', 0.4) or max(heights) > room['top'] + 12:
-                plan['warnings'].append({'code': 'EXTERIOR_CAP_REQUIRES_REVIEW', 'message': 'Roof would collapse or excessively extend a spatial cell; retained its regularised cap', 'sources': [room['source_space_id']]})
-                continue
-            room['exterior_cap'] = True
-            room['envelope_height_range'] = [min(heights), max(heights)]
-            selected.append(room['id'])
-        if selected:
-            plan['exterior_envelope'] = {'facets': facets, 'source_products': sorted(sources), 'shaped_room_ids': selected, 'representation': 'piecewise_faceted_roof_skin', 'maximum_edge_extrapolation_m': 0.8, 'minimum_cell_height_m': 0.4, 'limitations': 'Roof overhangs are not spatial volume. Re-entrant surfaces and height-dependent facade offsets require review.'}
-            plan['fidelity']['exterior_shaped_rooms'] = len(selected)
-            plan['fidelity']['prismatic_storey_approximation'] = False
-            plan['fidelity']['notes'][0] = 'Supported roof surfaces shape exposed room caps; other regions retain regularised storey geometry.'
-
     class _Analytical_envelope_RoofField:
 
         def __init__(self, facets):
@@ -8120,10 +8386,6 @@ class IFC:
                     return fallback
                 ids = [nearest]
             return round(max((float(self.planes[i] @ [x, y, 1.0]) for i in ids)), 9)
-
-    @staticmethod
-    def _Analytical_envelope_shaped_complex(rooms, envelope, tolerance, progress=None):
-        return IFC._Analytical_piecewise_shaped_complex(rooms, envelope, tolerance, progress)
 
     @staticmethod
     def _Analytical_envelope_coalesce(faces, owners, tolerance):
@@ -8175,42 +8437,6 @@ class IFC:
                 replacement.append(f)
             output.extend(replacement or [f for f, _, _ in group])
         return output
-
-    @staticmethod
-    def _Analytical_envelope_measure_roof(result, plan):
-        """Surface fit against IFC evidence, separate from footprint confidence."""
-        import numpy as np
-        from shapely.geometry import Point
-        if not plan.get('exterior_envelope') or not result.fidelity.get('exterior_fit_applied'):
-            return
-        field = IFC._Analytical_envelope_RoofField(plan['exterior_envelope']['facets'])
-        rooms = {r['id']: r for r in plan['rooms'] if r.get('exterior_cap')}
-        weighted = area = maximum = total_area = 0.0
-        for face in result.boundaries:
-            owner = next((rooms[i] for i in face['owners'] if i in rooms), None)
-            if owner is None:
-                continue
-            p = np.array(face['vertices'])
-            if p[:, 2].min() < owner['bottom'] + 0.2:
-                continue
-            plane = IFC._Analytical_geometry_Plane.polygon(p, 1e-05)
-            if abs(plane.normal[2]) < 0.08:
-                continue
-            samples = np.r_[p, p.mean(0)[None, :]]
-            supported = [q for q in samples if field.domain.distance(Point(q[0], q[1])) <= plan.get('modelling_config', {}).get('geometry_tolerance', 0.02)]
-            total_area += face['area']
-            if not supported:
-                continue
-            errors = []
-            for q in supported:
-                point = Point(q[0], q[1])
-                candidates = [int(i) for i in field.tree.query(point.buffer(0.02)) if field.shapes[int(i)].distance(point) <= 0.02]
-                errors.append(min((abs(q[2] - float(field.planes[i] @ [q[0], q[1], 1.0])) for i in candidates), default=abs(q[2] - field.height(q[0], q[1], q[2]))))
-            support_area = face['area'] * len(supported) / len(samples)
-            weighted += support_area * float(np.mean(np.square(errors)))
-            area += support_area
-            maximum = max(maximum, max(errors))
-        result.fidelity.update(roof_source_fit_rmse_m=(weighted / area) ** 0.5 if area else None, roof_source_fit_max_sample_error_m=maximum if area else None, roof_source_fit_sampled_area_m2=area, roof_source_sample_coverage=area / max(total_area, 1e-09), roof_fit_validation='generated vertices and face centroids versus IFC mesh; not independent ground truth')
 
     @staticmethod
     def _Analytical_piecewise_roof_plane(field, room, point):
@@ -8390,60 +8616,6 @@ class IFC:
         corrected = {key: np.asarray(c, dtype=float)+[0.0, 0.0, changed.get(keys[key], 0.0)]
                      for key, c in caps.items()}
         return corrected, len(changed)
-
-    @staticmethod
-    def _Analytical_verify_short_roof_candidate(original, candidate, rooms, tolerance, limit=0.002):
-        """Accept an optional seam repair only after native and room checks."""
-        from collections import defaultdict
-        from shapely.geometry import shape
-        from topologicpy.Topology import Topology
-        from topologicpy.Cell import Cell
-        from topologicpy.Edge import Edge
-        from topologicpy.Face import Face
-        IFC._Analytical_validate_polygon_planarity(candidate)
-        def measure(topology):
-            if not Topology.IsInstance(topology, 'CellComplex'):
-                raise ValueError('Seam repair did not return a CellComplex')
-            cells = Topology.Cells(topology)
-            if len(cells) != len(rooms):
-                raise ValueError('Seam repair changed room count')
-            incidence, volumes, used = defaultdict(list), {}, set()
-            for room in rooms:
-                point = shape(room['footprint']).representative_point()
-                seed = [point.x, point.y, (room['bottom']+room['top'])/2]
-                matches = [i for i, c in enumerate(cells)
-                           if IFC._Analytical_validation_contains(c, seed, tolerance)]
-                if len(matches) != 1 or matches[0] in used:
-                    raise ValueError('Seam repair changed room ownership')
-                i = matches[0]
-                used.add(i)
-                cell = cells[i]
-                Topology.SetDictionary(cell, {'bim2bem_space_id': room['id']})
-                volumes[room['id']] = Cell.Volume(cell, mantissa=8)
-                for face in Topology.Faces(cell):
-                    incidence[hash(face.shape)].append((room['id'], face))
-            IFC._Analytical_persistence_geometry_signature(topology, tolerance)
-            shared = defaultdict(float)
-            for entries in incidence.values():
-                if len(entries) == 2:
-                    pair = tuple(sorted(e[0] for e in entries))
-                    shared[pair] += Face.Area(entries[0][1], mantissa=10)
-            lengths = [Edge.Length(e, mantissa=10) for e in Topology.Edges(topology)]
-            if not lengths or min(lengths) <= max(tolerance*0.5, 1e-7):
-                raise ValueError('Seam repair retained an edge below modelling resolution')
-            return volumes, shared, sum(l < limit for l in lengths), min(lengths)
-        before, after = measure(original), measure(candidate)
-        if after[2] >= before[2] or after[3]+1e-9 < before[3]:
-            raise ValueError('Seam repair did not improve short-edge statistics')
-        if before[1].keys() != after[1].keys():
-            raise ValueError('Seam repair changed shared room adjacency')
-        for key, area in before[1].items():
-            if abs(after[1][key]-area) > max(0.002, area*0.001):
-                raise ValueError('Seam repair changed shared interface area excessively')
-        for key, volume in before[0].items():
-            if abs(after[0][key]-volume) > max(0.001, volume*0.001):
-                raise ValueError('Seam repair changed room volume excessively')
-        return before[2], after[2]
 
     @staticmethod
     def _Analytical_piecewise_shaped_complex(rooms, envelope, tolerance, progress=None):
@@ -8794,167 +8966,6 @@ class IFC:
         return result
 
     @staticmethod
-    def _Analytical_boundary_semantics_assign(result, plan, config):
-        from collections import defaultdict
-        import numpy as np
-        from shapely.geometry import shape, Polygon, MultiPoint
-        from shapely.strtree import STRtree
-        records = plan.get('construction_evidence', [])
-        footprints = [shape(r['footprint']) for r in records]
-        tree = STRtree(footprints) if footprints else None
-        relations = defaultdict(list)
-        for relation in plan.get('source_boundaries', []):
-            relations[relation['space']].append(relation)
-        by_source = {s['id']: s['source_space_id'] for s in result.spaces}
-        construction = {r['id']: r for r in records}
-        patches, missing = ([], 0)
-        bottom = min((r['bottom'] for r in plan['rooms']), default=0.0)
-        for boundary in result.boundaries:
-            p = np.array(boundary['vertices'])
-            plane = IFC._Analytical_geometry_Plane.polygon(p, max(config.tolerance, 1e-05))
-            region = Polygon(plane.project(p), [plane.project(h) for h in boundary.get('holes', [])])
-            owners = set((by_source.get(i, i) for i in boundary['owners']))
-            evidence = []
-            for owner in sorted(owners):
-                for relation in relations[owner]:
-                    q = np.array(relation.get('points', []))
-                    if len(q) < 3:
-                        continue
-                    try:
-                        rp = IFC._Analytical_geometry_Plane.polygon(q, 0.002)
-                        if abs(plane.normal @ rp.normal) < 0.995 or np.max(np.abs(q @ plane.normal - plane.offset)) > 0.8:
-                            continue
-                        projected = plane.shape(q)
-                        if not projected.is_valid:
-                            projected = projected.buffer(0)
-                        patch = projected.intersection(region)
-                        if patch.area > 0.005:
-                            evidence.append((relation, patch))
-                    except (ValueError, TypeError):
-                        continue
-            construction_support = []
-            if tree is not None:
-                foot = MultiPoint(p[:, :2]).convex_hull
-                for index in tree.query(foot.buffer(0.8)):
-                    record = records[int(index)]
-                    q = np.array(record.get('points', []))
-                    if len(q) < 3 or record['top'] < p[:, 2].min() - 0.3 or record['bottom'] > p[:, 2].max() + 0.3:
-                        continue
-                    distances = q @ plane.normal - plane.offset
-                    if np.ptp(distances) > config.max_thickness or min(abs(distances)) > 0.8:
-                        continue
-                    kind = record['type']
-                    if abs(plane.normal[2]) > 0.7 and kind not in {'IFCSLAB', 'IFCSLABSTANDARDCASE', 'IFCROOF', 'IFCCOVERING'}:
-                        continue
-                    projected = MultiPoint(plane.project(q)).convex_hull
-                    clipped = projected.intersection(region)
-                    if clipped.area > 0.005:
-                        construction_support.append((record, clipped, float(min(abs(distances)))))
-            pieces = [region]
-            supports = [poly for _, poly in evidence] + [poly for _, poly, _ in construction_support]
-            for support in supports:
-                pieces = [part for piece in pieces for part in IFC._Analytical_evidence_polygons(piece.intersection(support)) + IFC._Analytical_evidence_polygons(piece.difference(support)) if part.area > 1e-07]
-            native_parts = []
-            for piece in pieces:
-                support = [r for r, poly in evidence if poly.intersection(piece).area > 0.9 * piece.area]
-                elements = sorted({r['element'] for r in support if r.get('element')})
-                physical = {r['physical_or_virtual'] for r in support}
-                external = {r['internal_or_external'] for r in support}
-                sources = sorted({r['id'] for r in support})
-                basis = 'source_space_boundary' if support else 'unresolved'
-                if len(owners) == 2:
-                    exposure = 'interzone'
-                elif 'external_earth' in external:
-                    exposure = 'ground'
-                elif 'external_water' in external:
-                    exposure = 'water'
-                elif 'external' in external and abs(plane.normal[2]) < 0.7:
-                    exposure = 'outdoors'
-                else:
-                    exposure = 'unknown'
-                if not support:
-                    candidates = [(distance, r['id'], r) for r, poly, distance in construction_support if poly.intersection(piece).area > 0.9 * piece.area]
-                    if candidates:
-                        distance, _, closest = min(candidates, key=lambda t: t[:2])
-                        if distance <= 0.8:
-                            elements = [closest['id']]
-                            physical = {'physical'}
-                            basis = 'construction_proximity'
-                            if len(owners) == 1 and (closest['type'] == 'IFCROOF' or closest.get('predefined_type') == 'ROOF'):
-                                exposure = 'outdoors'
-                material = [{'element': i, 'layers': construction[i].get('materials', [])} for i in elements if i in construction]
-                physical_or_virtual = next(iter(physical)) if len(physical) == 1 else 'unknown'
-                if len(owners) == 1 and p[:, 2].max() <= bottom + 0.02 and (exposure == 'unknown'):
-                    exposure = 'ground_or_outdoors_requires_review'
-                verified = basis == 'source_space_boundary' and physical_or_virtual in {'physical', 'virtual'} and (exposure in {'interzone', 'outdoors', 'ground', 'water'}) and ({r['space'] for r in support} >= owners) and (physical_or_virtual == 'virtual' or len(elements) == 1)
-                points = plane.lift(np.array(piece.exterior.coords[:-1])).tolist()
-                patch = {'id': IFC._Analytical_geometry_stable_id('patch-', points, config.tolerance), 'native_face_id': boundary['id'], 'owners': boundary['owners'], 'vertices': points, 'area': piece.area, 'holes': [plane.lift(np.array(r.coords[:-1])).tolist() for r in piece.interiors], 'source_boundaries': sources, 'construction_elements': elements, 'materials': material, 'physical_or_virtual': physical_or_virtual, 'exposure': exposure, 'evidence_basis': basis, 'semantics_verified': verified, 'thermal_properties_verified': False, 'corresponding_boundary': 'shared_native_face' if len(owners) == 2 else None}
-                patches.append(patch)
-                native_parts.append(patch)
-            boundary['patch_ids'] = [p['id'] for p in native_parts]
-            boundary['sources'] = sorted({i for p in native_parts for i in p['construction_elements']})
-            boundary['physical_or_virtual'] = next(iter({p['physical_or_virtual'] for p in native_parts})) if len({p['physical_or_virtual'] for p in native_parts}) == 1 else 'mixed'
-            boundary['exposure'] = next(iter({p['exposure'] for p in native_parts})) if len({p['exposure'] for p in native_parts}) == 1 else 'mixed'
-            boundary['construction_assignment'] = 'source_supported' if native_parts and all((p['evidence_basis'] == 'source_space_boundary' for p in native_parts)) else 'requires_review'
-            boundary['semantics_verified'] = bool(native_parts) and all((p['semantics_verified'] for p in native_parts))
-            missing += not boundary['semantics_verified']
-        result.boundary_patches = patches
-        result.fidelity['boundary_semantic_coverage'] = sum((b['area'] for b in patches if b['semantics_verified'])) / max(sum((b['area'] for b in patches)), 1e-09)
-        result.fidelity['boundaries_requiring_semantic_review'] = missing
-        result.statistics['boundary_patches'] = len(patches)
-
-    @staticmethod
-    def _Analytical_redraw_generate(path, config=None, progress=None, plan_callback=None):
-        config = config or IFC._Analytical_model_Config()
-        evidence = IFC._Analytical_evidence_read_evidence(path, progress, config)
-        results = []
-        for building_id, part in IFC._Analytical_buildings_partition(evidence, config=config):
-            try:
-                result = IFC._Analytical_redraw_generate_building(part, config, progress, plan_callback)
-                result.building_id = building_id
-            except (ValueError, RuntimeError) as exc:
-                result = IFC._Analytical_model_Result(origin=evidence.origin, building_id=building_id, statistics=part.statistics, diagnostics=[IFC._Analytical_model_Diagnostic('BUILDING_REQUIRES_REVIEW', str(exc), 'warning', [building_id])])
-            results.append(result)
-        result = IFC._Analytical_buildings_combine(results, evidence.origin) if results else IFC._Analytical_model_Result(origin=evidence.origin)
-        if not results:
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic('NO_ELIGIBLE_SPATIAL_REGIONS', 'No eligible room or enclosure evidence; excluded references were not converted into cells', 'warning'))
-        if results:
-            result.statistics.setdefault('building_count', len(results))
-        result.statistics.update({k: v for k, v in evidence.statistics.items() if k not in result.statistics})
-        return result
-
-    @staticmethod
-    def _Analytical_redraw_generate_building(evidence, config, progress, plan_callback):
-        plan = IFC._Analytical_redraw_fit_layout(evidence, progress, config)
-        IFC._Analytical_facades_fit_facades(plan)
-        IFC._Analytical_envelope_fit_exterior(evidence, plan)
-        if plan_callback:
-            plan_callback(plan)
-        result = IFC._Analytical_redraw_assemble(plan, config, progress)
-        result.origin = evidence.origin
-        result.statistics.update(evidence.statistics)
-        result.statistics['method'] = 'generative_redraw'
-        result.fidelity = plan['fidelity']
-        result.editable_plan = plan
-        result.diagnostics.extend((IFC._Analytical_model_Diagnostic(w['code'], w['message'], 'warning', w.get('sources', [])) for w in plan['warnings']))
-        if evidence.statistics['unavailable_products']:
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic('PARTIAL_REFERENCE_EVIDENCE', f"{len(evidence.statistics['unavailable_products'])} products supplied no usable reference geometry; model generation continued", 'warning'))
-        result.diagnostics.append(IFC._Analytical_model_Diagnostic('REVIEW_GENERATED_MODEL', 'Generated model is a reviewable starting point; confidence scores measure agreement, not probability of correctness', 'warning'))
-        return result
-
-    @staticmethod
-    def _Analytical_redraw_clean(geometry, grid=0.001, simplification=0.005):
-        from shapely import make_valid, set_precision
-        from shapely.geometry import Polygon
-        from shapely.ops import unary_union
-        geometry = make_valid(geometry)
-        ps = IFC._Analytical_evidence_polygons(geometry)
-        if not ps:
-            return Polygon()
-        geometry = unary_union(ps).simplify(simplification, preserve_topology=True)
-        return set_precision(make_valid(geometry), grid, mode='valid_output')
-
-    @staticmethod
     def _Analytical_redraw_levels(values, tolerance=0.25):
         import numpy as np
         groups = []
@@ -8964,445 +8975,6 @@ class IFC:
             else:
                 groups[-1].append(value)
         return [float(np.median(g)) for g in groups]
-
-    @staticmethod
-    def _Analytical_redraw_axis(record):
-        import numpy as np
-        from shapely.geometry import LineString
-        rectangle = record['footprint'].minimum_rotated_rectangle
-        if rectangle.geom_type != 'Polygon':
-            return None
-        p = np.array(rectangle.exterior.coords[:-1])
-        vectors = np.roll(p, -1, axis=0) - p
-        lengths = np.linalg.norm(vectors, axis=1)
-        i = int(np.argmax(lengths))
-        width, length = (float(lengths.min()), float(lengths.max()))
-        if not 0.015 < width < 1.5 or length < 2 * width:
-            return None
-        direction = vectors[i] / lengths[i]
-        centre = p.mean(0)
-        half = 0.5 * length + min(0.5, 2 * width)
-        return (LineString([centre - direction * half, centre + direction * half]), width)
-
-    @staticmethod
-    def _Analytical_redraw_opening_evidence(records, entities):
-        """Prefer explicit openings; use unassociated source window/door geometry."""
-        from shapely.geometry import mapping
-        explicit = {r['id'] for r in records if r['type'] == 'IFCOPENINGELEMENT'}
-        represented_fills = set()
-        fills = {}
-        for entity in entities.values():
-            if entity.type != 'IFCRELFILLSELEMENT' or len(entity.args) <= 5:
-                continue
-            opening = IFC._Analytical_evidence_ref(entity.args[4])
-            fill_id = IFC._Analytical_evidence_ref(entity.args[5])
-            fill = entities.get(fill_id)
-            fills[str(opening)] = {'kind': 'window' if fill and fill.type == 'IFCWINDOW' else 'door', 'source': fill.args[0] if fill else None}
-            if opening in explicit:
-                represented_fills.add(fill_id)
-        openings = []
-        for record in records:
-            direct = record['type'] == 'IFCOPENINGELEMENT'
-            inferred = record['type'] in {'IFCWINDOW', 'IFCDOOR'} and record['id'] not in represented_fills
-            if not direct and not inferred:
-                continue
-            points = record['points']
-            openings.append({'id': record['id'], 'source': record['source'],
-                'footprint': mapping(record['footprint']),
-                'points': points.tolist() if hasattr(points, 'tolist') else points,
-                'bottom': record['z0'], 'top': record['z1'],
-                'evidence_method': 'ifc_opening_element' if direct else 'source_fill_geometry'})
-            if inferred:
-                fills[str(record['id'])] = {'kind': 'window' if record['type'] == 'IFCWINDOW' else 'door', 'source': record['source']}
-        return openings, fills
-
-    @staticmethod
-    def _Analytical_redraw_normalise_inferred_bands(bands, warnings, minimum_height):
-        """Combine coincident floor layers before assigning non-overlapping heights."""
-        from shapely.ops import unary_union
-        result = []
-        for band in sorted(bands, key=lambda b: (b['bottom'], b['level'])):
-            if result and band['bottom']-result[-1]['bottom'] < minimum_height:
-                previous = result[-1]
-                previous['members'].extend(band['members'])
-                previous['domain'] = unary_union([previous['domain'], band['domain']])
-                previous['walls'] = list({wall['id']: wall for wall in previous['walls']+band['walls']}.values())
-                warnings.append(dict(code='INFERRED_FLOOR_LAYERS_COMBINED', message='Coincident floor-layer evidence combined before room height inference'))
-            else:
-                result.append(band)
-        return result
-
-    @staticmethod
-    def _Analytical_redraw_regularise_point_contacts(rooms, warnings, epsilon=1e-5):
-        """Resolve zero-width footprint contacts locally, without gaps or overlap."""
-        from shapely.geometry import Polygon, box, shape, mapping
-        from shapely.ops import unary_union
-        for room in rooms:
-            polygon = shape(room['footprint'])
-            if polygon.geom_type != 'Polygon' or not polygon.interiors:
-                continue
-            rings = [polygon.exterior] + list(polygon.interiors)
-            patches = []
-            for i, ring in enumerate(rings):
-                for other in rings[i+1:]:
-                    contact = ring.intersection(other)
-                    points = [contact] if contact.geom_type == 'Point' else list(contact.geoms) if contact.geom_type == 'MultiPoint' else []
-                    patches.extend(box(p.x-epsilon,p.y-epsilon,p.x+epsilon,p.y+epsilon) for p in points)
-            if not patches:
-                continue
-            patch = unary_union(patches).intersection(Polygon(polygon.exterior))
-            repaired = polygon.union(patch)
-            if repaired.geom_type != 'Polygon' or not repaired.is_valid:
-                raise ValueError('Point-contact repair could not preserve a room footprint')
-            additions = repaired.difference(polygon)
-            if additions.area > len(patches)*epsilon**2*5:
-                raise ValueError('Point-contact repair exceeded its local area allowance')
-            updates = []
-            for neighbour in rooms:
-                if neighbour is room or (neighbour['bottom'],neighbour['top']) != (room['bottom'],room['top']):
-                    continue
-                before = shape(neighbour['footprint'])
-                if before.intersection(additions).area <= 1e-18:
-                    continue
-                after = before.difference(additions)
-                if after.geom_type != 'Polygon' or not after.is_valid or after.is_empty:
-                    raise ValueError('Point-contact repair would split or remove a neighbouring room')
-                updates.append((neighbour,after))
-            for neighbour, after in updates:
-                neighbour.update(footprint=mapping(after),area=after.area)
-            room.update(footprint=mapping(repaired),area=repaired.area)
-            warnings.append(dict(code='FOOTPRINT_POINT_CONTACT_REGULARISED',message=f'Zero-width footprint contacts regularised locally at {epsilon:g} m precision; added area {additions.area:.12g} m2, neighbouring room ownership adjusted',sources=[room['source_space_id']],changed_area_m2=additions.area,repair_precision_m=epsilon))
-
-    @staticmethod
-    def _Analytical_redraw_fit_layout(evidence, progress=None, config=None):
-        from collections import defaultdict
-        import numpy as np
-        from shapely import make_valid, union_all
-        from shapely.geometry import LineString, mapping, shape
-        from shapely.ops import unary_union, polygonize
-        from shapely.strtree import STRtree
-        config = config or IFC._Analytical_model_Config()
-
-        def clean(geometry):
-            return IFC._Analytical_redraw_clean(geometry, grid=min(0.001, config.drafting_grid), simplification=min(0.005, config.geometry_tolerance / 4))
-        records = evidence.records
-        warnings = list(evidence.warnings)
-        references = []
-        excluded = []
-        all_spaces = [r for r in records if r['type'] == 'IFCSPACE']
-        aggregate_names = {'BRA', 'BOA', 'BYA', 'BTA', 'GFA', 'NFA', 'GEA', 'GIA', 'NIA', 'GROSS FLOOR AREA', 'NET FLOOR AREA'}
-        for record in records:
-            if record['type'] != 'IFCSPACE':
-                continue
-            entity = evidence.entities[record['id']]
-            external = len(entity.args) > 9 and str(entity.args[9]).upper() == 'EXTERNAL'
-            label = str(record.get('long_name') or record['name']).strip().upper()
-            spatial_role, role_basis = IFC._Analytical_semantics_role(record, evidence.context, config)
-            probable_outdoor = any((word in label for word in ('BALCONY', 'TERRACE', 'BALKONG', 'TERASSE', 'TERRASSE', 'MECH. YARD', 'MECHANICAL YARD')))
-            non_spatial = label in {'ROOF', 'OPEN TO BELOW', 'OPEN TO ABOVE', 'VOID'}
-            contained = [r for r in all_spaces if r is not record and abs(r['z0'] - record['z0']) < 0.25 and (r['footprint'].area < 0.5 * record['footprint'].area) and (r['footprint'].intersection(record['footprint']).area > 0.95 * r['footprint'].area)]
-            aggregate = (label in aggregate_names or label.split('_', 1)[0] in aggregate_names or str(record.get('name', '')).strip().upper().startswith('AREA:')) and len(contained) >= 2 or (len(entity.args) > 8 and entity.args[8] == 'COMPLEX' and any((evidence.entities.get(i) and evidence.entities[i].type == 'IFCSPACE' for i in evidence.context.get('children', {}).get(record['id'], []))))
-            probable_outdoor = spatial_role == 'outdoor'
-            non_spatial = spatial_role in {'roof', 'void', 'area_measurement'}
-            if record['source'] in config.role_overrides or label in config.role_overrides:
-                aggregate = False
-            if aggregate or (probable_outdoor and (not config.include_outdoor)) or non_spatial:
-                reason = 'aggregate area measurement overlaps enclosed rooms' if aggregate else 'roof or void reference is not an enclosed spatial cell' if non_spatial else 'probable outdoor space inferred from name; review classification'
-                excluded.append({'source': record['source'], 'name': label, 'role': 'area_measurement' if aggregate else spatial_role, 'reason': reason, 'footprint': mapping(record['footprint']), 'bottom': record['z0'], 'top': record['z1']})
-                warnings.append({'code': 'REFERENCE_ROLE_INFERRED', 'message': label + ': ' + reason, 'sources': [record['source']]})
-                continue
-            if external and (not config.include_outdoor) and (role_basis != 'user_override') or record['z1'] - record['z0'] < config.minimum_cell_height:
-                excluded.append({'source': record['source'], 'reason': 'explicit external space' if external else 'degenerate height'})
-                continue
-            polygon = clean(record['footprint'])
-            if polygon.area < 0.05:
-                excluded.append({'source': record['source'], 'reason': 'negligible reference footprint'})
-                continue
-            references.append({**record, 'role': spatial_role, 'role_basis': role_basis, 'name': str(record['name']) + (' · ' + str(record['long_name']) if record.get('long_name') else ''), 'footprint': polygon})
-        inferred = not references
-        if inferred:
-            slabs = [r for r in records if r['type'].startswith('IFCSLAB') and r.get('predefined_type') != 'ROOF' and r['footprint'].area > 5]
-            if not slabs:
-                walls = [r for r in records if 'WALL' in r['type']]
-                if not walls:
-                    raise ValueError('No usable room, slab or wall evidence from which to generate a spatial model')
-                domain = clean(unary_union([r['footprint'] for r in walls]).convex_hull)
-                z0, z1 = (min((r['z0'] for r in walls)), max((r['z1'] for r in walls)))
-                slabs = [{'footprint': domain, 'z0': z0, 'z1': z0 + 0.2, 'source': 'inferred-envelope', 'id': -1, 'method': 'wall_hull', 'type': 'INFERRED'}]
-            for index, slab in enumerate(sorted(slabs, key=lambda r: r['z0'])):
-                if index and abs(slab['z0'] - slabs[0]['z0']) < 0.3:
-                    continue
-                levels = sorted({r['z0'] for r in slabs if r['z0'] > slab['z0'] + 0.5})
-                roof = levels[0] if levels else slab['z0'] + 3.0
-                lines = [slab['footprint'].boundary]
-                for wall in records:
-                    if 'WALL' in wall['type'] and wall['z0'] < roof and (wall['z1'] > slab['z0']):
-                        axis = IFC._Analytical_redraw_axis(wall)
-                        if axis:
-                            lines.append(axis[0].intersection(slab['footprint']))
-                rooms = [p for p in polygonize(unary_union(lines)) if slab['footprint'].covers(p.representative_point()) and p.area > 1]
-                for number, room in enumerate(rooms):
-                    references.append({'id': -1000 - index * 1000 - number, 'source': f"inferred-{index}-{number}:{slab['source']}", 'name': f'Inferred room {index + 1}.{number + 1}', 'footprint': clean(room), 'z0': slab['z0'], 'z1': roof, 'storey': slab.get('storey'), 'type': 'INFERRED', 'method': 'wall_partition_inference'})
-            warnings.append({'code': 'ROOMS_INFERRED', 'message': 'No usable IfcSpace footprints; rooms inferred from wall/slab evidence'})
-        if not references:
-            raise ValueError('Reference evidence did not yield any usable room footprints')
-        space_storeys = {}
-        for entity in evidence.entities.values():
-            if entity.type not in {'IFCRELAGGREGATES', 'IFCRELCONTAINEDINSPATIALSTRUCTURE'}:
-                continue
-            parent_index, children_index = (4, 5) if entity.type == 'IFCRELAGGREGATES' else (5, 4)
-            parent = evidence.entities.get(IFC._Analytical_evidence_ref(entity.args[parent_index]))
-            if parent is not None and parent.type == 'IFCBUILDINGSTOREY':
-                for child in entity.args[children_index]:
-                    space_storeys[IFC._Analytical_evidence_ref(child)] = IFC._Analytical_evidence_ref(entity.args[parent_index])
-        groups = defaultdict(list)
-        for r in references:
-            if r['id'] in space_storeys:
-                groups[space_storeys[r['id']]].append(r['z0'])
-        for r in references:
-            r['layout_level'] = float(np.median(groups[space_storeys[r['id']]])) if r['id'] in space_storeys else r['z0']
-            declared = evidence.context.get('storeys', {}).get(r.get('storey'))
-            if declared and (not inferred or abs(declared['elevation']-r['z0']) <= 0.8):
-                r['layout_level'] = declared['elevation']
-            elif declared and inferred:
-                warnings.append({'code': 'INCONSISTENT_INFERRED_STOREY_DATUM', 'message': 'Declared storey elevation conflicts with floor geometry; physical floor elevation retained', 'sources': [r['source']]})
-        level_values = IFC._Analytical_redraw_levels([r['layout_level'] for r in references])
-        bands = []
-        for level in level_values:
-            members = [r for r in references if min(level_values, key=lambda z: abs(z - r['layout_level'])) == level]
-            source_domain = clean(unary_union([r['footprint'] for r in members]))
-            slabs = [r for r in records if r['type'].startswith('IFCSLAB') or r['type'] == 'IFCROOF']
-            candidates = []
-            for slab in slabs:
-                d = min(abs(slab['z0'] - level), abs(slab['z1'] - level))
-                overlap = slab['footprint'].intersection(source_domain).area
-                if d <= 0.8 and overlap >= 0.65 * source_domain.area and (slab['footprint'].area <= 2.5 * source_domain.area):
-                    score = overlap / source_domain.area - 0.2 * d - 0.1 * slab['footprint'].area / source_domain.area
-                    candidates.append((score, slab))
-            slab = max(candidates, key=lambda pair: pair[0])[1] if candidates else None
-            walls = [r for r in records if 'WALL' in r['type'] and r['z0'] < level + 2 and (r['z1'] > level + 0.5) and (r['footprint'].distance(source_domain) < 0.8)]
-            if slab:
-                domain = clean(unary_union([slab['footprint'], source_domain]))
-                bottom = slab['z0'] if level == level_values[0] else 0.5 * (slab['z0'] + slab['z1'])
-                envelope_method = 'nearby_slab_outer_footprint'
-            else:
-                nearby = [w['footprint'] for w in walls]
-                domain = clean(unary_union([source_domain] + nearby).buffer(0.05, join_style=2).buffer(-0.05, join_style=2))
-                bottom = level
-                envelope_method = 'room_and_wall_envelope'
-                warnings.append({'code': 'INFERRED_ENVELOPE', 'message': f'Storey near {level:.3f} m uses room/wall envelope; exterior wall outer-face agreement needs review'})
-            domain = clean(domain.intersection(source_domain.buffer(0.8, join_style=2)))
-            voids = [shape(e['footprint']) for e in excluded if e.get('role') == 'void' and e.get('bottom', 1000000000.0) - 0.25 <= level < e.get('top', -1000000000.0)]
-            if voids:
-                domain = clean(domain.difference(unary_union(voids)))
-            if domain.area > source_domain.area * 1.8:
-                warnings.append({'code': 'LARGE_INFERRED_AREA', 'message': f'Storey near {level:.3f} m includes substantial area beyond source room footprints'})
-            bands.append({'level': level, 'members': members, 'domain': domain, 'bottom': bottom, 'walls': walls, 'envelope_method': envelope_method})
-        if inferred:
-            bands = IFC._Analytical_redraw_normalise_inferred_bands(bands, warnings, config.minimum_cell_height)
-        for index, band in enumerate(bands):
-            if index + 1 < len(bands):
-                band['top'] = bands[index + 1]['bottom']
-            else:
-                height = float(np.median([r['z1'] for r in band['members']]))
-                roofs = [r for r in records if (r['type'].startswith('IFCSLAB') or r['type'] == 'IFCROOF') and min(abs(r['z0'] - height), abs(r['z1'] - height)) < 0.8 and (r['footprint'].intersection(band['domain']).area > 0.5 * band['domain'].area)]
-                band['top'] = max((r['z1'] for r in roofs), default=height)
-            if band['top'] - band['bottom'] < (config.minimum_cell_height if inferred else 0.5):
-                band['top'] = band['bottom'] + 3.0
-                warnings.append({'code': 'ASSUMED_STOREY_HEIGHT', 'message': 'Insufficient height evidence; generated a 3 m storey'})
-        generated = []
-        for number, band in enumerate(bands):
-            if progress:
-                progress('generate_storey_layout', storey=number + 1, total=len(bands))
-            members, domain = (band['members'], band['domain'])
-            linework = [domain.boundary] + [r['footprint'].boundary for r in members]
-            for wall in band['walls']:
-                axis = IFC._Analytical_redraw_axis(wall)
-                if axis:
-                    linework.append(axis[0].intersection(domain))
-            linework.extend(IFC._Analytical_redraw_gap_bisectors(members, domain))
-            member_ids = {r['source'] for r in members}
-            for boundary in evidence.context.get('boundaries', []):
-                if boundary['space'] in member_ids and boundary.get('points'):
-                    p = np.asarray(boundary['points'])
-                    projected = LineString(p[:, :2])
-                    if projected.length > 0.1:
-                        linework.append(projected.intersection(domain))
-            noded = union_all([line for line in linework if not line.is_empty], grid_size=config.drafting_grid)
-            regions = [p for p in polygonize(noded) if domain.covers(p.representative_point()) and p.area > 1e-08]
-            tree = STRtree([r['footprint'] for r in members])
-            owned = defaultdict(list)
-            for polygon in regions:
-                ids = tree.query(polygon)
-                scores = [(polygon.intersection(members[int(i)]['footprint']).area, members[int(i)]['source'], int(i)) for i in ids]
-                if scores and max((s[0] for s in scores)) > 1e-08:
-                    owner = max(scores, key=lambda s: (s[0], s[1]))[2]
-                else:
-                    owner = int(tree.nearest(polygon.representative_point()))
-                owned[owner].append(polygon)
-            for owner, pieces in sorted(owned.items(), key=lambda p: members[p[0]]['source']):
-                reference = members[owner]
-                fitted = make_valid(unary_union(pieces))
-                core = fitted.buffer(-0.075, join_style=2).buffer(0.075, join_style=2)
-                supported = unary_union([core, fitted.intersection(reference['footprint'])])
-                trimmed = make_valid(fitted.intersection(supported))
-                removed = fitted.area - trimmed.area
-                if removed > config.drafting_grid ** 2:
-                    warnings.append({'code': 'UNSUPPORTED_ROOM_BRANCH_OMITTED', 'message': f'Excluded {removed:.6f} square metres of narrow room extensions unsupported by source space geometry', 'sources': [reference['source']]})
-                fitted = trimmed
-                for part, polygon in enumerate(IFC._Analytical_evidence_polygons(fitted)):
-                    if polygon.area < config.minimum_fragment_area:
-                        warnings.append({'code': 'TINY_ROOM_FRAGMENT_OMITTED', 'message': 'Drafting fragment omitted from spatial cells', 'sources': [reference['source']]})
-                        continue
-                    intersection = polygon.intersection(reference['footprint']).area
-                    union = polygon.union(reference['footprint']).area
-                    iou = intersection / union if union else 0.0
-                    source_height = reference['z1'] - reference['z0']
-                    height = band['top'] - band['bottom']
-                    height_agreement = max(0.0, 1 - abs(height - source_height) / max(height, source_height, 0.1))
-                    score = (0.7 * iou + 0.3 * height_agreement) * (0.5 if inferred else 1.0)
-                    identity = reference['source'] + (f':part{part + 1}' if len(IFC._Analytical_evidence_polygons(fitted)) > 1 else '')
-                    ceilings = [r for r in records if r['type'] == 'IFCCOVERING' and r.get('predefined_type') == 'CEILING' and (r['z0'] > band['bottom'] + 0.4) and (r['z0'] < band['top'] + 0.3) and (r['footprint'].intersection(polygon).area > 0.5 * polygon.area)]
-                    air_top = min([r['z0'] for r in ceilings], default=min(reference['z1'], band['top']))
-                    generated.append({'id': identity, 'source_space_id': reference['source'], 'name': reference['name'] or identity, 'role': reference.get('role', 'room'), 'role_basis': reference.get('role_basis', 'geometric_inference'), 'air_top': air_top, 'air_volume': polygon.area * max(0.0, air_top - reference['z0']), 'air_volume_method': 'ceiling_or_source_height_prism_estimate', 'plenum_height': max(0.0, band['top'] - air_top), 'ceiling_sources': [r['source'] for r in ceilings], 'storey': number, 'footprint': mapping(polygon), 'bottom': band['bottom'], 'top': band['top'], 'reference_footprint': mapping(reference['footprint']), 'reference_bottom': reference['z0'], 'reference_top': reference['z1'], 'reference_method': reference['method'], 'envelope_method': band['envelope_method'], 'confidence': {'score': score, 'label': 'high' if score >= 0.85 else 'medium' if score >= 0.6 else 'low', 'footprint_iou': iou, 'height_agreement': height_agreement, 'meaning': 'heuristic agreement score; not a calibrated probability'}, 'reference_area': reference['footprint'].area, 'area': polygon.area, 'boundary_displacement_max_m': polygon.boundary.hausdorff_distance(reference['footprint'].boundary)})
-        IFC._Analytical_redraw_tall_spaces(generated, warnings, config)
-        IFC._Analytical_redraw_merge_service_spaces(generated, warnings, excluded, records)
-        from shapely.geometry import Polygon
-        occupied_storeys = {}
-        repair_distance = min(0.005, config.geometry_tolerance / 4, config.drafting_grid / 2)
-        for room in list(generated):
-            original = shape(room['footprint'])
-            repaired, repair = IFC._Analytical_redraw_remove_numerical_holes(original)
-            repaired = repaired.simplify(repair_distance, preserve_topology=True)
-            level = (room['bottom'], room['top'])
-            occupied = occupied_storeys.get(level, Polygon())
-            repaired = repaired.difference(occupied)
-            occupied_storeys[level] = occupied.union(repaired)
-            room['footprint'] = mapping(repaired)
-            room['area'] = repaired.area
-            if repair['holes_removed']:
-                warnings.append({'code': 'NUMERICAL_FOOTPRINT_HOLES_REMOVED', 'message': f"Removed {repair['holes_removed']} numerical footprint holes totalling {repair['area_m2']:.12g} square metres", 'sources': [room['source_space_id']], **repair})
-            changed_area = original.symmetric_difference(repaired).area
-            if changed_area > 1e-9:
-                warnings.append({'code': 'FOOTPRINT_REGULARISED_FOR_NATIVE_EXPORT', 'message': f'Building-scale footprint repair changed {changed_area:.9f} square metres', 'sources': [room['source_space_id']], 'changed_area_m2': changed_area, 'simplification_distance_m': repair_distance})
-            parts = sorted(IFC._Analytical_evidence_polygons(repaired), key=lambda p: (-p.area, p.bounds))
-            if not parts:
-                if inferred and occupied.buffer(repair_distance).covers(original):
-                    generated.remove(room)
-                    warnings.append({'code': 'COVERED_INFERRED_FRAGMENT_ABSORBED', 'message': f'Inferred drafting fragment ({original.area:.9g} m2) is already covered by neighbouring cells in the same height band', 'sources': [room['source_space_id']]})
-                    continue
-                raise ValueError('Footprint repair removed a room: ' + room['id'])
-            if len(parts) <= 1:
-                continue
-            generated.remove(room)
-            for index, part in enumerate(parts):
-                if part.area < config.minimum_fragment_area:
-                    warnings.append({'code': 'TINY_ROOM_FRAGMENT_OMITTED', 'message': 'Disconnected numerical drafting fragment omitted', 'sources': [room['source_space_id']]})
-                    continue
-                generated.append({**room, 'id': room['id'] + (f':component{index + 1}' if index else ''), 'footprint': mapping(part), 'area': part.area, 'confidence': dict(room['confidence'])})
-        IFC._Analytical_redraw_absorb_slivers(generated, warnings)
-        IFC._Analytical_redraw_regularise_point_contacts(generated, warnings, min(config.drafting_grid/1000, max(config.tolerance, 1e-6)))
-        represented = {r['source_space_id'] for r in generated} | {s['source'] for r in generated for s in r.get('absorbed_source_spaces', [])}
-        missing = [{'source': r['source'], 'reason': 'fully overlapped or unassigned source footprint'} for r in references if r['source'] not in represented]
-        reference_area = sum((r['footprint'].area for r in references))
-        covered_area = sum((r['footprint'].intersection(unary_union([shape(g['footprint']) for g in generated if g['source_space_id'] == r['source'] or any((s['source'] == r['source'] for s in g.get('absorbed_source_spaces', [])))])).area for r in references if r['source'] in represented))
-        fidelity = {'reference_spaces': len(references), 'represented_source_spaces': len(represented), 'source_space_coverage': len(represented) / len(references), 'source_area_coverage': covered_area / reference_area, 'excluded_source_spaces': excluded, 'unrepresented_source_spaces': missing, 'weighted_footprint_iou': sum((r['confidence']['footprint_iou'] * r['area'] for r in generated)) / max(sum((r['area'] for r in generated)), 1e-09), 'confidence_score': sum((r['confidence']['score'] * r['area'] for r in generated)) / max(sum((r['area'] for r in generated)), 1e-09), 'independent_ground_truth': False, 'prismatic_storey_approximation': True, 'drafting_grid_m': 0.01, 'notes': ['Roofs, split levels and tall spaces are regularised into storey prisms; review height changes.', 'Agreement is measured against usable IFC evidence, which may itself be inaccurate.', 'Construction-layer assignments and thermal exposure still require review.']}
-        aliases = {}
-        for reference in references:
-            if reference['source'] in represented:
-                continue
-            for candidate in references:
-                if candidate['source'] not in represented or abs(reference['z0'] - candidate['z0']) > 0.25:
-                    continue
-                overlap = reference['footprint'].intersection(candidate['footprint']).area
-                union = reference['footprint'].union(candidate['footprint']).area
-                if overlap / max(union, 1e-09) > 0.995 and abs(reference['z1'] - candidate['z1']) < 0.25:
-                    aliases[reference['source']] = candidate['source']
-                    break
-        for room in generated:
-            room['source_aliases'] = sorted((source for source, primary in aliases.items() if primary == room['source_space_id']))
-        fidelity['coincident_source_aliases'] = aliases
-        if aliases:
-            warnings.append({'code': 'COINCIDENT_SOURCE_SPACES', 'message': f'{len(aliases)} coincident source-space records are represented as aliases, not overlapping cells'})
-        excluded_ids = {r['source'] for r in excluded}
-        total_source = sum((r['type'] == 'IFCSPACE' and r['source'] not in excluded_ids for r in records))
-        fidelity['eligible_source_space_records'] = total_source or len(references)
-        actual_space_records = evidence.statistics.get('source_spaces')
-        if actual_space_records is None:
-            actual_space_records = sum(e.type == 'IFCSPACE' for e in evidence.entities.values())
-        fidelity['source_space_coverage_applicable'] = actual_space_records > 0
-        if actual_space_records == 0:
-            fidelity['source_space_coverage_basis'] = 'No source IfcSpace records; coverage is not applicable, not a confidence score'
-            fidelity['inferred_reference_coverage'] = fidelity['source_space_coverage']
-            fidelity['eligible_source_space_records'] = 0
-            # Neutral coverage keeps legacy consumers from treating overlapping
-            # inferred floor references as missing authoritative IFC rooms.
-            fidelity['source_space_coverage'] = 1.0
-        fidelity['source_geometry_availability'] = len(references) / max(total_source, len(references), 1)
-        opening_evidence, fill_types = IFC._Analytical_redraw_opening_evidence(records, evidence.entities)
-        inferred_openings = sum(r['evidence_method'] == 'source_fill_geometry' for r in opening_evidence)
-        fidelity['opening_evidence_from_fill_geometry'] = inferred_openings
-        if inferred_openings:
-            warnings.append({'code': 'OPENINGS_FROM_SOURCE_FILL_GEOMETRY', 'message': f'{inferred_openings} window/door objects provide aperture evidence without usable IfcOpeningElement geometry'})
-        return {'format_version': 1, 'method': 'generative_redraw', 'origin': evidence.origin, 'modelling_config': {'geometry_tolerance': config.geometry_tolerance, 'drafting_grid': config.drafting_grid, 'minimum_cell_height': config.minimum_cell_height, 'minimum_fragment_area': config.minimum_fragment_area}, 'source_boundaries': [b for b in evidence.context.get('boundaries', []) if b['space'] in represented], 'construction_evidence': [{'id': r['source'], 'type': r['type'], 'footprint': mapping(r['footprint']), 'predefined_type': r.get('predefined_type'), 'bottom': r['z0'], 'top': r['z1'], 'materials': evidence.context.get('materials', {}).get(r['id'], []), 'points': r['points'].tolist(), 'faces': r.get('faces', [])} for r in records if r['type'] != 'IFCSPACE' and r['type'] != 'IFCOPENINGELEMENT'], 'rooms': generated, 'openings': [], 'fidelity': fidelity, 'warnings': warnings, 'reference_openings': opening_evidence, 'fill_types': fill_types}
-
-    @staticmethod
-    def _Analytical_redraw_partition_wall_gaps(members, domain, reach=0.8):
-        """Continue room partitions through wall thickness to the envelope.
-
-        An unpartitioned exterior wall strip can wrap around many rooms and
-        be assigned wholesale to one distant space. Subdivide only the gaps;
-        room evidence remains unchanged and no wall-volume cells are created.
-        """
-        import math
-        from shapely.geometry import LineString
-        from shapely.ops import unary_union
-        gaps = domain.difference(unary_union([r['footprint'] for r in members]))
-        if gaps.is_empty:
-            return []
-        lines = []
-        for record in members:
-            polygons = list(IFC._Analytical_evidence_polygons(record['footprint']))
-            rings = [ring for polygon in polygons for ring in [polygon.exterior] + list(polygon.interiors)]
-            for ring in rings:
-                coordinates = list(ring.coords)
-                for a, b in zip(coordinates, coordinates[1:]):
-                    dx, dy = b[0]-a[0], b[1]-a[1]
-                    length = math.hypot(dx, dy)
-                    if length < 1e-8:
-                        continue
-                    dx, dy = reach*dx/length, reach*dy/length
-                    extension = LineString([(a[0]-dx, a[1]-dy), (b[0]+dx, b[1]+dy)]).intersection(gaps)
-                    if not extension.is_empty:
-                        lines.append(extension)
-        return lines
-
-    @staticmethod
-    def _Analytical_redraw_tall_spaces(rooms, warnings, config):
-        """Span explicitly identified atria/shafts without duplicating upper volume."""
-        from shapely.geometry import mapping, shape
-        for room in list(rooms):
-            if room.get('role') not in {'atrium', 'shaft'} or room['reference_top'] < room['top'] + 0.4:
-                continue
-            levels = sorted({r['bottom'] for r in rooms} | {r['top'] for r in rooms})
-            top = min(levels, key=lambda z: abs(z - room['reference_top']))
-            if abs(top - room['reference_top']) > 0.4:
-                warnings.append({'code': 'TALL_SPACE_REQUIRES_REVIEW', 'message': 'Tall-space height does not resolve to an analytical floor; retained storey extent', 'sources': [room['source_space_id']]})
-                continue
-            footprint = shape(room['footprint'])
-            affected = [r for r in rooms if r is not room and r['bottom'] >= room['top'] - 0.01 and (r['bottom'] < top - 0.01) and (shape(r['footprint']).intersection(footprint).area > 0.001)]
-            if any((r['top'] > top + 0.01 for r in affected)) or (room.get('role_basis') != 'user_override' and any((shape(r['reference_footprint']).intersection(footprint).area > 0.2 * r['reference_area'] for r in affected))):
-                warnings.append({'code': 'TALL_SPACE_CONFLICT', 'message': 'Tall-space evidence conflicts with upper rooms; requires classification override', 'sources': [room['source_space_id']]})
-                continue
-            room['top'] = top
-            room['air_top'] = room['reference_top']
-            room['air_volume'] = room['area'] * (room['reference_top'] - room['reference_bottom'])
-            for other in affected:
-                rooms.remove(other)
-                for index, poly in enumerate(IFC._Analytical_evidence_polygons(shape(other['footprint']).difference(footprint))):
-                    if poly.area >= config.minimum_fragment_area:
-                        rooms.append({**other, 'id': other['id'] + f':tall-cut-{index}', 'footprint': mapping(poly), 'area': poly.area})
-            warnings.append({'code': 'TALL_SPACE_RECONSTRUCTED', 'message': 'Tall spatial cell spans analytical storeys; overlapping upper volume excluded', 'sources': [room['source_space_id']]})
 
     @staticmethod
     def _Analytical_redraw_gap_bisectors(members, domain):
@@ -9438,26 +9010,6 @@ class IFC:
                     end = a + direction * (hi + 0.3) + normal * distance * 0.5
                     lines.append(LineString([start, end]).intersection(domain))
         return lines
-
-    @staticmethod
-    def _Analytical_redraw_remove_numerical_holes(geometry, area_tolerance=0.1):
-        """Remove building-scale footprint voids below the usable-area threshold."""
-        from shapely.geometry import Polygon
-        from shapely.ops import unary_union
-        parts = []
-        count = 0
-        area = 0.0
-        for polygon in IFC._Analytical_evidence_polygons(geometry):
-            holes = []
-            for ring in polygon.interiors:
-                hole_area = Polygon(ring).area
-                if hole_area < area_tolerance:
-                    count += 1
-                    area += hole_area
-                else:
-                    holes.append(ring)
-            parts.append(Polygon(polygon.exterior, holes))
-        return unary_union(parts), {'holes_removed': count, 'area_m2': area, 'maximum_hole_area_m2': area_tolerance}
 
     @staticmethod
     def _Analytical_redraw_prism(polygon, bottom, top, tolerance):
@@ -9756,375 +9308,6 @@ class IFC:
         return topology
 
     @staticmethod
-    def _Analytical_redraw_remove_exterior_ledges(rooms, warnings, tolerance):
-        """Align narrow exterior setbacks between touching floor bands without gaps.
-
-        Trim the projecting envelope back to the adjoining floor outline.
-        Interior partitions and substantial setbacks remain.
-        Changes are transactional and bounded by the modelling tolerance.
-        """
-        from collections import defaultdict
-        from shapely.geometry import shape, mapping, Polygon
-        from shapely.ops import unary_union
-        groups = defaultdict(list)
-        for room in rooms:
-            groups[room['bottom'], room['top']].append(room)
-        polygons = {id(r): shape(r['footprint']) for r in rooms}
-        original = dict(polygons)
-        changes = 0
-        for _ in range(len(groups)):
-            changed = False
-            envelopes = {level: unary_union([polygons[id(r)] for r in members])
-                         for level, members in groups.items()}
-            for level, members in groups.items():
-                for other, envelope in envelopes.items():
-                    if level == other or min(abs(level[1]-other[0]), abs(other[1]-level[0])) > 1e-7:
-                        continue
-                    current = unary_union([polygons[id(r)] for r in members])
-                    missing = current.difference(envelope)
-                    patches = [missing] if missing.geom_type == 'Polygon' else list(getattr(missing, 'geoms', []))
-                    for patch in patches:
-                        if patch.is_empty or patch.area <= 1e-18 or patch.geom_type != 'Polygon':
-                            continue
-                        # Only an exterior ledge, never an internal shaft or void.
-                        exterior = unary_union([Polygon(p.exterior).boundary for p in
-                            ([current] if current.geom_type == 'Polygon' else current.geoms)])
-                        if patch.boundary.intersection(exterior).length <= 1e-9:
-                            continue
-                        if not patch.buffer(-tolerance/2).is_empty:
-                            continue
-                        updates = []
-                        for room in members:
-                            before = polygons[id(room)]
-                            if before.intersection(patch).area <= 1e-18:
-                                continue
-                            after = before.difference(patch)
-                            if after.geom_type != 'Polygon' or not after.is_valid or after.is_empty:
-                                updates = []
-                                break
-                            if after.hausdorff_distance(before) > tolerance:
-                                updates = []
-                                break
-                            updates.append((room, after))
-                        if updates:
-                            for room, after in updates:
-                                polygons[id(room)] = after
-                            changes += 1
-                            changed = True
-            if not changed:
-                break
-        if not changes:
-            return
-        for members in groups.values():
-            ps = [polygons[id(r)] for r in members]
-            if sum(p.area for p in ps)-unary_union(ps).area > 1e-8:
-                raise ValueError('Exterior ledge removal would overlap room footprints')
-        added = sum(polygons[id(r)].area-original[id(r)].area for r in rooms)
-        volume = sum((polygons[id(r)].area-original[id(r)].area)*(r['top']-r['bottom']) for r in rooms)
-        for room in rooms:
-            poly = polygons[id(room)]
-            room.update(footprint=mapping(poly), area=poly.area)
-        warnings.append(dict(code='EXTERIOR_LEDGES_REMOVED', message=f'Narrow exterior ledges removed by aligning adjacent floor envelopes within {tolerance:g} m; {changes} patches, volume change {volume:.9g} m3', patches=changes, removed_area_m2=-added, removed_volume_m3=-volume, tolerance_m=tolerance))
-
-    @staticmethod
-    def _Analytical_redraw_assemble(plan, config=None, progress=None):
-        from collections import defaultdict
-        from shapely import make_valid
-        from shapely.geometry import shape
-        from shapely.ops import unary_union
-        from topologicpy.Topology import Topology
-        from topologicpy.Cell import Cell
-        from topologicpy.CellComplex import CellComplex
-        from topologicpy.Cluster import Cluster
-        from topologicpy.Dictionary import Dictionary
-        config = config or IFC._Analytical_model_Config()
-        if plan.get('buildings'):
-            results = []
-            for entry in plan['buildings']:
-                child = IFC._Analytical_redraw_assemble(entry['plan'], config, progress)
-                child.building_id = entry['id']
-                results.append(child)
-            return IFC._Analytical_buildings_combine(results, plan.get('origin', [0.0, 0.0, 0.0]))
-        if not plan.get('_exterior_ledge_cleanup_checked'):
-            import copy
-            candidate = copy.deepcopy(plan)
-            candidate['_exterior_ledge_cleanup_checked'] = True
-            warning_count = len(candidate.get('warnings', []))
-            IFC._Analytical_redraw_remove_exterior_ledges(candidate['rooms'], candidate.setdefault('warnings', []), config.geometry_tolerance)
-            if len(candidate['warnings']) > warning_count:
-                try:
-                    cleaned = IFC._Analytical_redraw_assemble(candidate, config, progress)
-                    IFC._Analytical_persistence_geometry_signature(cleaned.topology)
-                    metrics = [w for w in candidate['warnings'][warning_count:] if w['code'] == 'EXTERIOR_LEDGES_REMOVED']
-                    cleaned.statistics['exterior_ledge_cleanup'] = metrics
-                    for metric in metrics:
-                        cleaned.diagnostics.append(IFC._Analytical_model_Diagnostic(metric['code'], metric['message'], 'warning'))
-                    return cleaned
-                except (ValueError, RuntimeError, TypeError):
-                    plan.setdefault('warnings', []).append(dict(code='EXTERIOR_LEDGE_CLEANUP_REQUIRES_REVIEW', message='Exterior ledge cleanup could not preserve closed room solids; original geometry retained'))
-        IFC._Analytical_redraw_refresh_fidelity(plan)
-        result = IFC._Analytical_model_Result(origin=plan.get('origin', [0.0, 0.0, 0.0]))
-        for warning in plan.get('warnings', []):
-            if warning['code'] == 'EXTERIOR_LEDGE_CLEANUP_REQUIRES_REVIEW':
-                result.diagnostics.append(IFC._Analytical_model_Diagnostic(warning['code'], warning['message'], 'warning'))
-        cells = []
-        common_only = (bool(plan.get('exterior_envelope') or plan.get('facade_envelope')) or len(plan['rooms']) > 1) and plan.get('assembly_strategy') != 'native_cells_no_attributes'
-        by_level = defaultdict(list)
-        for room in plan['rooms']:
-            polygon = make_valid(shape(room['footprint']))
-            by_level[room['bottom'], room['top']].append(polygon)
-        for key, ps in by_level.items():
-            if sum((p.area for p in ps)) - unary_union(ps).area > 0.0001:
-                raise ValueError(f'Edited/generated room footprints overlap in storey {key}')
-        for index, room in enumerate(plan['rooms']):
-            if progress and index % 20 == 0:
-                progress('construct_clean_cells', rooms=index, total=len(plan['rooms']))
-            polygon = make_valid(shape(room['footprint']))
-            try:
-                cell = None if common_only else IFC._Analytical_redraw_prism(polygon, room['bottom'], room['top'], config.tolerance)
-                expected = polygon.area * (room['top'] - room['bottom'])
-                if not common_only and (not Topology.IsInstance(cell, 'Cell') or abs(Cell.Volume(cell, mantissa=8) - expected) > max(0.001, expected * 1e-05)):
-                    raise ValueError('Native prism construction did not preserve its designed volume')
-                if cell is not None:
-                    Topology.SetDictionary(cell, {'bim2bem_space_id': room['id'], 'source_space_id': room['source_space_id'], 'TOPOLOGIC_name': room['name'] + ':' + str(index), 'confidence_score': room['confidence']['score']})
-                cells.append(cell)
-                result.spaces.append({'id': room['id'], 'name': room['name'] + ':' + str(index), 'source_space_id': room['source_space_id'], 'seed': [polygon.representative_point().x, polygon.representative_point().y, 0.5 * (room['bottom'] + room['top'])], 'analytical_volume': expected, 'source_volume': room['reference_area'] * (room['reference_top'] - room['reference_bottom']), 'confidence': room['confidence'], 'storey': room['storey']})
-                result.spaces[-1].update({k: room[k] for k in ('role', 'role_basis', 'air_volume', 'air_volume_method', 'air_top', 'plenum_height', 'ceiling_sources', 'absorbed_source_spaces') if k in room})
-            except (ValueError, RuntimeError, TypeError) as exc:
-                result.diagnostics.append(IFC._Analytical_model_Diagnostic('CELL_REQUIRES_REVIEW', str(exc), 'warning', [room['id']]))
-        if not cells:
-            raise ValueError('Could not generate any closed native cells')
-
-        def fallback_cells():
-            if any((c is None for c in cells)):
-                return [IFC._Analytical_redraw_prism(shape(r['footprint']), r['bottom'], r['top'], config.tolerance) for r in plan['rooms']]
-            return cells
-        if progress:
-            progress('assemble_cell_complex', cells=len(cells))
-        if plan.get('exterior_envelope') or plan.get('facade_envelope'):
-            try:
-                envelope = {**plan.get('exterior_envelope', {'facets': []}), 'facades': plan.get('facade_envelope'), 'config': plan.get('modelling_config', {})}
-                topology = IFC._Analytical_envelope_shaped_complex(plan['rooms'], envelope, config.tolerance, progress)
-            except (ValueError, RuntimeError) as exc:
-                result.diagnostics.append(IFC._Analytical_model_Diagnostic('EXTERIOR_FIT_REQUIRES_REVIEW', str(exc) + '; retained regularised spatial cells', 'warning'))
-                plan['fidelity']['exterior_fit_applied'] = False
-                plan['fidelity']['prismatic_storey_approximation'] = True
-                if common_only:
-                    try:
-                        topology = IFC._Analytical_cellular_shared_complex(plan['rooms'], config.tolerance, progress, grid=config.drafting_grid)
-                    except (ValueError, RuntimeError) as shared_error:
-                        result.diagnostics.append(IFC._Analytical_model_Diagnostic('SHARED_ASSEMBLY_REQUIRES_REVIEW', str(shared_error), 'warning'))
-                        topology = IFC._Analytical_redraw_sew_cells(fallback_cells(), config.tolerance)
-                else:
-                    topology = CellComplex.ByCells(cells, tolerance=config.tolerance, silent=True)
-            else:
-                plan['fidelity']['exterior_fit_applied'] = True
-                plan['fidelity'].update({k: envelope[k] for k in ('faces_before_coalescing', 'faces_after_coalescing') if k in envelope})
-        elif plan.get('assembly_strategy') == 'native_cells_no_attributes':
-            from topologicpy.Core import Core
-            topology = Core.CellComplex.ByCells(cells, tolerance=config.tolerance)
-        elif common_only and len(cells) == len(plan['rooms']):
-            try:
-                topology = IFC._Analytical_cellular_shared_complex(plan['rooms'], config.tolerance, progress, grid=0 if plan.get('modelling_config', {}).get('exact_shared_edges') else min(config.drafting_grid, 0.001))
-            except (ValueError, RuntimeError) as exc:
-                topology = IFC._Analytical_redraw_sew_cells(fallback_cells(), config.tolerance)
-                result.diagnostics.append(IFC._Analytical_model_Diagnostic('SHARED_ASSEMBLY_REQUIRES_REVIEW', str(exc), 'warning'))
-        else:
-            from topologicpy.Core import Core
-            topology = Core.CellComplex.ByCells(cells, tolerance=config.tolerance) if len(cells) == 1 else CellComplex.ByCells(cells, tolerance=config.tolerance, silent=True)
-        if not Topology.IsInstance(topology, 'CellComplex') and len(cells) > 1:
-            if not Topology.IsInstance(topology, 'Cluster') or not Topology.Cells(topology):
-                topology = IFC._Analytical_redraw_sew_cells(fallback_cells(), config.tolerance)
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic('DISCONNECTED_CELL_COLLECTION', 'Connected native CellComplexes and isolated closed cells retained as an editable collection', 'warning'))
-        result.topology = topology
-        result.statistics.update(rooms=len(cells), generated_rooms=len(plan['rooms']), analytical_volume=sum((r['analytical_volume'] for r in result.spaces)), topology_type=Topology.TypeAsString(topology), method='generative_redraw')
-        removed_faces = Dictionary.ValueAtKey(Topology.Dictionary(topology), 'removed_zero_volume_internal_faces') or 0
-        shared_assembly = Dictionary.ValueAtKey(Topology.Dictionary(topology), 'native_shared_face_assembly')
-        if shared_assembly:
-            metrics = {'method': shared_assembly, **{key: Dictionary.ValueAtKey(Topology.Dictionary(topology), key) for key in ('native_interface_precision_m', 'maximum_room_volume_error_m3')}}
-            result.statistics['shared_face_assembly'] = metrics
-            plan['fidelity']['shared_face_assembly'] = metrics
-        sewing = {key: Dictionary.ValueAtKey(Topology.Dictionary(topology), key) for key in ('numerical_residual_regions_removed', 'numerical_residual_volume_m3', 'native_sewing_repaired')}
-        if sewing['numerical_residual_regions_removed'] or sewing['native_sewing_repaired']:
-            result.statistics['native_sewing'] = sewing
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic('NATIVE_SEWING_REPAIRED', f"Native shared-room sewing repaired; removed {sewing['numerical_residual_regions_removed'] or 0} unowned microscopic regions ({sewing['numerical_residual_volume_m3'] or 0:.9g} m3)", 'warning'))
-        if removed_faces:
-            result.statistics['removed_zero_volume_internal_faces'] = removed_faces
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic('ZERO_VOLUME_INTERNAL_PARTITIONS_REMOVED', f'Removed {removed_faces} opposite coincident internal faces; closed-room volumes retained', 'warning'))
-        if progress:
-            progress('identify_spatial_cells')
-        IFC._Analytical_redraw_boundaries(result, plan, config, progress)
-        result.fidelity = plan['fidelity']
-        if progress:
-            progress('classify_boundary_patches', native_faces=len(result.boundaries))
-        IFC._Analytical_boundary_semantics_assign(result, plan, config)
-        IFC._Analytical_envelope_measure_roof(result, plan)
-        result.fidelity = plan['fidelity']
-        result.fidelity['native_cell_coverage'] = result.statistics['rooms'] / len(plan['rooms'])
-        result.fidelity['native_topology_connected'] = Topology.IsInstance(result.topology, 'CellComplex') or Topology.IsInstance(result.topology, 'Cell')
-        result.editable_plan = plan
-        dictionary = Dictionary.PythonDictionary(Topology.Dictionary(result.topology)) or {}
-        Topology.SetDictionary(result.topology, {**dictionary, 'bim2bem_world_origin': result.origin, 'method': 'generative_redraw'})
-        return result
-
-    @staticmethod
-    def _Analytical_redraw_refresh_fidelity(plan):
-        """Re-measure agreement after manual edits; never retain stale fit scores."""
-        from collections import defaultdict
-        from shapely.geometry import shape
-        from shapely.ops import unary_union
-        grouped = defaultdict(list)
-        references = {}
-        weighted_iou = weighted_score = total = covered = reference_area = 0.0
-        for room in plan['rooms']:
-            fitted = shape(room['footprint'])
-            original = shape(room['reference_footprint'])
-            intersection, union = (fitted.intersection(original).area, fitted.union(original).area)
-            iou = intersection / max(union, 1e-09)
-            height = room['top'] - room['bottom']
-            original_height = room['reference_top'] - room['reference_bottom']
-            agreement = max(0.0, 1 - abs(height - original_height) / max(height, original_height, 0.1))
-            reliability = 0.5 if room['reference_method'] == 'wall_partition_inference' else 0.7 if room['reference_method'] == 'convex_hull_fallback' else 1.0
-            score = (0.7 * iou + 0.3 * agreement) * reliability
-            room['area'] = fitted.area
-            if 'air_top' in room:
-                room['air_volume'] = fitted.area * max(0.0, room['air_top'] - room['reference_bottom'])
-            room['confidence'].update(score=score, label='high' if score >= 0.85 else 'medium' if score >= 0.6 else 'low', footprint_iou=iou, height_agreement=agreement)
-            room['boundary_displacement_max_m'] = fitted.boundary.hausdorff_distance(original.boundary)
-            grouped[room['source_space_id']].append(fitted)
-            references[room['source_space_id']] = original
-            total += fitted.area
-            weighted_iou += fitted.area * iou
-            weighted_score += fitted.area * score
-        for identity, original in references.items():
-            reference_area += original.area
-            covered += original.intersection(unary_union(grouped[identity])).area
-        fidelity = plan['fidelity']
-        aliases = fidelity.get('coincident_source_aliases', {})
-        absorbed = {s['source'] for r in plan['rooms'] for s in r.get('absorbed_source_spaces', [])}
-        represented_records = len(set(grouped) | absorbed | {source for source, primary in aliases.items() if primary in grouped})
-        fidelity.update(weighted_footprint_iou=weighted_iou / max(total, 1e-09), confidence_score=weighted_score / max(total, 1e-09), source_area_coverage=covered / max(reference_area, 1e-09), represented_source_spaces=len(grouped), represented_source_records=represented_records, source_space_coverage=represented_records / max(fidelity.get('eligible_source_space_records', fidelity['reference_spaces']), 1), confidence_recomputed=True)
-
-        if fidelity.get('source_space_coverage_applicable') is False:
-            fidelity['inferred_reference_coverage'] = represented_records / max(fidelity['reference_spaces'], 1)
-            fidelity['source_space_coverage'] = 1.0
-
-    @staticmethod
-    def _Analytical_redraw_absorb_slivers(rooms, warnings):
-        """Reassign tiny drafting fragments across a shared edge, never leave holes."""
-        from shapely.geometry import mapping, shape
-        for room in sorted(list(rooms), key=lambda r: r['area']):
-            drafting_fragment = room['area'] < 0.1 and room['reference_area'] > 20 * room['area']
-            if room not in rooms or (room['area'] >= 0.03 and (not drafting_fragment)):
-                continue
-            polygon = shape(room['footprint'])
-            candidates = []
-            for other in rooms:
-                if other is room or other['storey'] != room['storey'] or other['area'] < 0.03:
-                    continue
-                target = shape(other['footprint'])
-                shared = polygon.boundary.intersection(target.boundary).length
-                if shared > 0.001:
-                    merged = polygon.union(target)
-                    if merged.geom_type == 'Polygon' and merged.is_valid:
-                        candidates.append((shared, other['id'], other, merged))
-            if candidates:
-                _, _, target, merged = max(candidates, key=lambda c: (c[0], c[1]))
-                target['footprint'] = mapping(merged)
-                target['area'] = merged.area
-                target.setdefault('absorbed_fragments', []).append({'source': room['source_space_id'], 'area': polygon.area})
-                rooms.remove(room)
-                warnings.append({'code': 'DRAFTING_SLIVER_REASSIGNED', 'message': f'Reassigned a {polygon.area:.6f} m² fragment across its longest shared edge', 'sources': [room['source_space_id'], target['source_space_id']]})
-
-    @staticmethod
-    def _Analytical_redraw_boundaries(result, plan, config, progress=None):
-        import numpy as np
-        from shapely import make_valid
-        from shapely.geometry import Polygon, mapping
-        from shapely.ops import unary_union
-        from topologicpy.Topology import Topology
-        from topologicpy.Face import Face
-        from topologicpy.Wire import Wire
-        from topologicpy.Vertex import Vertex
-        from topologicpy.Dictionary import Dictionary
-        cells = Topology.Cells(result.topology) if not Topology.IsInstance(result.topology, 'Cell') else [result.topology]
-        from topologicpy.Cell import Cell
-        assigned = set()
-        for record in result.spaces:
-            matched = [c for c in cells if IFC._Analytical_validation_contains(c, record['seed'], config.tolerance)]
-            if len(matched) == 1:
-                Topology.SetDictionary(matched[0], {'bim2bem_space_id': record['id'], 'TOPOLOGIC_name': record['name'], 'source_space_id': record['source_space_id']})
-                assigned.add(next((i for i, c in enumerate(cells) if Topology.IsSame(c, matched[0]))))
-                record['analytical_volume'] = Cell.Volume(matched[0], mantissa=8)
-        unresolved_volume = 0.0
-        for index, cell in enumerate(cells):
-            if index in assigned:
-                continue
-            volume = Cell.Volume(cell, mantissa=8)
-            unresolved_volume += volume
-            points = np.array([Vertex.Coordinates(v, mantissa=10) for v in Topology.Vertices(cell)])
-            height = float(points[:, 2].max() - points[:, 2].min())
-            if height > config.tolerance and volume / height < 0.1:
-                continue
-            identity = f'review-native-region-{index:04d}'
-            name = f'Review additional native region {index}'
-            Topology.SetDictionary(cell, {'bim2bem_space_id': identity, 'TOPOLOGIC_name': name, 'source_space_id': '', 'role': 'unresolved_volume', 'confidence_score': 0.2})
-            pieces = []
-            for face in Topology.Faces(cell):
-                if abs(Face.Normal(face)[2]) > 0.99:
-                    p = [Vertex.Coordinates(v, mantissa=10)[:2] for v in Wire.Vertices(Face.ExternalBoundary(face))]
-                    if len(p) < 3:
-                        continue
-                    polygon = make_valid(Polygon(p))
-                    if polygon.area > 1e-06:
-                        pieces.append(polygon)
-            footprint = unary_union(pieces) if pieces else Polygon(points[:, :2]).convex_hull
-            plan.setdefault('review_regions', []).append({'id': identity, 'footprint': mapping(footprint), 'bottom': float(points[:, 2].min()), 'top': float(points[:, 2].max()), 'role': 'unresolved_volume', 'volume': volume})
-        if unresolved_volume:
-            from topologicpy.Core import Core
-            selected = [cell for index, cell in enumerate(cells) if index in assigned]
-            if not selected:
-                raise ValueError('Native assembly did not retain any cells identified by room seeds.')
-            result.topology = IFC._Analytical_native_cell_collection(selected) if len(selected) > 1 else selected[0]
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic('ADDITIONAL_NATIVE_REGIONS_OMITTED', f'{len(cells) - len(assigned)} residual regions ({unresolved_volume:.3f} m³) excluded from spatial cells', 'warning'))
-        result.statistics['rooms'] = len(assigned)
-        result.statistics['analytical_volume'] = sum((r['analytical_volume'] for r in result.spaces))
-        plan['fidelity']['additional_native_regions'] = len(cells) - len(assigned)
-        plan['fidelity']['unresolved_native_volume_m3'] = unresolved_volume
-        plan['fidelity']['unresolved_native_volume_fraction'] = unresolved_volume / max(result.statistics['analytical_volume'], 1e-09)
-        native_faces = {}
-        # A collection of independent native cells has no indexed host graph.
-        # Build exact face incidence once instead of invoking repeated searches.
-        native_incidence = {}
-        native_shapes = all(getattr(cell, 'shape', None) is not None for cell in cells)
-        if native_shapes:
-            retained_cells = [result.topology] if Topology.IsInstance(result.topology, 'Cell') else Topology.Cells(result.topology)
-            for cell in retained_cells:
-                for member in Topology.Faces(cell):
-                    native_incidence.setdefault(hash(member.shape), []).append((member.shape, cell))
-        if progress:
-            progress('derive_native_boundaries', cells=len(cells))
-        for face in Topology.Faces(result.topology):
-            points = [Vertex.Coordinates(v, mantissa=10) for v in Wire.Vertices(Face.ExternalBoundary(face))]
-            if native_shapes:
-                adjacent = [cell for member, cell in native_incidence.get(hash(face.shape), []) if member.IsSame(face.shape)]
-            else:
-                adjacent = Topology.AdjacentTopologies(face, result.topology, topologyType='cell') or []
-            if not adjacent and len(cells) == 1:
-                adjacent = cells
-            owners = [Dictionary.ValueAtKey(Topology.Dictionary(c), 'bim2bem_space_id') for c in adjacent]
-            owners = [o for o in owners if o]
-            bid = IFC._Analytical_geometry_stable_id('redraw-', points, min(config.tolerance, 1e-8))
-            result.boundaries.append({'id': bid, 'vertices': points, 'owners': owners, 'sources': owners, 'holes': [[Vertex.Coordinates(v, mantissa=10) for v in Wire.Vertices(w)] for w in Face.InternalBoundaries(face)], 'area': Face.Area(face, mantissa=8), 'net_opaque_area': Face.Area(face, mantissa=8), 'kind': 'internal' if len(owners) == 2 else 'external', 'exposure': 'interzone' if len(owners) == 2 else 'unknown', 'physical_or_virtual': 'physical', 'construction_assignment': 'requires_review'})
-            Topology.SetDictionary(face, {'bim2bem_boundary_id': bid, 'owners': owners, 'exposure': 'requires_review'})
-            native_faces[bid] = face
-        result.statistics['boundaries'] = len(result.boundaries)
-        result.statistics['shared_faces'] = sum((b['kind'] == 'internal' for b in result.boundaries))
-        if progress:
-            progress('project_reference_openings', native_faces=len(native_faces))
-        IFC._Analytical_redraw_openings(result, plan, native_faces, config)
-
-    @staticmethod
     def _Analytical_opening_normal(points, tolerance=1e-9):
         """Return a stable opening normal without invoking LAPACK/SVD.
 
@@ -10163,184 +9346,6 @@ class IFC:
                     return None
                 return np.asarray(normal, dtype=float)
         return None
-
-    @staticmethod
-    def _Analytical_redraw_openings(result, plan, native_faces, config):
-        from collections import defaultdict
-        import numpy as np
-        from shapely.geometry import Polygon, MultiPoint, shape
-        from shapely.strtree import STRtree
-        from topologicpy.Topology import Topology
-        from topologicpy.Vertex import Vertex
-        from topologicpy.Face import Face
-        from topologicpy.Wire import Wire
-        from topologicpy.Context import Context
-        from topologicpy.Aperture import Aperture
-        all_boundary_z = [float(point[2]) for boundary in result.boundaries
-                          for point in boundary.get('vertices', [])]
-        absolute_bottom = min(all_boundary_z, default=0.0)
-        bottom_face_tolerance = max(0.05, config.tolerance * 10.0)
-        candidates = []
-        for boundary in result.boundaries:
-            try:
-                plane = IFC._Analytical_geometry_Plane.polygon(boundary['vertices'], config.tolerance)
-            except ValueError:
-                continue
-            points = np.asarray(boundary['vertices'])
-            horizontal = np.array([-plane.normal[1], plane.normal[0], 0.0])
-            distances = points @ horizontal
-            origin = plane.normal * plane.offset
-            segment = MultiPoint(points[:, :2]).convex_hull
-            host = Polygon(plane.project(points), [plane.project(h) for h in boundary.get('holes', [])])
-            is_absolute_bottom = (
-                abs(float(plane.normal[2])) > 0.95 and
-                float(np.ptp(points[:, 2])) <= bottom_face_tolerance and
-                abs(float(np.mean(points[:, 2])) - absolute_bottom) <= bottom_face_tolerance)
-            candidates.append((boundary, plane, host, horizontal, segment,
-                               is_absolute_bottom))
-        tree = STRtree([row[4] for row in candidates]) if candidates else None
-        mapped, missing, removed_doors = (set(), [], [])
-        suppressed_bottom_openings = []
-        occupied = defaultdict(list)
-        written_apertures = []
-        for opening in plan.get('reference_openings', []):
-            foot = shape(opening['footprint'])
-            fill = plan.get('fill_types', {}).get(str(opening['id']), {'kind': 'void', 'source': opening['source']})
-            is_door = fill['kind'] == 'door'
-            if is_door:
-                centre = foot.centroid
-                z = 0.5 * (opening['bottom'] + opening['top'])
-                orphan = False
-                for room in plan['rooms']:
-                    if not room['bottom'] < z < room['top']:
-                        continue
-                    polygon = shape(room['footprint'])
-                    if not polygon.covers(centre):
-                        continue
-                    if polygon.boundary.distance(centre) > 0.3 and any((shape(p).buffer(0.01).covers(centre) for p in room.get('absorbed_internal_footprints', []))):
-                        orphan = True
-                    if polygon.boundary.distance(centre) > 0.3 and any((s.get('footprint') and shape(s['footprint']).boundary.distance(foot) < 0.1 for s in room.get('absorbed_source_spaces', []))):
-                        orphan = True
-                if orphan:
-                    removed_doors.append({'source': opening['source'], 'door_id': fill['source'], 'reason': 'host_partition_removed'})
-                    continue
-            points = np.array(foot.convex_hull.exterior.coords[:-1]) if foot.convex_hull.geom_type == 'Polygon' else None
-            if points is None or tree is None or opening['top'] - opening['bottom'] < 0.05:
-                if is_door:
-                    removed_doors.append({'source': opening['source'], 'door_id': fill['source'], 'reason': 'no_analytical_host'})
-                else:
-                    missing.append(opening['source'])
-                continue
-            rectangle = np.array(foot.minimum_rotated_rectangle.exterior.coords[:-1])
-            vectors = np.roll(rectangle, -1, axis=0) - rectangle
-            lengths = np.linalg.norm(vectors, axis=1)
-            major_direction = vectors[np.argmax(lengths)] / max(lengths.max(), 1e-09)
-            spatial_points = np.array(opening.get('points', [[x, y, z] for x, y in points for z in (opening['bottom'], opening['top'])]))
-            opening_normal = IFC._Analytical_opening_normal(spatial_points,
-                                                            config.tolerance)
-            matches = []
-            suppressed_match = False
-            for index in tree.query(foot.buffer(0.8)):
-                boundary, plane, host, direction, segment, is_absolute_bottom = candidates[int(index)]
-                if opening_normal is not None and abs(plane.normal @ opening_normal) < 0.8:
-                    continue
-                if opening_normal is None and abs(plane.normal[2]) < 0.1 and (lengths.max() > 1.5 * lengths.min()) and (abs(float(direction[:2] @ major_direction)) < 0.8):
-                    continue
-                distance = abs(float(np.array([foot.centroid.x, foot.centroid.y, 0.5 * (opening['bottom'] + opening['top'])]) @ plane.normal - plane.offset))
-                if distance > 0.8:
-                    continue
-                projected = MultiPoint(plane.project(spatial_points)).convex_hull
-                clipped = projected.intersection(host)
-                if clipped.area < 0.05:
-                    continue
-                if is_absolute_bottom:
-                    # The absolute bottom slab is the ground enclosure of the
-                    # analytical model.  Do not turn questionable IFC slab
-                    # openings into holes in that face.
-                    suppressed_match = True
-                    continue
-                score = distance + 0.05 * (1 - min(1.0, clipped.area / max(projected.area, 1e-09)))
-                matches.append((score, distance, int(index), clipped, projected.area))
-            if not matches:
-                if suppressed_match:
-                    suppressed_bottom_openings.append(opening['source'])
-                    continue
-                if is_door:
-                    removed_doors.append({'source': opening['source'], 'door_id': fill['source'], 'reason': 'no_analytical_host'})
-                else:
-                    missing.append(opening['source'])
-                continue
-            best = min(matches, key=lambda m: m[0])
-            best_plane = candidates[best[2]][1]
-            for score, distance, index, clipped, reference_area in matches:
-                boundary, plane, host, direction, _, _ = candidates[index]
-                if np.linalg.norm(best_plane.normal - plane.normal) <= 1e-06:
-                    if abs(best_plane.offset - plane.offset) > 0.02:
-                        continue
-                elif best_plane.normal @ plane.normal < 0.85 or distance > best[1] + 0.1:
-                    continue
-                for polygon in IFC._Analytical_evidence_polygons(clipped):
-                    if polygon.interiors or any((polygon.intersection(p).area > 0.001 for p in occupied[boundary['id']])):
-                        continue
-                    try:
-                        vertices = plane.lift(np.array(polygon.exterior.coords[:-1])).tolist()
-                        projected_face = Face.ByVertices([Vertex.ByCoordinates(*p) for p in vertices], tolerance=min(config.tolerance, 1e-7), silent=True)
-                        if projected_face is None:
-                            continue
-                        offset_faces = IFC._Analytical_offset_aperture_face(
-                            projected_face, 0.001, min(config.tolerance, 1e-7))
-                        if not offset_faces:
-                            continue
-                        fill = plan.get('fill_types', {}).get(str(opening['id']), {'kind': 'void', 'source': opening['source']})
-                        for offset_face in offset_faces:
-                            offset_vertices = [Vertex.Coordinates(v) for v in Wire.Vertices(Face.ExternalBoundary(offset_face))]
-                            if native_faces.get(boundary['id']) is None:
-                                continue
-                            Topology.SetDictionary(offset_face, {'opening_id': fill['source'] or opening['source'], 'kind': fill['kind'], 'host_boundary_id': boundary['id'], 'projection_offset_m': 0.001})
-                            result.openings.append({'id': fill['source'] or opening['source'], 'reference_opening_id': opening['source'], 'boundary_id': boundary['id'], 'vertices': offset_vertices, 'area': Face.Area(offset_face), 'kind': fill['kind'], 'owners': boundary['owners'], 'sources': [opening['source']] + ([opening['source_parent_opening']] if opening.get('source_parent_opening') else []), 'projection_distance_m': distance, 'projection_offset_m': 0.001, 'area_retention': min(1.0, Face.Area(offset_face) / reference_area)})
-                            written_apertures.append((result.openings[-1], offset_face))
-                            boundary['net_opaque_area'] -= Face.Area(offset_face)
-                            occupied[boundary['id']].append(polygon)
-                            mapped.add(opening['source'])
-                    except (ValueError, RuntimeError, TypeError):
-                        continue
-            if opening['source'] not in mapped:
-                if is_door:
-                    removed_doors.append({'source': opening['source'], 'door_id': fill['source'], 'reason': 'no_analytical_host'})
-                else:
-                    missing.append(opening['source'])
-        by_identity = defaultdict(list)
-        for record, face in written_apertures:
-            by_identity[record['id']].append((record, face))
-        for identity, entries in by_identity.items():
-            for index, (record, face) in enumerate(sorted(entries, key=lambda e: (e[0]['boundary_id'], e[0]['vertices']))):
-                record['source_element_id'] = identity
-                if len(entries) > 1:
-                    record['id'] = f'{identity}:fragment{index + 1}'
-                Topology.SetDictionary(face, {'opening_id': record['id'], 'source_element_id': identity, 'kind': record['kind'], 'host_boundary_id': record['boundary_id'], 'projection_offset_m': record['projection_offset_m']})
-        removed_ids = {d['source'] for d in removed_doors}
-        plan['reference_openings'] = [o for o in plan.get('reference_openings', []) if o['source'] not in removed_ids]
-        previous = {d['source']: d for d in plan.get('removed_orphan_doors', [])}
-        previous.update({d['source']: d for d in removed_doors})
-        plan['removed_orphan_doors'] = list(previous.values())
-        plan['fidelity']['removed_orphan_doors'] = plan['removed_orphan_doors']
-        plan['fidelity']['reference_openings'] = len(plan.get('reference_openings', []))
-        plan['fidelity']['mapped_reference_openings'] = len(mapped)
-        plan['fidelity']['opening_mapping_coverage'] = len(mapped) / max(len(plan.get('reference_openings', [])), 1)
-        plan['fidelity']['unmapped_openings'] = sorted(set(missing))
-        plan['fidelity']['opening_fragment_count'] = len(result.openings)
-        plan['fidelity']['suppressed_absolute_bottom_openings'] = sorted(set(suppressed_bottom_openings))
-        plan['fidelity']['split_reference_openings'] = sum(
-            len(entries) > 1 for entries in by_identity.values())
-        attached_count = 0
-        for record, face in written_apertures:
-            host = native_faces[record['boundary_id']]
-            if Aperture.ByTopologyContext(face, Context.ByTopologyParameters(host)) is None:
-                raise ValueError(f"Could not attach analytical aperture {record['id']}")
-            attached_count += 1
-        plan['fidelity']['aperture_faces_attached'] = attached_count
-        if missing:
-            result.diagnostics.append(IFC._Analytical_model_Diagnostic('OPENINGS_REQUIRE_REVIEW', f'{len(set(missing))} reference openings could not be placed confidently; retained in editable plan', 'warning', sorted(set(missing))))
 
     @staticmethod
     def _Analytical_persistence_geometry_signature(topology, tolerance=1e-05):
@@ -10553,43 +9558,6 @@ class IFC:
         metadata = {'format_version': 3, 'geometry_coordinate_frame': 'ifc_world_metres', 'origin': result.origin, 'buildings': entries, 'collection_type': 'independent_buildings'}
         (directory / 'building.metadata.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
         result.statistics.update(native_roundtrip_verified=all((b.statistics.get('native_roundtrip_verified', False) for b in result.buildings)), brep_coordinate_frame='ifc_world_metres', persistence_format='independent_buildings+BREP+JSON', native_cells_verified=sum((b.statistics.get('native_cells_verified', 0) for b in result.buildings)))
-
-    @staticmethod
-    def _Analytical_api_analytical_model(source, options=None, coordinate_frame='world', verify=True, progress=None):
-        """Return a reviewable Result with independent building CellComplexes.
-
-        Accepts an IFC path or native IFCModel. Native import is unchanged. World
-        coordinates are the public default; editable plans explicitly retain their
-        own local calculation origin. No result is certified simulation-ready.
-        """
-        if coordinate_frame not in {'world', 'local'}:
-            raise ValueError("coordinate_frame must be 'world' or 'local'")
-        config = IFC._Analytical_model_Config(**options) if isinstance(options, dict) else options or IFC._Analytical_model_Config()
-        if not isinstance(config, IFC._Analytical_model_Config):
-            raise TypeError('options must be a Config or a dictionary of Config fields')
-        try:
-            result = IFC._Analytical_redraw_generate(source, config, progress)
-        except (ValueError, RuntimeError, OSError) as exc:
-            return IFC._Analytical_model_Result(diagnostics=[IFC._Analytical_model_Diagnostic('ANALYTICAL_RECONSTRUCTION_FAILED', str(exc), 'error')])
-        models = result.buildings or [result]
-        if verify:
-            for building in models:
-                if building.topology is None:
-                    continue
-                try:
-                    signatures = IFC._Analytical_persistence_geometry_signature(building.topology, config.tolerance)
-                    building.statistics.update(geometry_verified=True, verified_shared_faces=signatures[2], verified_cells=len(signatures[0]))
-                except ValueError as exc:
-                    building.diagnostics.append(IFC._Analytical_model_Diagnostic('GEOMETRY_REQUIRES_REVIEW', str(exc), 'warning'))
-                    building.statistics['geometry_verified'] = False
-            result.statistics['geometry_verified'] = all((b.statistics.get('geometry_verified', False) for b in models))
-        if coordinate_frame == 'world':
-            if result.buildings:
-                result = IFC._Analytical_buildings_combine([IFC._Analytical_api_world(b) for b in result.buildings], [0.0, 0.0, 0.0])
-                result.statistics['geometry_verified'] = all((b.statistics.get('geometry_verified', False) for b in result.buildings))
-            else:
-                result = IFC._Analytical_api_world(result)
-        return result
 
     @staticmethod
     def _Analytical_api_world(result):
@@ -17950,84 +16918,6 @@ class IFC:
             if objects[ident].is_a('IfcFurnishingElement') or objects[ident].is_a('IfcOpeningElement'):
                 meshes[ident] = IFC._NavigationBoxMesh(mesh['bounds'])
         return {'model': model, 'entities': entities, 'meshes': meshes, 'objects': objects, 'storeys': storeys, 'parents': parents, 'children': children, 'voids': voids, 'container': container, 'ancestor': ancestor, 'scale': scale, 'ref': ref, 'placement': placement, 'original_vertices': original_vertices, 'original_triangles': original_triangles}
-
-    @staticmethod
-    def _Analytical_redraw_merge_service_spaces(rooms, warnings, excluded=(), constructions=()):
-        """Close small internal pockets and absorb explicitly named service rooms."""
-        import numpy as np
-        from shapely.geometry import Polygon, LineString, mapping, shape
-        from shapely.ops import unary_union, polygonize
-        from shapely.strtree import STRtree
-        import re
-        for band in sorted({(r['storey'], r['bottom'], r['top']) for r in rooms}):
-            members = [r for r in rooms if (r['storey'], r['bottom'], r['top']) == band]
-            original_shapes = {r['id']: shape(r['footprint']) for r in members}
-            reference_shapes = {r['id']: shape(r['reference_footprint']) for r in members}
-            reference_tree = STRtree([reference_shapes[r['id']] for r in members])
-            domain = unary_union([shape(r['footprint']) for r in members])
-            protected = unary_union([shape(e['footprint']) for e in excluded if e.get('role') in {'void', 'atrium', 'shaft', 'outdoor'} and e.get('footprint') and (e.get('bottom', 1000000000.0) < max((r['top'] for r in members))) and (e.get('top', -1000000000.0) > min((r['bottom'] for r in members)))])
-            for poly in IFC._Analytical_evidence_polygons(domain):
-                for ring in poly.interiors:
-                    gap = Polygon(ring)
-                    obstacles = [r['footprint'] for r in constructions if ('WALL' in r['type'] or 'COLUMN' in r['type']) and r['z0'] < band[2] and (r['z1'] > band[1]) and Polygon(poly.exterior).buffer(-0.01).covers(r['footprint']) and r['footprint'].intersects(gap)]
-                    construction_fill = bool(obstacles) and gap.intersection(unary_union(obstacles)).area >= 0.8 * gap.area
-                    if gap.area > 6 and (not construction_fill) or gap.intersection(protected).area > 1e-06:
-                        continue
-                    refs = [{'footprint': shape(r['footprint'])} for r in members]
-                    lines = [gap.boundary] + IFC._Analytical_redraw_gap_bisectors(refs, gap)
-                    reach = gap.length
-                    for ref_record in refs:
-                        for rp in IFC._Analytical_evidence_polygons(ref_record['footprint']):
-                            coords = np.asarray(rp.exterior.coords)
-                            for a, b in zip(coords, coords[1:]):
-                                length = np.linalg.norm(b - a)
-                                if length > 0.01:
-                                    d = (b - a) / length
-                                    lines.append(LineString([a - reach * d, b + reach * d]).intersection(gap))
-                    for piece in polygonize(unary_union(lines)):
-                        if not gap.covers(piece.representative_point()) or piece.area < 1e-10:
-                            continue
-                        point = piece.representative_point()
-                        nearest = [members[int(i)] for i in reference_tree.query_nearest(point, all_matches=True)]
-                        target = min(nearest, key=lambda r: (-original_shapes[r['id']].boundary.intersection(piece.boundary).length, r['id']))
-                        merged = unary_union([shape(target['footprint']), piece])
-                        target['footprint'] = mapping(merged)
-                        target['area'] = merged.area
-                        target.setdefault('absorbed_internal_footprints', []).append(mapping(piece))
-                    warnings.append({'code': 'INTERNAL_CONSTRUCTION_FOOTPRINT_ABSORBED' if construction_fill else 'INTERNAL_POCKET_ABSORBED', 'message': f'Assigned enclosed {gap.area:.6f} square metre pocket to adjacent rooms', 'sources': [r['source_space_id'] for r in members if shape(r['footprint']).distance(gap) < 0.001]})
-        tokens = {'CLOSET', 'STORAGE', 'STORE', 'STOREROOM', 'RISER', 'SHAFT', 'EQUIPMENT', 'KOTT', 'KLESKOTT', 'BOD', 'LAGER', 'SCHACHT', 'ABSTELLRAUM'}
-        for room in sorted(list(rooms), key=lambda r: (r['area'], r['id'])):
-            if room not in rooms or room['area'] > 6:
-                continue
-            words = set(re.findall('[A-Z]+', room.get('name', '').upper()))
-            if not words.intersection(tokens) and room.get('role') not in {'storage', 'closet', 'riser', 'equipment', 'shaft'}:
-                continue
-            polygon = shape(room['footprint'])
-            candidates = []
-            for other in rooms:
-                if other is room or other['storey'] != room['storey'] or other['area'] < 1.5 * room['area']:
-                    continue
-                if abs(other['bottom'] - room['bottom']) > 0.001 or abs(other['top'] - room['top']) > 0.001:
-                    continue
-                target = shape(other['footprint'])
-                shared = polygon.boundary.intersection(target.boundary).length
-                merged = polygon.union(target)
-                if shared > 0.1 and merged.geom_type == 'Polygon':
-                    candidates.append((shared, other['area'], other['id'], other, merged))
-            if not candidates:
-                continue
-            _, _, _, target, merged = max(candidates, key=lambda c: c[:3])
-            target['footprint'], target['area'] = (mapping(merged), merged.area)
-            original = unary_union([shape(target['reference_footprint']), shape(room['reference_footprint'])])
-            target['reference_footprint'], target['reference_area'] = (mapping(original), original.area)
-            target.setdefault('absorbed_source_spaces', []).extend([{'source': room['source_space_id'], 'name': room.get('name', ''), 'area': room['area'], 'footprint': room['footprint'], 'bottom': room['bottom'], 'top': room['top']}] + room.get('absorbed_source_spaces', []))
-            target.setdefault('absorbed_internal_footprints', []).extend(room.get('absorbed_internal_footprints', []))
-            rooms.remove(room)
-            warnings.append({'code': 'SERVICE_SPACE_ABSORBED', 'message': 'Merged small service space into adjacent larger room', 'sources': [room['source_space_id'], target['source_space_id']]})
-
-
-
-
 
 # Analytical IFC exchange implementation
 def _analytical_export_elements(topology):

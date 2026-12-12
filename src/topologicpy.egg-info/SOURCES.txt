@@ -6,6 +6,7 @@ pyproject.toml
 docs/IFC-AnalyticalModel.md
 src/topologicpy/ANN.py
 src/topologicpy/Aperture.py
+src/topologicpy/BEMImport.py
 src/topologicpy/BVH.py
 src/topologicpy/CSG.py
 src/topologicpy/Cell.py
@@ -18,6 +19,7 @@ src/topologicpy/Daylight.py
 src/topologicpy/Dictionary.py
 src/topologicpy/Edge.py
 src/topologicpy/EnergyModel.py
+src/topologicpy/EnergyModel_01.py
 src/topologicpy/Face.py
 src/topologicpy/GA.py
 src/topologicpy/GQL.py
@@ -29,6 +31,8 @@ src/topologicpy/Helper.py
 src/topologicpy/Honeybee.py
 src/topologicpy/IDS.py
 src/topologicpy/IFC.py
+src/topologicpy/IFC_01.py
+src/topologicpy/IFC_instrumented.py
 src/topologicpy/KnowledgeGraph.py
 src/topologicpy/Kuzu.py
 src/topologicpy/LLM.py
@@ -38,6 +42,7 @@ src/topologicpy/Navigation.py
 src/topologicpy/Neo4j.py
 src/topologicpy/Ontology.py
 src/topologicpy/Plotly.py
+src/topologicpy/Plotly_01.py
 src/topologicpy/Polyskel.py
 src/topologicpy/Provenance.py
 src/topologicpy/PyG.py
@@ -50,6 +55,7 @@ src/topologicpy/Sun.py
 src/topologicpy/TGraph.py
 src/topologicpy/Topology.py
 src/topologicpy/Topology_01.py
+src/topologicpy/Topology_02.py
 src/topologicpy/Vector.py
 src/topologicpy/Vertex.py
 src/topologicpy/Wire.py
@@ -112,6 +118,7 @@ src/topologicpy/io/__init__.py
 src/topologicpy/io/step.py
 src/topologicpy/io/tpy.py
 src/topologicpy/pythonocc_backend/__init__.py
+src/topologicpy/pythonocc_backend/_abstraction.py
 src/topologicpy/pythonocc_backend/_brepgraph.py
 src/topologicpy/pythonocc_backend/_csg_lineage.py
 src/topologicpy/pythonocc_backend/_provenance.py
@@ -188,6 +195,7 @@ tests/test_IFC_wall_cuts.py
 tests/test_KnowledgeGraph.py
 tests/test_LLM.py
 tests/test_Matrix.py
+tests/test_MaximalTopologies.py
 tests/test_MeshPipeline.py
 tests/test_Meshing_regressions.py
 tests/test_Navigation.py

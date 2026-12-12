@@ -1139,15 +1139,17 @@ class BEMImport:
                     if mapping is None: raise
                     data=_gem(text); data['diagnostics'].append('Ignored GEM mapping: '+str(exc))
             elif fmt=='GBXML':
+                # Preserve the XML declaration and BOM for encoding detection by ElementTree.
+                xml_bytes=p.read_bytes()
                 mp=p.with_suffix('.json'); mapping=None
                 if mp.is_file():
                     try: possible=json.loads(mp.read_text(encoding='utf-8-sig'))
                     except (ValueError,OSError): possible=None
                     if isinstance(possible,dict) and possible.get('schema_version')==2 and 'spaces' in possible and 'surfaces' in possible:
                         import hashlib
-                        if possible.get('gbxml_sha256')==hashlib.sha256(p.read_bytes()).hexdigest(): mapping=possible
+                        if possible.get('gbxml_sha256')==hashlib.sha256(xml_bytes).hexdigest(): mapping=possible
                         elif not silent: warnings.warn('Ignoring gbXML sidecar: missing or mismatched file digest.',RuntimeWarning)
-                data=_gbxml(p.read_text(encoding='utf-8-sig'),mapping)
+                data=_gbxml(xml_bytes,mapping)
             elif fmt=='HBJSON': data=_hbjson(p.read_text(encoding='utf-8-sig'))
             else: raise ValueError('Unsupported format: '+str(format))
             return _build(data,tol,returnDetails,silent)
