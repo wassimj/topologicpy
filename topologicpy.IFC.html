@@ -216,19 +216,13 @@ Source entities and semantic quantities retain their IFC values and units.</p>
 <td><p>Returns analytical faces for IFC walls, slabs, and roofs.</p></td>
 </tr>
 <tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.IFC.IFC.AnalyticalModel" title="topologicpy.IFC.IFC.AnalyticalModel"><code class="xref py py-obj docutils literal notranslate"><span class="pre">AnalyticalModel</span></code></a>(file[, options, ...])</p></td>
-<td><p>Redraw occupiable storey volumes with topology taking priority over fidelity.</p></td>
+<td><p>Creates an analytical spatial model from an IFC model or file for building energy modelling (BEM).</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.IFC.IFC.AnalyticalModelByPlan_old" title="topologicpy.IFC.IFC.AnalyticalModelByPlan_old"><code class="xref py py-obj docutils literal notranslate"><span class="pre">AnalyticalModelByPlan_old</span></code></a>(plan[, options, ...])</p></td>
-<td><p>Rebuild an edited analytical plan, retaining its own calculation origin.</p></td>
-</tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.IFC.IFC.AnalyticalModelLoad_old" title="topologicpy.IFC.IFC.AnalyticalModelLoad_old"><code class="xref py py-obj docutils literal notranslate"><span class="pre">AnalyticalModelLoad_old</span></code></a>(directory[, ...])</p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.IFC.IFC.AnalyticalModelLoad_old" title="topologicpy.IFC.IFC.AnalyticalModelLoad_old"><code class="xref py py-obj docutils literal notranslate"><span class="pre">AnalyticalModelLoad_old</span></code></a>(directory[, ...])</p></td>
 <td><p>Restore a saved analytical result, with world coordinates by default.</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.IFC.IFC.AnalyticalModelSave" title="topologicpy.IFC.IFC.AnalyticalModelSave"><code class="xref py py-obj docutils literal notranslate"><span class="pre">AnalyticalModelSave</span></code></a>(model, directory[, ...])</p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.IFC.IFC.AnalyticalModelSave" title="topologicpy.IFC.IFC.AnalyticalModelSave"><code class="xref py py-obj docutils literal notranslate"><span class="pre">AnalyticalModelSave</span></code></a>(model, directory[, ...])</p></td>
 <td><p>Save world-metre BREP, coordinate/provenance metadata and editable plan.</p></td>
-</tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.IFC.IFC.AnalyticalModel_old" title="topologicpy.IFC.IFC.AnalyticalModel_old"><code class="xref py py-obj docutils literal notranslate"><span class="pre">AnalyticalModel_old</span></code></a>(file[, options, ...])</p></td>
-<td><p>Generate an experimental analytical spatial model from IFC evidence.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.IFC.IFC.BrickClassByIFCClass" title="topologicpy.IFC.IFC.BrickClassByIFCClass"><code class="xref py py-obj docutils literal notranslate"><span class="pre">BrickClassByIFCClass</span></code></a>(ifcClass[, ...])</p></td>
 <td><p>Returns the closest Brick class for an IFC MEP class.</p></td>
@@ -552,44 +546,171 @@ extrusion with two dominant approximately parallel faces.</p>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="topologicpy.IFC.IFC.AnalyticalModel">
-<em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">AnalyticalModel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">file</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">options</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">coordinateFrame</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'world'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">verify</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">progress</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.IFC.IFC.AnalyticalModel" title="Permalink to this definition"></a></dt>
-<dd><p>Redraw occupiable storey volumes with topology taking priority over fidelity.</p>
-<p>Only evidence descended from an IfcBuildingStorey within an IfcBuilding
-is used. Source geometry supplies approximate footprints and heights,
-not mandatory subdivisions. Each building is reconstructed independently.</p>
-<p>Options (metres): minimum_clear_width=0.6, minimum_clear_height=1.8,
-simplification=0.1, drafting_grid=0.05, tolerance=1e-5,
-network_wall_thickness=0.35, network_angular_tolerance=2.5,
-role_overrides={}. Width/height are modelling heuristics, not building
-regulations. A retained prism must contain a vertical cylinder of that
-diameter and height. Explicit plenums, shafts and inaccessible voids
-are not independent cells. Missing doors do not imply inaccessibility.</p>
-<p>Shared-grid retries adjust room boundaries while preserving room labels.
-Source-space buildings are never collapsed into storey/building blocks.
-Inferred floors require wall support and nearby floor-level slabs;
-disconnected site fragments and unsupported roof floors are excluded.
-Only models without source spaces may fall back to storey envelopes,
-retaining their own footprints rather than a common building hull.
-Retries may assign bounded inter-room gaps to neighbouring rooms. Large
-existing courtyards are protected. If no single connected partition can
-be built, verified CellComplex components are retained with a warning
-rather than discarding otherwise usable geometry.
-Unreadable input or no occupiable hierarchical evidence yields an error
-result. No geometry-only method can establish real-world accessibility.</p>
-<p>Native closure and shared-face verification is always mandatory in this
-method; verify is accepted for API compatibility. Returns the analytical
-Result type. Apertures/construction semantics
-are not inferred by this initial simplified API. The existing
-AnalyticalModel and AnalyticalModelByPlan pipelines are unchanged.</p>
-</dd></dl>
-
-<dl class="py method">
-<dt class="sig sig-object py" id="topologicpy.IFC.IFC.AnalyticalModelByPlan_old">
-<em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">AnalyticalModelByPlan_old</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">plan</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">options</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">coordinateFrame</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'world'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">verify</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">progress</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.IFC.IFC.AnalyticalModelByPlan_old" title="Permalink to this definition"></a></dt>
-<dd><p>Rebuild an edited analytical plan, retaining its own calculation origin.</p>
-<p>plan may be a result.editable_plan dictionary or its saved JSON path.
-Returns the same result contract as AnalyticalModel. Building partitions
-in a site plan are preserved; geometric checks are applied independently.</p>
+<em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">AnalyticalModel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">file</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">options</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">coordinateFrame</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'world'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">progress</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">alignBuildingAxes</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">verbose</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.IFC.IFC.AnalyticalModel" title="Permalink to this definition"></a></dt>
+<dd><p>Creates an analytical spatial model from an IFC model or file for building
+energy modelling (BEM). The source IFC model is preserved. The method
+reconstructs a simplified, conformal spatial partition using authored
+spaces, building envelope and opening evidence. Where no IfcSpace objects
+exist, enclosed wall regions supported by slabs may be used to infer spaces.
+Internal wall-scale gaps are reconciled to form shared zero-thickness
+interfaces where supported by the evidence. Inclined surfaces and roofs are
+reconstructed where possible. Curved surfaces are approximated by planar
+facets. Full IFC property dictionaries are not transferred; source IDs and
+contribution roles are retained as provenance.</p>
+<dl class="field-list">
+<dt class="field-odd">Parameters</dt>
+<dd class="field-odd"><dl>
+<dt><strong>file</strong><span class="classifier">IFCModel or str or pathlib.Path</span></dt><dd><p>The parsed TopologicPy IFC model or path to an IFC STEP file.</p>
+</dd>
+<dt><strong>options</strong><span class="classifier">dict , optional</span></dt><dd><p>Overrides for the reconstruction settings below. Default is None,
+which uses all defaults. Lengths are in metres, areas in square
+metres and angles in degrees. The supported keys are:</p>
+<ul class="simple">
+<li><p>simplification : float. Detail reduction distance for vector
+footprints. Default is 0.10. Alternative distances may be tried
+on failure. This is an approximation control, not a guaranteed
+bound on three-dimensional geometric error.</p></li>
+<li><p>drafting_grid : float. Precision grid for planar overlay and
+footprint reconstruction. Default is 0.005.</p></li>
+<li><p>max_wall_gap : float. Nominal maximum wall-scale gap to close
+between adjoining spaces, also used for geographic grouping and
+inference of enclosed wall regions. Default is 0.50.</p></li>
+<li><p>minimum_room_area : float. Minimum area for inferred rooms and
+threshold used in small-fragment absorption. Default is 1.0.
+Legitimate small isolated source rooms may be retained.</p></li>
+<li><p>minimum_clear_height : float. Minimum analytical space height.
+Default is 1.2. This is a geometric modelling threshold.</p></li>
+<li><p>max_merge_room_area : float. Maximum area of a small room eligible
+for local recovery merging with an adjacent room of compatible
+height. Default is 4.0.</p></li>
+<li><p>max_local_merges : int. Maximum local recovery merges per component
+per reconstruction attempt. Default is 3. Set to 0 to disable
+this recovery operation. Source identities are retained on merging.</p></li>
+<li><p>level_tolerance : float. Elevation grouping tolerance for floor
+and ceiling bands. Default is 0.25.</p></li>
+<li><p>vertical_gap : float. Maximum vertical gap used when reconciling
+ceilings with overlapping upper floors and comparing conflicting
+space evidence. Default is 0.50.</p></li>
+<li><p>max_enclosed_vertical_gap : float. Maximum additional vertical
+gap eligible for evidence-based extension above an authored
+ceiling. Default is 3.0. Larger gaps are never filled by this
+operation. Physical floor/roof faces or occupied upper-floor
+spaces corroborated by ceiling and wall evidence are required.
+Outdoor and void references protect unsupported regions. A floor
+opening may be reconciled only beneath a corroborated physical
+cap. Roof designation spaces are excluded; they do not establish
+a roof. Set this option equal to vertical_gap to disable the
+additional evidence-based extension. The extension requires at
+least 90% overhead footprint coverage, with only narrow residual
+strips within half max_wall_gap (or two drafting-grid units).
+Enclosing walls must support at least 60% of the occupied band
+perimeter and 75% of an exposed room perimeter. Indirect floor
+evidence additionally requires at least 60% ceiling coverage.
+These are conservative heuristic thresholds. Unsupported regions
+are retained at their authored heights and reported for review.</p></li>
+<li><p>tolerance : float. Native modelling and geometric verification
+tolerance. Default is 0.00001.</p></li>
+<li><p>geometry_tolerance : float. Target source curve tessellation
+tolerance, subject to tessellation limits. Default is 0.03.</p></li>
+<li><p>network_angular_tolerance : float. Angular tolerance used to
+estimate a dominant orthogonal building orientation (capped at
+5 degrees internally). Default is 2.5.</p></li>
+<li><p>preserve_inclined_source : bool. Attempt reconstruction from
+compatible inclined source space meshes. Default is True.</p></li>
+<li><p>max_source_faces : int. Maximum source mesh face count permitted
+for direct inclined-space reconstruction. Default is 128.</p></li>
+<li><p>reconcile_conflicting_spaces : bool. Enable the additional
+consolidation rules for nested same-identity and strongly
+overlapping same-use spaces. Default is True. Such consolidation
+is an approximation; review source aliases and omitted volume in
+the fidelity report. Ordinary duplicate reconciliation remains
+enabled when this option is False.</p></li>
+<li><p>map_unfilled_openings : bool. Attempt conservative mapping of
+unresolved or unfilled IFC openings. Default is False. Filled
+windows and doors are mapped where suitable hosts are found;
+unresolved evidence is reported for review.</p></li>
+<li><p>role_overrides : dict. Map source space GlobalIds or uppercase
+labels to spatial roles (room, atrium, shaft, stair, plenum,
+outdoor, void, roof, area_measurement). Default is {}.</p></li>
+</ul>
+<p>Numeric length, area and angle settings must be finite and positive.
+Require tolerance &lt; drafting_grid &lt;= simplification. max_local_merges
+must be a non-negative integer and max_source_faces must be an integer
+greater than or equal to 4. Unsupported option keys raise ValueError.</p>
+</dd>
+<dt><strong>coordinateFrame</strong><span class="classifier">str , optional</span></dt><dd><p>The coordinate frame of the returned geometry. “world” restores the
+IFC engineering coordinates in metres. “local” keeps geometry near
+the calculation origin, with the original IFC orientation restored.
+No geographic CRS reprojection is performed. Default is “world”.</p>
+</dd>
+<dt><strong>progress</strong><span class="classifier">callable , optional</span></dt><dd><p>A callback invoked as progress(event, <a href="#id1"><span class="problematic" id="id2">**</span></a>details), where event is a
+stage name and details contains stage-specific information. Default
+is None. The callback operates independently of verbose.</p>
+</dd>
+<dt><strong>alignBuildingAxes</strong><span class="classifier">bool , optional</span></dt><dd><p>If True, buildings with a confident dominant orthogonal orientation
+are temporarily rotated about the Z axis for reconstruction. The
+original orientation is restored before the result is returned.
+Low-confidence or already aligned buildings are left unchanged.
+Default is True.</p>
+</dd>
+<dt><strong>verbose</strong><span class="classifier">bool , optional</span></dt><dd><p>If True, print reconstruction stages and elapsed time to standard
+output. Default is True.</p>
+</dd>
+</dl>
+</dd>
+<dt class="field-even">Returns</dt>
+<dd class="field-even"><dl>
+<dt>IFC._Analytical_model_Result</dt><dd><p>A result object with the following attributes and methods:</p>
+<ul class="simple">
+<li><p>topology : CellComplex or Cluster or None. The verified native
+analytical geometry, a cluster of separate verified components,
+or None if no usable model could be constructed.</p></li>
+<li><p>valid : bool. True if topology exists and no error diagnostics
+are present. A partial result may contain geometry and be invalid.</p></li>
+<li><p>cell_complexes : list. The individual CellComplex components.</p></li>
+<li><p>building_models : list. The independent per-building results.</p></li>
+<li><p>building_id : str. The source building identity, where available.</p></li>
+<li><p>spaces : list. Analytical room records with source identities,
+footprints, heights and other geometric information.</p></li>
+<li><p>boundaries : list. Analytical face records with owning spaces,
+geometry and boundary information.</p></li>
+<li><p>boundary_patches : list. Additional boundary patch records, where
+available.</p></li>
+<li><p>openings : list. Mapped aperture records with source provenance.</p></li>
+<li><p>diagnostics : list. Diagnostic objects with code, message,
+severity and sources attributes.</p></li>
+<li><p>statistics : dict. Processing time, geometry verification,
+model complexity and other reconstruction statistics.</p></li>
+<li><p>fidelity : dict. Source coverage, exclusions, approximations,
+roof reconstruction and opening-mapping information.</p></li>
+<li><p>origin : list. Three-coordinate origin in IFC world metres.
+For a single building, this is the translation from local to world
+coordinates (zero when world coordinates are already restored).
+For a multi-building result, inspect each building result for its
+coordinate frame and origin.</p></li>
+<li><p>editable_plan : dict. Reconstructed spatial plan and settings,
+using the unrotated local calculation frame.</p></li>
+<li><p>energy : dict. Energy-related information, where available.</p></li>
+<li><p>readiness : dict. Geometry and semantic verification status.</p></li>
+<li><p>report() : dict. Returns a serialisable reconstruction report.</p></li>
+</ul>
+<p>The topology dictionaries retain analytical tpy_id values, source
+document identity, IFC GlobalIds, document-scoped STEP IDs and
+contribution roles. Face construction-element relationships are
+candidates where exact correspondence has not been verified.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p class="rubric">Notes</p>
+<p>The method uses TopologicPy’s IFC parser and native geometry backend,
+together with NumPy, SciPy and Shapely. The reconstruction is an
+approximation; some architectural details, minor spaces, inclined
+surfaces or openings may be simplified, consolidated or omitted.
+Independent verified components may be returned with error diagnostics
+when other components fail. Geometry verification alone does not establish
+thermal semantics or simulation readiness. Native geometry operations
+have no hard timeout or subprocess isolation in this method.</p>
 </dd></dl>
 
 <dl class="py method">
@@ -609,48 +730,6 @@ metadata conventions are supported. The source IFC is not needed.</p>
 Returns True after saving and checking usable geometry and apertures.
 Unusable buildings remain reported entries. Raises ValueError if native
 verification fails; no simulation is performed.</p>
-</dd></dl>
-
-<dl class="py method">
-<dt class="sig sig-object py" id="topologicpy.IFC.IFC.AnalyticalModel_old">
-<em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">AnalyticalModel_old</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">file</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">options</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">coordinateFrame</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'world'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">verify</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">progress</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.IFC.IFC.AnalyticalModel_old" title="Permalink to this definition"></a></dt>
-<dd><p>Generate an experimental analytical spatial model from IFC evidence.</p>
-<dl class="field-list simple">
-<dt class="field-odd">Parameters</dt>
-<dd class="field-odd"><dl class="simple">
-<dt><strong>file</strong><span class="classifier">IFCModel or path</span></dt><dd><p>Native parsed IFC model or IFC file path. The source is not modified.</p>
-</dd>
-<dt><strong>options</strong><span class="classifier">dict, optional</span></dt><dd><p>Settings in metres: tolerance (1e-5), geometry_tolerance (0.02),
-drafting_grid (0.01), minimum_cell_height (0.4),
-minimum_fragment_area (0.03), include_outdoor (False),
-and role_overrides (source-space GUID or label to spatial role).</p>
-</dd>
-<dt><strong>coordinateFrame</strong><span class="classifier">str, optional</span></dt><dd><p>‘world’ (default) or ‘local’. World means native IFC engineering
-placements converted to metres, without GIS reprojection.</p>
-</dd>
-<dt><strong>verify</strong><span class="classifier">bool, optional</span></dt><dd><p>Verify closed cell incidence and genuinely shared native faces.</p>
-</dd>
-<dt><strong>progress</strong><span class="classifier">callable, optional</span></dt><dd><p>Receives the stage name and keyword details.</p>
-</dd>
-</dl>
-</dd>
-<dt class="field-even">Returns</dt>
-<dd class="field-even"><dl class="simple">
-<dt>object</dt><dd><p>A result with topology, cell_complexes, building_models, spaces,
-boundaries, boundary_patches, openings, editable_plan, fidelity,
-diagnostics, statistics, readiness and report(). Separate buildings
-have independent CellComplexes, including when they touch. Unusable
-buildings remain diagnostic entries while usable ones are retained.</p>
-</dd>
-</dl>
-</dd>
-</dl>
-<p class="rubric">Notes</p>
-<p>The implementation is included in IFC.py and requires no external
-reconstruction engine, registration file or IfcOpenShell. Numerical and
-planar operations use TopologicPy’s NumPy, SciPy and Shapely dependencies.
-Unsupported source conditions remain review items. Verified geometry is
-not certified IFC second-level boundary or energy-simulation readiness.</p>
 </dd></dl>
 
 <dl class="py method">
