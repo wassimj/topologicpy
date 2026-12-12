@@ -80,7 +80,7 @@ class LLM:
         "openai": {
             "requires_api_key": True,
             "default_base_url": None,
-            "default_model": "gpt-5-mini",
+            "default_model": "gpt-6.1-terra",
             "mode": "openai",
         },
         "anthropic": {
@@ -153,7 +153,7 @@ class LLM:
             "openai-compatible". Default is "openai".
         model : str , optional
             The model name. If None, a provider-specific default is used when
-            available.
+            available. For OpenAI, the default is "gpt-6.1-terra".
         apiKey : str , optional
             The provider API key. If None, provider-specific environment
             variables are checked where applicable.
@@ -162,9 +162,13 @@ class LLM:
             remote providers. Defaults are used for Ollama, LM Studio,
             HuggingFace, and DeepSeek.
         temperature : float , optional
-            The sampling temperature. Default is 0.2.
+            The sampling temperature. Default is 0.2. For OpenAI models with
+            restricted sampling controls (such as GPT-6), this parameter is
+            omitted from the API request and the model default is used.
         maxOutputTokens : int , optional
-            The maximum number of output tokens. Default is None.
+            The maximum number of output tokens. Default is None. For OpenAI
+            models using max_completion_tokens, this limit includes both
+            visible output and reasoning tokens.
         timeout : int , optional
             The timeout in seconds. Default is 60.
         systemPrompt : str , optional
@@ -795,6 +799,7 @@ class LLM:
         model_name = str(model or "").strip().lower()
         return model_name.startswith((
             "gpt-5",
+            "gpt-6",
             "o1",
             "o3",
             "o4",
