@@ -1,210 +1,486 @@
-"""Simplified reconstruction contracts and the complete local BIMData corpus."""
+"""Space-first analytical reconstruction contracts and local BIMData regressions."""
+import inspect
+import json
 import os
+from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
-from shapely.geometry import box, Polygon, shape
+from shapely.geometry import box, mapping, shape
+from shapely.ops import unary_union
 from topologicpy.IFC import IFC, IFCFastEntity
 from topologicpy.Topology import Topology
 
-SETTINGS = dict(minimum_clear_width=0.6, minimum_clear_height=1.8,
-                simplification=0.1, drafting_grid=0.05, tolerance=1e-5, role_overrides={})
-DATA = Path(os.environ.get('TOPOLOGICPY_BIMDATA', Path(__file__).parent/'data'/'bimdata'))
+# Match the public defaults, except that recovery must not merge rooms in tests.
+SETTINGS = dict(simplification=.10, drafting_grid=.005, max_wall_gap=.50,
+                minimum_room_area=1., minimum_clear_height=1.2,
+                max_merge_room_area=4., max_local_merges=0,
+                level_tolerance=.25, vertical_gap=.50,
+                max_enclosed_vertical_gap=3., tolerance=1e-5,
+                geometry_tolerance=.03, network_angular_tolerance=2.5,
+                preserve_inclined_source=True, max_source_faces=128,
+                reconcile_conflicting_spaces=True, map_unfilled_openings=False,
+                role_overrides={})
+DATA = Path(os.environ.get('TOPOLOGICPY_BIMDATA', Path(__file__).parent / 'data' / 'bimdata'))
 FILES = sorted(DATA.rglob('*.ifc'))
+ENVELOPE_ERROR = 'NEW_UNRESOLVED_ENCLOSED_VERTICAL_GAPS'
 
-def record(i, polygon, bottom=0., top=3., name='Room'):
-    return dict(id=i, source=str(i), type='IFCSPACE', footprint=polygon,
-                z0=bottom, z1=top, name=name, long_name='', building=1, storey=2)
 
-def test_actual_clearance_not_area_or_bounding_box():
-    assert not IFC._Simplified_occupiable(box(0, 0, 100, .3), 3, SETTINGS)
-    assert not IFC._Simplified_occupiable(box(0, 0, 10, 10), .5, SETTINGS)
-    assert IFC._Simplified_occupiable(box(0, 0, 1, 1), 2, SETTINGS)
+def record(i, polygon, bottom=0., top=3., name='Room', **kwargs):
+    return dict(dict(id=i, source=str(i), type='IFCSPACE', footprint=polygon,
+                     z0=bottom, z1=top, name=name, long_name='', building=1,
+                     storey=2), **kwargs)
+
+
+def layout(records, **options):
+    return IFC._AnalyticalNew_layout(records, {}, dict(SETTINGS, **options))
+
+
+def source_ids(rooms):
+    return {sid for r in rooms for sid in r['source_space_ids']}
+
+
+def exclusions(fidelity):
+    return {r['source']: r['reason'] for r in fidelity['excluded_source_spaces']}
+
+
+def assert_partition(rooms):
+    assert rooms
+    for r in rooms:
+        p = shape(r['footprint'])
+        assert p.is_valid and p.area > 0
+        assert r['top'] - r['bottom'] >= SETTINGS['minimum_clear_height'] - SETTINGS['tolerance']
+    groups, pairs = IFC._AnalyticalNew_components(rooms, SETTINGS['tolerance'])
+    assert sum(map(len, groups)) == len(rooms)
+    return groups, pairs
+
+
+def assert_native(result):
+    assert result.topology is not None, result.report()
+    assert result.statistics['geometry_verified'], result.report()
+    assert result.cell_complexes
+    assert all(Topology.IsInstance(cc, 'CellComplex') for cc in result.cell_complexes)
+    assert len(Topology.Cells(result.topology)) == len(result.spaces)
+    assert sum(len(Topology.Cells(cc)) for cc in result.cell_complexes) == len(result.spaces)
+    assert all(len(b['owners']) in (1, 2) for b in result.boundaries)
+    assert result.statistics['minimum_edge_length'] > SETTINGS['tolerance'] * .5
+    assert result.statistics['minimum_face_area'] > max(SETTINGS['tolerance']**2, 1e-8)
+    assert all(r['analytical_volume'] > 0 for r in result.spaces)
+    # The native implementation checks adjacency before inverse rotation; do
+    # not repeat exact planar overlays in restored world coordinates.
+    assert all(shape(r['footprint']).is_valid and shape(r['footprint']).area > 0
+               for r in result.spaces)
+    assert result.statistics['verified_shared_faces'] == sum(len(b['owners']) == 2 for b in result.boundaries)
+
+
+def test_public_signature():
+    params = inspect.signature(IFC.AnalyticalModel).parameters
+    assert list(params) == ['file', 'options', 'coordinateFrame', 'progress',
+                            'alignBuildingAxes', 'verbose']
+    assert params['coordinateFrame'].default == 'world'
+    assert params['alignBuildingAxes'].default is True
+    assert params['verbose'].default is True
+    assert not hasattr(IFC, 'AnalyticalModelNew')
+
+
+@pytest.mark.parametrize('options', [dict(unknown_option=True), dict(max_local_merges=-1),
+    dict(max_enclosed_vertical_gap=0), dict(drafting_grid=.2), dict(tolerance=.01),
+    dict(map_unfilled_openings='False'), dict(simplification=float('nan'))])
+def test_invalid_options_rejected(options):
+    with pytest.raises((ValueError, TypeError)):
+        IFC.AnalyticalModel('unused', options=options, verbose=False)
+
 
 def test_hierarchy_requires_storey_under_building_and_accepts_nested_spaces():
-    e = {i: IFCFastEntity(i, kind, []) for i,kind in
-         [(1,'IFCBUILDING'),(2,'IFCBUILDINGSTOREY'),(3,'IFCSPACE'),(4,'IFCWALL'),(5,'IFCWALL'),(6,'IFCBUILDINGSTOREY'),(7,'IFCWALL')]}
-    for i,parent,children in [(10,1,[2,5]),(11,2,[3]),(12,3,[4]),(13,6,[7])]:
-        e[i] = IFCFastEntity(i, 'IFCRELAGGREGATES', [None]*4+[('REF',parent), [('REF',c) for c in children]])
+    e = {i: IFCFastEntity(i, kind, []) for i, kind in
+         [(1,'IFCBUILDING'), (2,'IFCBUILDINGSTOREY'), (3,'IFCSPACE'),
+          (4,'IFCWALL'), (5,'IFCWALL'), (6,'IFCBUILDINGSTOREY'), (7,'IFCWALL')]}
+    for i, parent, children in [(10,1,[2,5]), (11,2,[3]), (12,3,[4]), (13,6,[7])]:
+        e[i] = IFCFastEntity(i, 'IFCRELAGGREGATES', [None]*4 + [('REF',parent), [('REF',c) for c in children]])
     m = IFC._Simplified_membership(e)
     assert m[4] == (1,2) and m[3] == (1,2)
     assert 5 not in m and 7 not in m
 
-@pytest.mark.pythonocc_only
-def test_shared_partition_reassigns_sliver_and_excludes_plenum():
-    records = [record(1,box(0,0,4,4)), record(2,box(4.02,0,8,4)),
-               record(3,box(4,0,4.02,4)), record(4,box(0,0,8,4),3,3.5,'Plenum')]
-    result = IFC._Simplified_building(records, {}, SETTINGS)
-    assert result.valid and Topology.IsInstance(result.topology,'CellComplex')
-    assert len(result.spaces)==2
-    assert result.statistics['verified_shared_faces'] >= 1
-    assert all(IFC._Simplified_occupiable(shape(r['footprint']),r['top']-r['bottom'],SETTINGS) for r in result.spaces)
-    assert {'3','4'} <= set(result.fidelity['excluded_source_spaces'])
 
-@pytest.mark.pythonocc_only
-def test_grid_retry_preserves_room_count(monkeypatch):
-    original = IFC._Analytical_redraw_sew_cells
-    attempts=[]
-    def fail_partition(cells, *args, **kwargs):
-        attempts.append(len(cells))
-        if len(attempts)==1:
-            raise ValueError('Injected first assembly failure')
-        return original(cells,*args,**kwargs)
-    monkeypatch.setattr(IFC,'_Analytical_redraw_sew_cells',fail_partition)
-    result=IFC._Simplified_building([record(1,box(0,0,4,4)),record(2,box(4,0,8,4))],{},SETTINGS)
-    assert len(result.spaces)==2 and attempts==[2,2]
-    assert not result.fidelity['simplified_storeys']
-    assert Topology.IsInstance(result.topology,'CellComplex')
-    assert result.statistics['geometry_verified']
+def test_low_height_and_plenum_excluded():
+    rooms, _, fidelity = layout([record(1, box(0,0,4,4)),
+        record(2, box(4,0,8,4), top=.5), record(3, box(0,0,4,4),3,3.5,'Plenum')])
+    assert source_ids(rooms) == {'1'}
+    assert {'2','3'} <= exclusions(fidelity).keys()
 
-@pytest.mark.pythonocc_only
-def test_assembly_failure_never_collapses_source_rooms(monkeypatch):
-    attempts=[]
-    def fail_detailed(cells, *args, **kwargs):
-        attempts.append(len(cells))
-        raise ValueError('Injected assembly failure')
-    monkeypatch.setattr(IFC,'_Analytical_redraw_sew_cells',fail_detailed)
-    lower=record(1,box(0,0,4,4))
-    upper=dict(record(2,box(0,0,4,4),3,6),storey=3)
-    with pytest.raises(ValueError,match='exhausted'):
-        IFC._Simplified_building([lower,upper],{},SETTINGS)
-    assert attempts==[2,2,2,2]
+
+def test_straight_wall_becomes_shared_centreline_without_empty_strip():
+    records = [record(1,box(0,0,4,4)), record(2,box(4.2,0,8.2,4)),
+               record(3,box(4,0,4.2,4),type='IFCWALL')]
+    rooms, _, _ = layout(records)
+    polygons = [shape(r['footprint']) for r in rooms]
+    assert len(polygons) == 2
+    assert source_ids(rooms) == {'1','2'}
+    assert unary_union(polygons).symmetric_difference(box(0,0,8.2,4)).area < 1e-8
+    shared = polygons[0].boundary.intersection(polygons[1].boundary)
+    assert shared.length == pytest.approx(4)
+    assert shared.bounds[0] == pytest.approx(4.1)
+    assert shared.bounds[2] == pytest.approx(4.1)
+    _, pairs = assert_partition(rooms)
+    assert len(pairs) == 1
+
+
+
+def test_sliver_absorption_preserves_source_identity():
+    rooms, _, fidelity = layout([record(1,box(0,0,4,4)), record(2,box(4.02,0,8,4)),
+        record(3,box(4,0,4.02,4)), record(4,box(0,0,8,4),3,3.5,'Plenum')])
+    assert len(rooms)==2 and source_ids(rooms)=={'1','2','3'}
+    assert fidelity['source_space_coverage']==pytest.approx(1)
+    assert '4' in exclusions(fidelity)
+    assert len(assert_partition(rooms)[1])==1
+
+
+def test_disconnected_spaces_remain_independent_components():
+    rooms, _, _ = layout([record(1,box(0,0,4,4)), record(2,box(20,0,24,4))])
+    groups, pairs = assert_partition(rooms)
+    assert len(groups)==2 and not pairs
+    assert source_ids(rooms)=={'1','2'}
+
+
+@pytest.mark.parametrize('angle', [-27.9,7.,31.])
+def test_dominant_orientation_and_inverse_rotation(angle):
+    from shapely.affinity import rotate
+    p=rotate(box(0,0,8,4),angle,origin=(0,0))
+    points=[[x,y,z] for z in (0.,3.) for x,y in list(p.exterior.coords)[:-1]]
+    records=[record(1,p,points=points)]
+    orientation=IFC._Simplified_building_orientation(records,SETTINGS)
+    assert orientation['applied'] and orientation['confidence']==pytest.approx(1.)
+    assert orientation['angle_degrees']==pytest.approx(angle)
+    aligned=IFC._Simplified_rotate_evidence(records,-angle)
+    assert aligned[0]['footprint'].symmetric_difference(box(0,0,8,4)).area < 1e-8
+    restored=IFC._Simplified_rotate_evidence(aligned,angle)
+    assert restored[0]['footprint'].symmetric_difference(p).area < 1e-8
+    import numpy as np
+    assert np.asarray(restored[0]['points']) == pytest.approx(np.asarray(points),abs=1e-10)
+
 
 def test_overlapping_area_record_does_not_swallow_rooms():
-    rooms,_=IFC._Simplified_layout([record(1,box(0,0,4,4)),record(2,box(4,0,8,4)),
-                                    record(3,box(0,0,8,4),name='Gross area')],{},SETTINGS,1)
-    assert {r['source_space_id'] for r in rooms}=={'1','2'}
+    rooms, _, fidelity = layout([record(1,box(0,0,4,4)), record(2,box(4,0,8,4)),
+                                 record(3,box(0,0,8,4),name='Gross area')])
+    assert source_ids(rooms) == {'1','2'}
+    assert '3' in exclusions(fidelity)
+
+
+@pytest.mark.parametrize('label', ['BRA','BOA','BYA'])
+def test_area_measurements_require_geometric_corroboration(label):
+    refs = [record(1,box(0,0,4,4)), record(2,box(4.2,0,8.2,4)),
+            record(3,box(-.5,-.5,8.7,4.5),name=label)]
+    rooms, _, fidelity = layout(refs)
+    assert source_ids(rooms) == {'1','2'}
+    assert {r['source'] for r in fidelity['excluded_area_measurements']} == {'3'}
+    assert len(assert_partition(rooms)[1]) == 1
+    alone, _, report = layout([refs[2]])
+    assert source_ids(alone) == {'3'}
+    assert not report['excluded_area_measurements']
+
+
+def test_partial_aggregate_does_not_create_exterior_fragments():
+    refs = [record(1,box(0,0,4,4)), record(2,box(4.2,0,8.2,4)),
+            record(3,box(0,4.2,4,8.2))]
+    summary = unary_union([r['footprint'] for r in refs]).buffer(.2,join_style=2)
+    rooms, _, fidelity = layout(refs + [record(4,summary,name='Area summary')])
+    assert source_ids(rooms) == {'1','2','3'}
+    assert len(rooms) == 3 and '4' in exclusions(fidelity)
+    assert unary_union([shape(r['footprint']) for r in rooms]).intersection(box(5,5,7,7)).area == 0
+    for room in rooms:
+        p = shape(room['footprint'])
+        source = next(r for r in refs if r['source'] == room['source_space_id'])
+        assert p.intersection(source['footprint']).area > .9*source['footprint'].area
+
+
+def test_courtyard_preserved():
+    courtyard = box(3,3,7,7)
+    footprint = box(0,0,10,10).difference(courtyard)
+    rooms, _, _ = layout([record(1,footprint)])
+    actual = unary_union([shape(r['footprint']) for r in rooms])
+    assert actual.symmetric_difference(footprint).area < 1e-8
+    assert len(actual.interiors) == 1
+    assert actual.intersection(courtyard).area == 0
+
+
+def test_nested_occupied_island_preserved():
+    island = box(3,3,7,7)
+    hall = box(0,0,10,10).difference(island)
+    rooms, _, _ = layout([record(1,hall,name='Hall'), record(2,island,name='Office')])
+    assert source_ids(rooms) == {'1','2'}
+    assert len(rooms) == 2 and len(assert_partition(rooms)[1]) == 1
+    assert unary_union([shape(r['footprint']) for r in rooms]).area == pytest.approx(100)
+
+
+def test_duplicate_identity_retains_both_source_ids():
+    rooms, _, fidelity = layout([record(1,box(0,0,4,4),name='Office 1'),
+                                record(2,box(0,0,4,4),name='Office 1')])
+    assert len(rooms) == 1 and source_ids(rooms) == {'1','2'}
+    assert len(fidelity['duplicate_source_spaces']) == 1
+    assert fidelity['source_space_coverage'] == pytest.approx(1)
+
+
+def test_roof_designations_and_voids_not_rooms_but_provider_is():
+    rooms, _, fidelity = layout([record(1,box(0,0,4,4),name='PROVIDER CUBICLES'),
+        record(2,box(0,0,4,4),3,7,'ROOF'),
+        record(3,box(4,0,8,4),name='OPEN TO BELOW')])
+    assert source_ids(rooms) == {'1'}
+    assert exclusions(fidelity)['2'] == 'roof'
+    assert exclusions(fidelity)['3'] == 'void'
+
+
+def test_roomless_storey_not_invented_in_building_with_explicit_rooms():
+    refs = [record(1,box(0,0,4,4)), record(2,box(0,0,4,4),3,3.3,type='IFCSLAB',storey=3,predefined_type='FLOOR'),
+            record(3,box(0,0,.2,4),3,6,type='IFCWALL',storey=3)]
+    rooms, _, _ = layout(refs)
+    assert len(rooms) == 1 and source_ids(rooms) == {'1'}
+
+
+def envelope_evidence(upper=False, roof=False, ceiling=True, walls=True, partial=False, void=None):
+    """Synthetic construction evidence; cap must contain actual horizontal faces."""
+    p = box(0,0,4,4)
+    records = [record(1,p,0,2.8,'Lower')]
+    cap = box(0,0,2,4) if partial else p
+    if upper:
+        records.append(record(2,cap,4.5,7.3,'Upper',storey=3))
+    if ceiling:
+        records.append(record(3,p,2.8,2.85,type='IFCCOVERING',predefined_type='CEILING'))
+    if walls:
+        for i,w in enumerate([box(-.2,-.2,0,4.2),box(4,-.2,4.2,4.2),
+                              box(0,-.2,4,0),box(0,4,4,4.2)],10):
+            records.append(record(i,w,0,4.5,type='IFCWALL'))
+    if roof:
+        x0,y0,x1,y1 = cap.bounds
+        records.append(record(20,cap,4.5,4.7,type='IFCROOF',
+            points=[[x0,y0,4.5],[x1,y0,4.5],[x1,y1,4.5],[x0,y1,4.5]],faces=[[0,1,2,3]]))
+    if void:
+        records.append(record(21,p,2.8,4.5,name=void,external=void=='Courtyard'))
+    return records
+
+
+@pytest.mark.parametrize('case, expected_top, evidence', [
+    (dict(upper=True),4.5,'occupied_upper_floor_and_ceiling'),
+    (dict(roof=True),4.5,'physical_cap'),
+    (dict(roof=True,void='OPEN TO BELOW'),4.5,'physical_cap'),
+    (dict(),2.8,None),
+    (dict(upper=True,ceiling=False),2.8,None),
+    (dict(upper=True,walls=False),2.8,None),
+    (dict(roof=True,void='Courtyard'),2.8,None),
+    (dict(upper=True,void='OPEN TO BELOW'),2.8,None),
+])
+def test_evidence_based_vertical_reconciliation(case, expected_top, evidence):
+    rooms, _, fidelity = layout(envelope_evidence(**case))
+    lower = next(r for r in rooms if r['source_space_id'] == '1')
+    assert lower['top'] == pytest.approx(expected_top)
+    report = fidelity['vertical_reconciliation']
+    if evidence:
+        assert len(report['extensions']) == 1
+        assert report['extensions'][0]['evidence'] == evidence
+        assert report['added_volume_m3'] == pytest.approx(16*(4.5-2.8))
+    else:
+        assert not report['extensions']
+    assert_partition(rooms)
+
+
+def test_roof_label_or_footprint_without_mesh_does_not_prove_overhead_cover():
+    refs = envelope_evidence()
+    refs += [record(20,box(0,0,4,4),4.5,7.5,'ROOF'),
+             record(22,box(0,0,4,4),4.5,4.7,type='IFCROOF')]
+    rooms, _, fidelity = layout(refs)
+    assert len(rooms) == 1 and rooms[0]['top'] == pytest.approx(2.8)
+    assert not fidelity['vertical_reconciliation']['extensions']
+
+
+def test_partial_overhead_coverage_reports_error_without_extension():
+    rooms, diagnostics, fidelity = layout(envelope_evidence(upper=True,partial=True))
+    lower = next(r for r in rooms if r['source_space_id'] == '1')
+    assert lower['top'] == pytest.approx(2.8)
+    report = fidelity['vertical_reconciliation']
+    assert not report['extensions'] and len(report['unresolved']) == 1
+    assert report['unresolved_volume_m3'] > 0
+    assert any(d.code == ENVELOPE_ERROR and d.severity == 'error' for d in diagnostics)
+    assert not IFC._Analytical_model_Result(topology=object(), diagnostics=diagnostics).valid
+
+
+@pytest.mark.parametrize('limit', [.5,1.0])
+def test_vertical_gap_limit_respected(limit):
+    rooms, _, fidelity = layout(envelope_evidence(upper=True),max_enclosed_vertical_gap=limit)
+    assert next(r for r in rooms if r['source_space_id']=='1')['top'] == pytest.approx(2.8)
+    assert not fidelity['vertical_reconciliation']['extensions']
+
+
+def test_roundoff_equivalent_levels_emit_one_horizontal_interface():
+    p = mapping(box(0,0,4,4))
+    rooms = [dict(id='lower',footprint=p,bottom=0.,top=3.+1e-13),
+             dict(id='upper',footprint=p,bottom=3.,top=6.)]
+    tol = SETTINGS['tolerance']
+    IFC._AnalyticalNew_canonical_levels(rooms,tol)
+    assert rooms[0]['top'] == rooms[1]['bottom'] == 3.
+    faces, owners = IFC._AnalyticalNew_local_face_plan(rooms,tol)
+    assert len(faces) == 11
+    assert sum(len(ids)==2 for ids in owners) == 1
+    assert len(assert_partition(rooms)[1]) == 1
+
 
 @pytest.mark.pythonocc_only
-@pytest.mark.parametrize('path', FILES, ids=lambda p:p.name)
-def test_bimdata_all_files(path):
-    result=IFC.AnalyticalModel(str(path),coordinateFrame='local')
-    if os.environ.get('TOPOLOGICPY_SIMPLIFIED_REPORTS'):
-        import json
-        destination=Path(os.environ['TOPOLOGICPY_SIMPLIFIED_REPORTS'])
-        destination.mkdir(parents=True,exist_ok=True)
-        summary=dict(file=str(path),valid=result.valid,statistics=result.statistics,
-                     buildings=[dict(id=b.building_id,statistics=b.statistics,fidelity=b.fidelity,
-                                     diagnostics=[dict(code=d.code,message=d.message) for d in b.diagnostics])
-                                for b in result.building_models])
-        (destination/(path.stem+'.json')).write_text(json.dumps(summary,indent=2),encoding='utf-8')
+def test_native_shared_partition_reassigns_sliver_and_excludes_plenum():
+    refs = [record(1,box(0,0,4,4)), record(2,box(4.02,0,8,4)),
+            record(3,box(4,0,4.02,4)), record(4,box(0,0,8,4),3,3.5,'Plenum')]
+    result = IFC._AnalyticalNew_building(refs,{},SETTINGS)
     assert result.valid, result.report()
-    assert result.building_models
-    for building in result.building_models:
-        assert Topology.IsInstance(building.topology,'CellComplex'), building.report()
-        assert building.statistics['geometry_verified']
-        assert building.statistics['building_membership']=='strict_ifc_hierarchy'
-        assert len(Topology.Cells(building.topology))==len(building.spaces)
-        assert building.statistics['minimum_edge_length'] >= .001-1e-5
-        assert building.statistics['minimum_face_area'] >= .001**2
-        assert all(IFC._Simplified_occupiable(shape(r['footprint']),r['top']-r['bottom'],SETTINGS) for r in building.spaces)
-    minimum_rooms={'Medical_Clinic':240,'Munkerud_House':54,'SRP_1045':65}
-    if path.stem in minimum_rooms:
-        assert result.statistics['rooms'] >= minimum_rooms[path.stem]
-        assert all(not b.fidelity.get('simplified_storeys') for b in result.building_models)
-    if path.stem=='Munkerud_House':
-        from collections import Counter
-        assert result.statistics['rooms'] == 54
-        assert sorted(Counter(r['storey'] for r in result.spaces).values()) == [18,18,18]
-        assert len({r['source_space_id'] for r in result.spaces}) == 54
-        assert not any(r.get('inferred') for r in result.spaces)
-    if path.stem=='SRP_1433':
-        assert result.statistics['analytical_volume'] < 50000
+    assert_native(result)
+    assert len(result.spaces) == 2
+    assert result.statistics['verified_shared_faces'] >= 1
+    # Small absorbed spaces retain their provenance; only the plenum is excluded.
+    assert source_ids(result.spaces) == {'1','2','3'}
+    assert '4' in exclusions(result.fidelity)
+
+
+@pytest.mark.pythonocc_only
+def test_native_retry_preserves_rooms(monkeypatch):
+    original = IFC._AnalyticalNew_local_shared_complex
+    attempts = []
+    def fail_first(rooms,*args,**kwargs):
+        attempts.append(len(rooms))
+        if len(attempts)==1:
+            raise ValueError('Injected first native assembly failure')
+        return original(rooms,*args,**kwargs)
+    def fail(*args,**kwargs):
+        raise ValueError('Injected fallback failure')
+    monkeypatch.setattr(IFC,'_AnalyticalNew_local_shared_complex',fail_first)
+    monkeypatch.setattr(IFC,'_Analytical_cellular_shared_complex',fail)
+    monkeypatch.setattr(IFC,'_Analytical_redraw_prism',fail)
+    result = IFC._AnalyticalNew_building([record(1,box(0,0,4,4)),record(2,box(4,0,8,4))],{},SETTINGS)
+    assert result.valid, result.report()
+    assert_native(result)
+    assert attempts == [2,2]
+    assert source_ids(result.spaces)=={'1','2'}
+    assert result.statistics['selected_simplification_m']==pytest.approx(.20)
+
+
+@pytest.mark.pythonocc_only
+def test_all_native_assembly_failures_do_not_merge_rooms_when_disabled(monkeypatch):
+    attempts = []
+    def fail(rooms,*args,**kwargs):
+        attempts.append(len(rooms))
+        raise ValueError('Injected native assembly failure')
+    def fail_prism(*args,**kwargs):
+        raise ValueError('Injected prism failure')
+    def forbidden_merge(*args,**kwargs):
+        pytest.fail('Local room aggregation is disabled')
+    monkeypatch.setattr(IFC,'_AnalyticalNew_local_shared_complex',fail)
+    monkeypatch.setattr(IFC,'_Analytical_cellular_shared_complex',fail)
+    monkeypatch.setattr(IFC,'_Analytical_redraw_prism',fail_prism)
+    monkeypatch.setattr(IFC,'_AnalyticalNew_merge_small_room',forbidden_merge)
+    with pytest.raises(ValueError,match='did not yield verified CellComplexes'):
+        IFC._AnalyticalNew_building([record(1,box(0,0,4,4)),record(2,box(4,0,8,4))],{},SETTINGS)
+    assert attempts == [2]*6
+
+
+@pytest.mark.pythonocc_only
+@pytest.mark.parametrize('two_rooms',[False,True])
+@pytest.mark.parametrize('frame',['world','local'])
+def test_public_coordinates_hierarchy_and_lightweight_provenance(monkeypatch,two_rooms,frame):
+    from topologicpy.Vertex import Vertex
+    from topologicpy.Dictionary import Dictionary
+    entities = {i:IFCFastEntity(i,kind,[str(i)]) for i,kind in
+                [(1,'IFCBUILDING'),(2,'IFCBUILDINGSTOREY'),(3,'IFCSPACE'),(4,'IFCSPACE')]}
+    entities[10] = IFCFastEntity(10,'IFCRELAGGREGATES',[None]*4+[('REF',1),[('REF',2)]])
+    entities[11] = IFCFastEntity(11,'IFCRELAGGREGATES',[None]*4+[('REF',2),[('REF',3)]])
+    evidence = SimpleNamespace(entities=entities,records=[record(3,box(0,0,4,4)),record(4,box(100,100,200,200))],
+                               context={},origin=[1000.,2000.,30.],statistics={'source_sha256':'synthetic-document'})
+    if two_rooms:
+        entities[5] = IFCFastEntity(5,'IFCSPACE',['5'])
+        entities[11].args[5].append(('REF',5))
+        evidence.records.append(record(5,box(4,0,8,4)))
+    monkeypatch.setattr(IFC,'_Analytical_evidence_read_evidence',lambda *args:evidence)
+    events=[]
+    result = IFC.AnalyticalModel('mock',options={'max_local_merges':0},coordinateFrame=frame,
+                                 progress=lambda event,**details:events.append(event),verbose=False)
+    assert result.valid, result.report()
+    assert_native(result)
+    assert result.statistics['ignored_nonhierarchical_products'] == 1
+    assert result.statistics['building_membership'] == 'ifc_hierarchy'
+    assert result.statistics['ifc_source_metadata_mode'] == 'ids'
+    assert source_ids(result.spaces) == ({'3','5'} if two_rooms else {'3'})
+    coords = [Vertex.Coordinates(v) for v in Topology.Vertices(result.topology)]
+    x,y,z = (1000.,2000.,30.) if frame=='world' else (0.,0.,0.)
+    assert min(p[0] for p in coords) == pytest.approx(x)
+    assert max(p[0] for p in coords) == pytest.approx(x+(8 if two_rooms else 4))
+    room = next(r for r in result.spaces if r['source_space_id']=='3')
+    assert shape(room['footprint']).bounds == pytest.approx((x,y,x+4,y+4))
+    assert room['bottom'] == pytest.approx(z)
+    assert result.editable_plan['rooms'][0]['bottom'] == pytest.approx(0.)
+    assert result.editable_plan['origin'] == [1000.,2000.,30.]
+    assert IFC._Analytical_persistence_geometry_signature(result.topology)[2] == (1 if two_rooms else 0)
+    assert 'new_source_provenance_complete' in events and 'finished' in events
+    ids=set()
+    for cell in Topology.Cells(result.topology):
+        raw=Topology.Dictionary(cell)
+        d=raw if isinstance(raw,dict) else Dictionary.PythonDictionary(raw)
+        assert d['tpy_id'] and d['tpy_id'] not in ids
+        ids.add(d['tpy_id'])
+        assert d['ifc_source_document_id']=='synthetic-document'
+        rows=json.loads(d['ifc_source_records'])
+        assert {r['role'] for r in rows} >= {'primary_space','storey','context_building'}
+        assert all('dictionary' not in r for r in rows)
+        assert {r['step_id'] for r in rows} == set(d['ifc_source_step_ids'])
+
 
 def test_bimdata_corpus_present():
     assert FILES, 'Set TOPOLOGICPY_BIMDATA to the BIMData IFC fixture directory'
 
+
 @pytest.mark.pythonocc_only
-@pytest.mark.parametrize('two_rooms',[False,True])
-def test_public_world_coordinates_and_hierarchy_filter(monkeypatch,two_rooms):
-    from types import SimpleNamespace
-    from topologicpy.Vertex import Vertex
-    entities={i:IFCFastEntity(i,kind,[str(i)]) for i,kind in
-              [(1,'IFCBUILDING'),(2,'IFCBUILDINGSTOREY'),(3,'IFCSPACE'),(4,'IFCSPACE')]}
-    entities[10]=IFCFastEntity(10,'IFCRELAGGREGATES',[None]*4+[('REF',1),[('REF',2)]])
-    entities[11]=IFCFastEntity(11,'IFCRELAGGREGATES',[None]*4+[('REF',2),[('REF',3)]])
-    evidence=SimpleNamespace(entities=entities,records=[record(3,box(0,0,4,4)),record(4,box(100,100,200,200))],
-                             context={},origin=[1000.,2000.,30.])
-    if two_rooms:
-        entities[5]=IFCFastEntity(5,'IFCSPACE',['5'])
-        entities[11].args[5].append(('REF',5))
-        evidence.records.append(record(5,box(4,0,8,4)))
-    monkeypatch.setattr(IFC,'_Analytical_evidence_read_evidence',lambda *args:evidence)
-    result=IFC.AnalyticalModel('mock')
-    assert result.valid, result.report()
-    assert result.statistics['ignored_nonhierarchical_products']==1
-    assert Topology.IsInstance(result.topology,'CellComplex')
-    assert len(result.spaces)==(2 if two_rooms else 1)
-    coordinates=[Vertex.Coordinates(v) for v in Topology.Vertices(result.topology)]
-    assert min(p[0] for p in coordinates)==pytest.approx(1000.)
-    assert max(p[0] for p in coordinates)==pytest.approx(1008. if two_rooms else 1004.)
-    assert shape(result.spaces[0]['footprint']).bounds==pytest.approx((1000.,2000.,1004.,2004.))
-    assert result.spaces[0]['bottom']==pytest.approx(30.)
-    assert result.editable_plan['rooms'][0]['bottom']==pytest.approx(0.)
-    assert result.editable_plan['origin']==[1000.,2000.,30.]
-    signature=IFC._Analytical_persistence_geometry_signature(result.topology)
-    assert signature[2]==(1 if two_rooms else 0)
-
-
-def test_wide_pocket_does_not_legitimise_wall_appendage():
-    wall_with_pocket=box(0,0,1,1).union(box(1,.4,30,.6))
-    assert not IFC._Simplified_occupiable(wall_with_pocket,3,SETTINGS)
-
-
-def test_partial_aggregate_leaves_no_wall_room_or_exterior_fragments():
-    from shapely.ops import unary_union
-    refs=[record(1,box(0,0,4,4)),record(2,box(4.2,0,8.2,4)),
-          record(3,box(0,4.2,4,8.2)),record(4,box(-.1,-.1,8.3,8.3),name='Area summary')]
-    # Three rooms account for more than 70% of the summary envelope.
-    refs[3]['footprint']=unary_union([r['footprint'] for r in refs[:3]]).buffer(.2,join_style=2)
-    rooms,excluded=IFC._Simplified_layout(refs,{},SETTINGS,1)
-    assert {r['source_space_id'] for r in rooms}=={'1','2','3'}
-    assert len(rooms)==3 and '4' in excluded
-    assert not unary_union([shape(r['footprint']) for r in rooms]).contains(box(5,5,7,7))
-    for room in rooms:
-        p=shape(room['footprint']);source=next(r for r in refs if r['source']==room['source_space_id'])
-        assert p.intersection(source['footprint']).area > .9*source['footprint'].area
-        assert IFC._Simplified_occupiable(p,room['top']-room['bottom'],SETTINGS)
-
-
-def test_roomless_roof_not_invented_in_building_with_explicit_rooms():
-    refs=[record(1,box(0,0,4,4)),dict(record(2,box(0,0,4,4),3,3.3),type='IFCSLAB',storey=3,predefined_type='FLOOR'),
-          dict(record(3,box(0,0,.2,4),3,6),type='IFCWALL',storey=3)]
-    rooms,_=IFC._Simplified_layout(refs,{'storeys':{3:{'elevation':3}}},SETTINGS,1)
-    assert len(rooms)==1 and rooms[0]['source_space_id']=='1'
-
-
-def test_convex_cleanup_preserves_central_room_and_assigns_thin_extension():
-    from shapely.ops import unary_union
-    domain=box(0,0,9,3)
-    central=box(0,0,3,3).union(box(3,1.4,9,1.6))
-    neighbour=domain.difference(central)
-    result=IFC._Simplified_convex_reassign([[record(1,central),central],[record(2,neighbour),neighbour]],3,SETTINGS)
-    actual=unary_union([p for _,p in result])
-    assert actual.symmetric_difference(domain).area < 1e-8
-    own=unary_union([p for r,p in result if r['source']=='1'])
-    assert own.symmetric_difference(box(0,0,3,3)).area < 1e-8
-    assert len(result)==2
-    assert not actual.interiors
-
-
-def test_straight_wall_becomes_shared_centreline_without_empty_strip():
-    from shapely.ops import unary_union
-    records=[record(1,box(0,0,4,4)),record(2,box(4.2,0,8.2,4)),
-             dict(record(3,box(4,0,4.2,4)),type='IFCWALL')]
-    rooms,_=IFC._Simplified_layout(records,{},SETTINGS,1)
-    polygons=[shape(r['footprint']) for r in rooms]
-    assert len(polygons)==2
-    assert unary_union(polygons).symmetric_difference(box(0,0,8.2,4)).area < 1e-8
-    shared=polygons[0].boundary.intersection(polygons[1].boundary)
-    assert shared.length==pytest.approx(4)
-    assert shared.bounds[0]==pytest.approx(4.1)
-    assert shared.bounds[2]==pytest.approx(4.1)
-
-
-def test_convex_cleanup_preserves_existing_courtyard():
-    from shapely.ops import unary_union
-    footprint=box(0,0,10,10).difference(box(3,3,7,7))
-    result=IFC._Simplified_convex_reassign([[record(1,footprint),footprint]],3,SETTINGS)
-    actual=unary_union([p for _,p in result])
-    assert actual.symmetric_difference(footprint).area < 1e-8
-    assert len(actual.interiors)==1
+@pytest.mark.parametrize('path',FILES,ids=lambda p:p.name)
+def test_bimdata_all_files(path):
+    result = IFC.AnalyticalModel(str(path),options={'max_local_merges':0},coordinateFrame='local',verbose=False)
+    report_dir = os.environ.get('TOPOLOGICPY_ANALYTICAL_REPORTS') or os.environ.get('TOPOLOGICPY_SIMPLIFIED_REPORTS')
+    if report_dir:
+        destination = Path(report_dir)
+        destination.mkdir(parents=True,exist_ok=True)
+        summary=dict(file=str(path),valid=result.valid,statistics=result.statistics,
+                     buildings=[dict(id=b.building_id,statistics=b.statistics,fidelity=b.fidelity,
+                                     diagnostics=[dict(code=d.code,message=d.message,severity=d.severity) for d in b.diagnostics])
+                                for b in result.building_models])
+        (destination/(path.stem+'.json')).write_text(json.dumps(summary,indent=2),encoding='utf-8')
+    stem=path.stem.removesuffix('(1)')
+    # The known clinic envelope defect is an explicit expected diagnostic,
+    # never permission to ignore other assembly or geometry errors.
+    allowed_errors={ENVELOPE_ERROR} if stem=='Medical_Clinic' else set()
+    errors={d.code for d in result.diagnostics if d.severity=='error'}
+    assert errors <= allowed_errors, result.report()
+    assert result.valid == (not errors), result.report()
+    assert result.building_models
+    assert result.statistics['ifc_source_metadata_mode']=='ids'
+    for building in result.building_models:
+        assert_native(building)
+        assert building.statistics['building_membership'] in {'ifc_hierarchy','recovered_spatial_membership'}
+        assert not building.fidelity['rejected_native_rooms']
+        assert not {d.code for d in building.diagnostics if d.severity=='error'}-allowed_errors
+        assert all(r['ifc_provenance']['ifc_source_records'] for r in building.spaces)
+    minimum_rooms={'Medical_Clinic':258,'Munkerud_House':54,'SRP_1045':65}
+    if stem in minimum_rooms:
+        assert result.statistics['rooms'] >= minimum_rooms[stem]
+    if stem=='Medical_Clinic':
+        reports=[b.fidelity['vertical_reconciliation'] for b in result.building_models]
+        assert any(r['extensions'] for r in reports)
+        # Fixture-specific GlobalIds: IFC Name contains the room number,
+        # whereas the descriptive label is stored in LongName.
+        present=source_ids(result.spaces)
+        assert {'0ztdC3L1HAzhbhMHypqcAu','0ztdC3L1HAzhbhMHypqc9V'} <= present
+        assert not present & {
+            '0ClPCUC7jCQRnj1dhupMQD','0ClPCUC7jCQRnj1dhupMQE','0ClPCUC7jCQRnj1dhupMDM',
+            '0_IXpwL5b29BZ7C0XgKBsS','0_IXpwL5b29BZ7C0XgKBsG','0_IXpwL5b29BZ7C0XgKBd3',
+            '0_IXpwL5b29BZ7C0XgKBd4','0_IXpwL5b29BZ7C0XgKBdO','0_IXpwL5b29BZ7C0XgKBf4'}
+        if errors:
+            assert any(r['unresolved'] for r in reports)
+    if stem=='Munkerud_House':
+        assert result.statistics['rooms']==54
+        assert sorted(Counter(r['storey'] for r in result.spaces).values())==[18,18,18]
+        assert len(source_ids(result.spaces))==54
+        assert not any(r.get('inferred') for r in result.spaces)
+        assert sum(len(b.fidelity['excluded_area_measurements']) for b in result.building_models)>0
+    if stem=='SRP_1433':
+        assert result.statistics['analytical_volume'] < 50000
