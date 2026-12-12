@@ -217,7 +217,7 @@ data = LLM.JSON(llm, “Return {‘ok’: true} as JSON.”)</p>
 “openai-compatible”. Default is “openai”.</p>
 </dd>
 <dt><strong>model</strong><span class="classifier">str , optional</span></dt><dd><p>The model name. If None, a provider-specific default is used when
-available.</p>
+available. For OpenAI, the default is “gpt-6.1-terra”.</p>
 </dd>
 <dt><strong>apiKey</strong><span class="classifier">str , optional</span></dt><dd><p>The provider API key. If None, provider-specific environment
 variables are checked where applicable.</p>
@@ -226,9 +226,13 @@ variables are checked where applicable.</p>
 remote providers. Defaults are used for Ollama, LM Studio,
 HuggingFace, and DeepSeek.</p>
 </dd>
-<dt><strong>temperature</strong><span class="classifier">float , optional</span></dt><dd><p>The sampling temperature. Default is 0.2.</p>
+<dt><strong>temperature</strong><span class="classifier">float , optional</span></dt><dd><p>The sampling temperature. Default is 0.2. For OpenAI models with
+restricted sampling controls (such as GPT-6), this parameter is
+omitted from the API request and the model default is used.</p>
 </dd>
-<dt><strong>maxOutputTokens</strong><span class="classifier">int , optional</span></dt><dd><p>The maximum number of output tokens. Default is None.</p>
+<dt><strong>maxOutputTokens</strong><span class="classifier">int , optional</span></dt><dd><p>The maximum number of output tokens. Default is None. For OpenAI
+models using max_completion_tokens, this limit includes both
+visible output and reasoning tokens.</p>
 </dd>
 <dt><strong>timeout</strong><span class="classifier">int , optional</span></dt><dd><p>The timeout in seconds. Default is 60.</p>
 </dd>
