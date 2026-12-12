@@ -4350,6 +4350,10 @@ class IFC:
         together with NumPy, SciPy and Shapely. The reconstruction is an
         approximation; some architectural details, minor spaces, inclined
         surfaces or openings may be simplified, consolidated or omitted.
+        Minor cross-level boundary overlaps that would collapse a room may be
+        removed from one footprint (at most 0.05 m2 and 0.5 percent of its area),
+        subject to source-geometry, boundary-displacement and topology checks.
+        Such repairs are recorded in fidelity['cross_level_overlap_repairs'].
         Independent verified components may be returned with error diagnostics
         when other components fail. Geometry verification alone does not establish
         thermal semantics or simulation readiness. Native geometry operations
@@ -4808,6 +4812,14 @@ class IFC:
             if progress: progress('new_vector_partition_complete',band=band_index+1,atoms=len(atoms),rooms=sum(counts.values()),gap_area_m2=float(domain.difference(source_domain).area))
         if not rooms:
             raise ValueError('No usable analytical room footprints after vector partition')
+        # Repair small cross-level footprint conflicts before the existing
+        # ceiling reconciliation can collapse an otherwise usable room.
+        cross_level_repairs = IFC._AnalyticalNew_repair_cross_level_overlaps(
+            rooms, references, settings, progress)
+        if cross_level_repairs:
+            note('NEW_CROSS_LEVEL_OVERLAP_REPAIRED',
+                 f'{len(cross_level_repairs)} minor cross-level boundary overlaps resolved without reducing room heights.',
+                 sorted({sid for repair in cross_level_repairs for sid in repair['source_ids']}))
         # Reconcile the ceiling with the first genuinely overlapping upper
         # floor, leaving unrelated wings and double-height voids alone.
         footprints=[shape(r['footprint']) for r in rooms]
@@ -4870,7 +4882,107 @@ class IFC:
             source_space_coverage=len(represented & {str(r['source']) for r in all_references})/len(all_references),
             source_area_coverage=min(1.,coverage/max(area,grid**2)),excluded_source_spaces=excluded,
             excluded_area_measurements=measurement_records,vertical_reconciliation=vertical_report,
+            cross_level_overlap_repairs=cross_level_repairs,
             unrepresented_source_spaces=lost,reference_source_ids=sorted(str(r['source']) for r in all_references),source_space_coverage_applicable=not all(r.get('inferred') for r in all_references))
+
+    @staticmethod
+    def _AnalyticalNew_repair_cross_level_overlaps(rooms, references, settings, progress=None):
+        """Resolve bounded side-by-side footprint conflicts at different floor levels.
+
+        A small overlap in XY can otherwise truncate an entire room to a nearby
+        split level. Only repair conflicts that would violate minimum height,
+        and only when the original IFC footprints corroborate a minor boundary
+        overlap. Transfer the overlap to one owner, preserving both room IDs,
+        heights, connected polygons and their combined footprint. Reject larger
+        conflicts; do not relax subsequent volume or native validity checks.
+        """
+        from shapely.geometry import shape, mapping
+        from shapely.strtree import STRtree
+        from shapely.errors import GEOSException
+        tol = settings['tolerance']
+        min_height = settings['minimum_clear_height']
+        distance_limit = min(.05, settings['simplification'])
+        area_epsilon = max(tol**2, 1e-12)
+        polygons = [shape(r['footprint']) for r in rooms]
+        initial = list(polygons)
+        tree = STRtree(initial)
+        originals = {str(r['source']): r.get('original_footprint', r['footprint'])
+                     for r in references}
+        repairs = []
+        # Only subtract from polygons: the initial spatial index remains a
+        # conservative superset of every subsequent intersection query.
+        for i in sorted(range(len(rooms)), key=lambda k: (rooms[k]['bottom'], k)):
+            a = rooms[i]
+            for j in sorted(map(int, tree.query(initial[i]))):
+                b = rooms[j]
+                dz = b['bottom'] - a['bottom']
+                if not tol < dz < min_height or min(a['top'], b['top']) <= b['bottom'] + tol:
+                    continue
+                if a['top'] - a['bottom'] < min_height or b['top'] - b['bottom'] < min_height:
+                    continue
+                if len(a['source_space_ids']) != 1 or len(b['source_space_ids']) != 1:
+                    continue
+                p, q = polygons[i], polygons[j]
+                s, t = originals.get(a['source_space_id']), originals.get(b['source_space_id'])
+                if s is None or t is None:
+                    continue
+                budget = min(.05, .005 * min(initial[i].area, initial[j].area, s.area, t.area))
+                try:
+                    overlap = p.intersection(q)
+                    if not tol**2*10 < overlap.area <= budget:
+                        continue
+                    if s.intersection(t).area > budget:
+                        continue
+                    # A compact overlap in the interior of either room is not
+                    # a boundary-strip ambiguity, even if its area is small.
+                    if any(overlap.difference(g.boundary.buffer(distance_limit)).area > area_epsilon
+                           for g in (p, q, s, t)):
+                        continue
+                    candidates = []
+                    for k, own, other, source in ((i, p, q, s), (j, q, p, t)):
+                        trimmed = own.difference(other)
+                        if (trimmed.geom_type != 'Polygon' or trimmed.is_empty or not trimmed.is_valid
+                                or len(trimmed.interiors) != len(own.interiors)
+                                or any(not trimmed.exterior.intersection(h).is_empty for h in trimmed.interiors)
+                                or initial[k].difference(trimmed).area > min(.05, .005*initial[k].area)
+                                or own.boundary.hausdorff_distance(trimmed.boundary) > distance_limit
+                                or trimmed.intersection(other).area > tol**2*10
+                                or own.union(other).symmetric_difference(trimmed.union(other)).area > area_epsilon):
+                            continue
+                        # Prefer preserving authored geometry, then the smaller
+                        # relative change. Reject microscopic native ring edges.
+                        edges = [math.hypot(v[0]-u[0], v[1]-u[1])
+                                 for ring in (trimmed.exterior, *trimmed.interiors)
+                                 for u, v in zip(ring.coords, list(ring.coords)[1:])]
+                        if not edges or min(edges) <= tol:
+                            continue
+                        candidates.append((own.intersection(source).area-trimmed.intersection(source).area,
+                                           overlap.area/own.area, k, trimmed))
+                    if not candidates:
+                        continue
+                    _, _, k, trimmed = min(candidates, key=lambda c: c[:3])
+                    old = polygons[k]
+                    polygons[k] = trimmed
+                    r = rooms[k]
+                    source = originals[r['source_space_id']]
+                    r.update(footprint=mapping(trimmed), area=float(trimmed.area),
+                             source_footprint_iou=float(trimmed.intersection(source).area /
+                                 max(trimmed.union(source).area, settings['drafting_grid']**2)))
+                    removed = float(old.area-trimmed.area)
+                    entry = dict(room=r['id'], retained_by=rooms[j if k==i else i]['id'],
+                                 source_ids=[a['source_space_id'], b['source_space_id']],
+                                 removed_area_m2=removed,
+                                 removed_prismatic_volume_m3=removed*(r['top']-r['bottom']),
+                                 original_overlap_area_m2=float(s.intersection(t).area),
+                                 floor_offset_m=float(dz))
+                    repairs.append(entry)
+                    if progress:
+                        progress('new_cross_level_overlap_repair', **entry)
+                except GEOSException:
+                    # Leave unrepairable evidence to the existing strict
+                    # vertical and volume validation pathways.
+                    continue
+        return repairs
 
     @staticmethod
     def _AnalyticalNew_canonical_levels(rooms, tolerance):

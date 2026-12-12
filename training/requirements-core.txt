@@ -1,0 +1,10 @@
+numpy
+scipy
+pandas
+shapely
+plotly
+webcolors
+networkx
+lark
+requests
+packaging

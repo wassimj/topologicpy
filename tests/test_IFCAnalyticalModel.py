@@ -310,6 +310,46 @@ def test_vertical_gap_limit_respected(limit):
     assert not fidelity['vertical_reconciliation']['extensions']
 
 
+@pytest.mark.parametrize('offset', [.58, .8])
+def test_minor_split_level_overlap_preserves_both_room_heights(offset):
+    lower = box(0, 0, 4, 4)
+    upper = box(3.995, 0, 8, 4)
+    rooms, diagnostics, fidelity = layout([
+        record(1, lower, 0., 3., 'Lower'),
+        record(2, upper, offset, offset+3., 'Upper', storey=3)])
+    assert source_ids(rooms) == {'1', '2'} and len(rooms) == 2
+    by_source = {r['source_space_id']: r for r in rooms}
+    assert by_source['1']['bottom'] == pytest.approx(0.)
+    assert by_source['1']['top'] == pytest.approx(3.)
+    assert by_source['2']['bottom'] == pytest.approx(offset)
+    assert by_source['2']['top'] == pytest.approx(offset+3.)
+    polygons = [shape(r['footprint']) for r in rooms]
+    assert polygons[0].intersection(polygons[1]).area <= SETTINGS['tolerance']**2*10
+    assert unary_union(polygons).symmetric_difference(lower.union(upper)).area < 1e-8
+    assert len(assert_partition(rooms)[1]) == 1
+    repairs = fidelity['cross_level_overlap_repairs']
+    assert len(repairs) == 1 and set(repairs[0]['source_ids']) == {'1', '2'}
+    assert repairs[0]['removed_area_m2'] == pytest.approx(.02)
+    assert any(d.code == 'NEW_CROSS_LEVEL_OVERLAP_REPAIRED' and d.severity == 'warning' for d in diagnostics)
+    faces, owners = IFC._AnalyticalNew_local_face_plan(rooms, SETTINGS['tolerance'])
+    assert any(len(ids)==2 for ids in owners)
+
+
+def test_substantial_split_level_overlap_remains_an_error():
+    with pytest.raises(ValueError, match='insufficient height'):
+        layout([record(1, box(0,0,4,4),0.,3.,'Lower'),
+                record(2, box(3.8,0,8,4),.58,3.58,'Upper',storey=3)])
+
+
+def test_stacked_rooms_preserve_horizontal_interface_without_repair():
+    p=box(0,0,4,4)
+    rooms, _, fidelity=layout([record(1,p,0.,3.),record(2,p,3.,6.,storey=3)])
+    assert len(rooms)==2 and source_ids(rooms)=={'1','2'}
+    assert not fidelity['cross_level_overlap_repairs']
+    assert len(assert_partition(rooms)[1])==1
+    assert sorted((r['bottom'],r['top']) for r in rooms)==[(0.,3.),(3.,6.)]
+
+
 def test_roundoff_equivalent_levels_emit_one_horizontal_interface():
     p = mapping(box(0,0,4,4))
     rooms = [dict(id='lower',footprint=p,bottom=0.,top=3.+1e-13),
@@ -491,5 +531,13 @@ def test_bimdata_all_files(path):
         assert len(source_ids(result.spaces))==54
         assert not any(r.get('inferred') for r in result.spaces)
         assert sum(len(b.fidelity['excluded_area_measurements']) for b in result.building_models)>0
+    if stem=='SRP_1045':
+        roof_access = [r for r in result.spaces if r['source_space_id']=='2M8mzZQZDA7wMX0K8jXnkT']
+        tank_room = [r for r in result.spaces if r['source_space_id']=='1qSU_Bg7f0pvc9HGBIPoHe']
+        assert len(roof_access)==len(tank_room)==1
+        assert roof_access[0]['id'] != tank_room[0]['id']
+        assert roof_access[0]['top']-roof_access[0]['bottom'] == pytest.approx(3.,abs=1e-4)
+        assert tank_room[0]['top']-tank_room[0]['bottom'] >= 2.6
+        assert any(b.fidelity.get('cross_level_overlap_repairs') for b in result.building_models)
     if stem=='SRP_1433':
         assert result.statistics['analytical_volume'] < 50000

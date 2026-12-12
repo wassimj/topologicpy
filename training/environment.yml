@@ -1,0 +1,11 @@
+name: topologicpy-training
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pythonocc-core=8.0.1.1
+  - pip
+  - jupyterlab
+  - ipykernel
+  - nbformat
+  - nbclient

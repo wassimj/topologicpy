@@ -1,0 +1,10 @@
+# Install selectively for the relevant lessons. Install CPU or GPU PyTorch as appropriate.
+rdflib
+openstudio
+honeybee-core
+honeybee-energy
+torch
+torch-geometric
+openai
+ezdxf
+pymupdf

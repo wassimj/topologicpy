@@ -1,0 +1,4 @@
+**/.ipynb_checkpoints/
+**/results/
+__pycache__/
+verification.json
