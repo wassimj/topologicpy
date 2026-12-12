@@ -6420,6 +6420,12 @@ class IFC:
                     or any(not math.isclose(signature[0][k],placed_signature[0][k],rel_tol=1e-8,abs_tol=2e-6) for k in signature[0])):
                 raise ValueError('Coordinate restoration changed native volumes or shared incidence')
             rooms,signature=placed_rooms,placed_signature
+        # The PythonOCC backend may represent a one-cell CellComplex using
+        # the very same native Solid as its child Cell. Shape-keyed dictionaries
+        # would then share one identity slot. Give the final analytical root
+        # its own CompSolid container before attaching any metadata/apertures.
+        if len(rooms)==1:
+            topology=IFC._AnalyticalNew_independent_singleton_complex(topology)
         result=IFC._Analytical_model_Result(topology=topology,spaces=rooms,diagnostics=diagnostics,
             origin=[0.,0.,0.] if coordinate_frame=='world' else local_origin)
         result.editable_plan=dict(method=method,rooms=local_rooms,options=trial)
@@ -6616,6 +6622,38 @@ class IFC:
             out['absorbed_source_spaces'] = [IFC._Simplified_transform_plan_record(r, angle, offset)
                                              for r in out['absorbed_source_spaces']]
         return out
+
+    @staticmethod
+    def _AnalyticalNew_independent_singleton_complex(topology):
+        """Give a singleton analytical complex a distinct native metadata key.
+
+        Retain the existing native Solid and all its subshapes. The Core
+        constructor is used because the generic native-shape wrapper may
+        unwrap a one-solid CompSolid back into a Cell.
+        """
+        from topologicpy.Topology import Topology
+        from topologicpy.Core import Core
+        from OCC.Core.BRep import BRep_Builder
+        from OCC.Core.TopoDS import TopoDS_CompSolid, topods
+        if not Topology.IsInstance(topology, 'CellComplex'):
+            raise ValueError('Singleton analytical result requires a CellComplex')
+        cells=Topology.Cells(topology) or []
+        if len(cells)!=1:
+            raise ValueError('Singleton analytical complex requires exactly one Cell')
+        cell=cells[0]
+        if not topology.shape.IsSame(cell.shape):
+            return topology
+        builder=BRep_Builder()
+        container=TopoDS_CompSolid()
+        builder.MakeCompSolid(container)
+        builder.Add(container,topods.Solid(cell.shape))
+        complex=Core.CellComplex(shape=container,cells=[cell])
+        members=Topology.Cells(complex) or []
+        if (not Topology.IsInstance(complex,'CellComplex') or len(members)!=1
+                or not members[0].shape.IsSame(cell.shape)
+                or complex.shape.IsSame(cell.shape)):
+            raise ValueError('Could not establish independent singleton CellComplex identity')
+        return complex
 
     @staticmethod
     def _AssignAnalyticalIdentity(result):

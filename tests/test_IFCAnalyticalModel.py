@@ -415,8 +415,15 @@ def test_public_coordinates_hierarchy_and_lightweight_provenance(monkeypatch,two
     assert result.editable_plan['origin'] == [1000.,2000.,30.]
     assert IFC._Analytical_persistence_geometry_signature(result.topology)[2] == (1 if two_rooms else 0)
     assert 'new_source_provenance_complete' in events and 'finished' in events
-    ids=set()
+    root_raw=Topology.Dictionary(result.topology)
+    root_data=root_raw if isinstance(root_raw,dict) else Dictionary.PythonDictionary(root_raw)
+    assert root_data['tpy_id'] == result.statistics['tpy_id']
+    assert root_data['tpy_id'] == result.statistics['tpy_cellcomplex_ids'][0]
+    assert root_data['ifc_source_step_id'] == 1
+    assert 'bim2bem_space_id' not in root_data
+    ids={root_data['tpy_id']}
     for cell in Topology.Cells(result.topology):
+        assert not result.topology.shape.IsSame(cell.shape)
         raw=Topology.Dictionary(cell)
         d=raw if isinstance(raw,dict) else Dictionary.PythonDictionary(raw)
         assert d['tpy_id'] and d['tpy_id'] not in ids
@@ -450,7 +457,9 @@ def test_bimdata_all_files(path):
     # never permission to ignore other assembly or geometry errors.
     allowed_errors={ENVELOPE_ERROR} if stem=='Medical_Clinic' else set()
     errors={d.code for d in result.diagnostics if d.severity=='error'}
-    assert errors <= allowed_errors, result.report()
+    unexpected = [d for d in result.diagnostics
+                  if d.severity == 'error' and d.code not in allowed_errors]
+    assert not unexpected, '\n'.join(f'{d.code}: {d.message}' for d in unexpected)
     assert result.valid == (not errors), result.report()
     assert result.building_models
     assert result.statistics['ifc_source_metadata_mode']=='ids'
