@@ -363,6 +363,82 @@ def test_roundoff_equivalent_levels_emit_one_horizontal_interface():
     assert len(assert_partition(rooms)[1]) == 1
 
 
+def spanning_wall_evidence(roof=True, wall_top=6., partial_roof=False):
+    """Two storeys; all four enclosure walls are assigned to the lower one."""
+    walls = [box(-.2,-.2,0,4.2),box(4,-.2,4.2,4.2),
+             box(0,-.2,4,0),box(0,4,4,4.2)]
+    refs = [record(i,w,0.,wall_top,type='IFCWALL',storey=2)
+            for i,w in enumerate(walls,10)]
+    refs += [record(20,box(-.2,-.2,4.2,4.2),-.2,0.,type='IFCSLAB',storey=2,predefined_type='FLOOR'),
+             record(21,box(-.2,-.2,4.2,4.2),2.8,3.,type='IFCSLAB',storey=3,predefined_type='FLOOR')]
+    if roof:
+        refs.append(record(22,box(-.2,-.2,2 if partial_roof else 4.2,4.2),5.8,6.,
+                           type='IFCSLAB',storey=4,predefined_type='ROOF'))
+    context = {'storeys': {2:{'elevation':0.},3:{'elevation':3.},4:{'elevation':6.}}}
+    return refs,context
+
+
+def test_roomless_multistorey_walls_follow_physical_extent():
+    refs,context = spanning_wall_evidence()
+    rooms,diagnostics,fidelity = IFC._AnalyticalNew_layout(refs,context,SETTINGS)
+    assert len(rooms)==2 and all(r['inferred'] for r in rooms)
+    assert sorted((r['storey'],r['bottom'],r['top']) for r in rooms)==[(2,0.,3.),(3,3.,6.)]
+    assert not fidelity['source_space_coverage_applicable']
+    upper = next(r for r in rooms if r['storey']==3)
+    assert upper['inferred_evidence_step_ids']==dict(walls=[10,11,12,13],floors=[21],overhead=[22])
+    assert len(assert_partition(rooms)[1])==1
+    faces,owners=IFC._AnalyticalNew_local_face_plan(rooms,SETTINGS['tolerance'])
+    assert sum(len(o)==2 for o in owners)==1
+    assert not any(d.severity=='error' for d in diagnostics)
+
+
+@pytest.mark.parametrize('roof,wall_top,partial_roof',[(False,6.,False),(True,3.,False),(True,6.,True)])
+def test_roomless_upper_floor_requires_physical_enclosure(roof,wall_top,partial_roof):
+    refs,context=spanning_wall_evidence(roof,wall_top,partial_roof)
+    rooms,diagnostics,_=IFC._AnalyticalNew_layout(refs,context,SETTINGS)
+    assert len(rooms)==1 and rooms[0]['storey']==2 and rooms[0]['top']==pytest.approx(3.)
+    if wall_top==6.:
+        assert any(d.code=='NEW_INFERRED_REGION_WITHOUT_UPPER_ENCLOSURE' for d in diagnostics)
+
+
+def test_roomless_upper_floor_preserves_interior_roof_hole():
+    refs,context=spanning_wall_evidence()
+    refs[-1]['footprint']=refs[-1]['footprint'].difference(box(1.8,1.8,2.2,2.2))
+    rooms,diagnostics,_=IFC._AnalyticalNew_layout(refs,context,SETTINGS)
+    assert len(rooms)==1 and rooms[0]['storey']==2
+    assert any(d.code=='NEW_INFERRED_REGION_WITHOUT_UPPER_ENCLOSURE' for d in diagnostics)
+
+
+def test_diagonal_horizontal_overlay_keeps_narrow_real_interface():
+    # A diagonal, nearly coincident boundary can produce zero-area overlay
+    # atoms and a representative point outside a genuine narrow polygon.
+    from shapely.geometry import Polygon
+    lower=Polygon([(79.1,27.67),(79.965,26.81),(79.025,25.87),(77.71,24.56),(76.85,25.42)])
+    upper=Polygon([(79.1,27.67),(79.965,26.81),(79.025,25.87),(77.72502857142857,24.574971428571434),(76.865,25.435)])
+    rooms=[dict(id='lower',footprint=mapping(lower),bottom=0.,top=3.),
+           dict(id='upper',footprint=mapping(upper),bottom=3.,top=6.)]
+    faces,owners=IFC._AnalyticalNew_local_face_plan(rooms,SETTINGS['tolerance'])
+    xyz,rings=IFC._AnalyticalNew_shared_ring_graph(faces,SETTINGS['tolerance'])
+    counts=[Counter() for _ in rooms]
+    for face,ids in zip(rings,owners):
+        for i in ids:
+            for ring in face:
+                counts[i].update(tuple(sorted((a,b))) for a,b in zip(ring,ring[1:]+ring[:1]))
+    assert all(c and set(c.values())=={2} for c in counts)
+    assert any(ids=={0,1} for ids in owners)
+    assert any(ids=={0} and all(abs(p[2]-3.)<1e-8 for p in outer)
+               for (outer,_),ids in zip(faces,owners))
+
+
+@pytest.mark.pythonocc_only
+def test_native_roomless_multistorey_enclosure():
+    refs,context=spanning_wall_evidence()
+    result=IFC._AnalyticalNew_building(refs,context,SETTINGS)
+    assert result.valid,result.report()
+    assert_native(result)
+    assert len(result.spaces)==2
+
+
 @pytest.mark.pythonocc_only
 def test_native_shared_partition_reassigns_sliver_and_excludes_plenum():
     refs = [record(1,box(0,0,4,4)), record(2,box(4.02,0,8,4)),
@@ -509,7 +585,7 @@ def test_bimdata_all_files(path):
         assert not building.fidelity['rejected_native_rooms']
         assert not {d.code for d in building.diagnostics if d.severity=='error'}-allowed_errors
         assert all(r['ifc_provenance']['ifc_source_records'] for r in building.spaces)
-    minimum_rooms={'Medical_Clinic':258,'Munkerud_House':54,'SRP_1045':65}
+    minimum_rooms={'Medical_Clinic':258,'Munkerud_House':54,'SRP_1045':65,'Wellness_Center':53}
     if stem in minimum_rooms:
         assert result.statistics['rooms'] >= minimum_rooms[stem]
     if stem=='Medical_Clinic':
@@ -539,5 +615,13 @@ def test_bimdata_all_files(path):
         assert roof_access[0]['top']-roof_access[0]['bottom'] == pytest.approx(3.,abs=1e-4)
         assert tank_room[0]['top']-tank_room[0]['bottom'] >= 2.6
         assert any(b.fidelity.get('cross_level_overlap_repairs') for b in result.building_models)
+    if stem=='Wellness_Center':
+        assert all(r.get('inferred') for r in result.spaces)
+        assert sorted(Counter(r['storey'] for r in result.spaces).values())==[12,18,23]
+        for room in result.spaces:
+            evidence=room['inferred_evidence_step_ids']
+            assert all(evidence[key] for key in ('walls','floors','overhead'))
+            roles={r['role'] for r in json.loads(room['ifc_provenance']['ifc_source_records'])}
+            assert {'inferred_enclosure_wall','inferred_floor_support','inferred_overhead_support'} <= roles
     if stem=='SRP_1433':
         assert result.statistics['analytical_volume'] < 50000

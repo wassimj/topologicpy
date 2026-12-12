@@ -4196,7 +4196,8 @@ class IFC:
         energy modelling (BEM). The source IFC model is preserved. The method
         reconstructs a simplified, conformal spatial partition using authored
         spaces, building envelope and opening evidence. Where no IfcSpace objects
-        exist, enclosed wall regions supported by slabs may be used to infer spaces.
+        exist, enclosed regions supported by physically spanning walls, floor slabs
+        and overhead construction may be used to infer spaces.
         Internal wall-scale gaps are reconciled to form shared zero-thickness
         interfaces where supported by the evidence. Inclined surfaces and roofs are
         reconstructed where possible. Curved surfaces are approximated by planar
@@ -4605,20 +4606,43 @@ class IFC:
             by_storey = defaultdict(list)
             for r in records:
                 by_storey[r.get('storey')].append(r)
+            building_walls = [r for r in records if 'WALL' in r['type']
+                              and r['z1']-r['z0'] >= min_height]
+            overhead = [r for r in records
+                        if (r['type'].startswith('IFCSLAB') or r['type']=='IFCROOF')
+                        and r.get('predefined_type') != 'LANDING']
             for storey, members in sorted(by_storey.items(), key=lambda x:str(x[0])):
-                walls = [r for r in members if ('WALL' in r['type']) and r['z1']-r['z0'] >= min_height]
                 slabs = [r for r in members if r['type'].startswith('IFCSLAB') and r.get('predefined_type') not in {'ROOF','LANDING'}]
-                if not walls or not slabs:
+                if not slabs:
                     continue
                 declared = context.get('storeys',{}).get(storey,{}).get('elevation')
-                bottom = float(np.median([r['z0'] for r in walls])) if declared is None else float(declared)
-                walls = [r for r in walls if abs(r['z0']-bottom) <= .8]
+                local_walls = [r for r in building_walls if r.get('storey') == storey]
+                if declared is None and not local_walls:
+                    continue
+                bottom = float(np.median([r['z0'] for r in local_walls])) if declared is None else float(declared)
+                # Storey assignment describes containment, not vertical extent.
+                # Include continuous walls from other storeys only when they
+                # actually cross the floor and provide clear-height enclosure.
+                walls = [r for r in building_walls if r['z1'] >= bottom+min_height-tol
+                         and (r['z0'] <= bottom+tol or
+                              (r.get('storey')==storey and abs(r['z0']-bottom)<=.8))]
                 slabs = [r for r in slabs if min(abs(r['z0']-bottom),abs(r['z1']-bottom)) <= .6]
                 if not walls or not slabs:
                     continue
-                top = float(np.median([r['z1'] for r in walls]))
-                if top-bottom < min_height:
-                    continue
+                # Establish candidate upper boundaries from actual construction
+                # rather than assuming that every wall-enclosed floor is roofed.
+                # Group nearby slab-top levels (including minor split slabs).
+                cap_groups = []
+                for r in sorted(overhead,key=lambda r:(r['z1'],r['id'])):
+                    if r['z0'] < bottom+min_height-tol:
+                        continue
+                    if cap_groups and r['z1']-cap_groups[-1][0]['z1'] <= settings['level_tolerance']:
+                        cap_groups[-1].append(r)
+                    else:
+                        cap_groups.append([r])
+                caps = [(float(np.median([r['z1'] for r in group])),
+                         precise(unary_union([r['footprint'] for r in group])).buffer(grid),group)
+                        for group in cap_groups]
                 # Wall footprints are actual evidence; polygonise their union's
                 # enclosed interior rings rather than extrapolating a convex hull.
                 wall_union = precise(unary_union([r['footprint'] for r in walls]))
@@ -4627,20 +4651,57 @@ class IFC:
                 wall_closed = wall_union.buffer(gap/2, join_style=2).buffer(-gap/2, join_style=2)
                 cavities = [Polygon(h) for p in IFC._Analytical_evidence_polygons(wall_closed) for h in p.interiors]
                 if not cavities:
-                    # A floor slab alone is not enclosure evidence. No automatic
-                    # floor-sized cell is created from arbitrary paving.
                     note('NEW_NO_ENCLOSED_WALL_REGIONS', f'Storey {storey}: no closed wall-supported spaces inferred')
                     continue
                 domain = precise(unary_union(cavities).intersection(slab_union.buffer(grid)))
+                cap_enclosures = {}
                 for i,p in enumerate(IFC._Analytical_evidence_polygons(domain)):
                     if p.area < min_area:
                         continue
+                    supporting_walls = [r for r in walls if p.boundary.distance(r['footprint']) <= gap/2+grid]
+                    # Require near-complete overhead cover and wall support at
+                    # that level. An uncovered courtyard remains a void. A
+                    # 0.6 m slab-scale allowance covers wall/slab offsets.
+                    supported = None
+                    interior = p.buffer(-max(grid, detail))
+                    for top,cover,group in caps:
+                        if p.intersection(cover).area < .95*p.area:
+                            continue
+                        # Do not bridge an interior roof hole merely because
+                        # its area is a small fraction of a large room.
+                        if interior.difference(cover).area > max(.01, tol**2):
+                            continue
+                        if not supporting_walls:
+                            continue
+                        reaches = [r for r in supporting_walls if r['z1'] >= top-.6-tol]
+                        if not reaches:
+                            continue
+                        # Recheck closure using only walls reaching this cap.
+                        if top not in cap_enclosures:
+                            cap_walls = [r for r in walls if r['z1'] >= top-.6-tol]
+                            cap_union = precise(unary_union([r['footprint'] for r in cap_walls]))
+                            closed = cap_union.buffer(gap/2,join_style=2).buffer(-gap/2,join_style=2)
+                            cap_enclosures[top] = unary_union([Polygon(h) for q in IFC._Analytical_evidence_polygons(closed) for h in q.interiors]).buffer(grid)
+                        enclosed = cap_enclosures[top]
+                        if p.intersection(enclosed).area < .95*p.area:
+                            continue
+                        supported = (top,group,reaches)
+                        break
+                    if not supported:
+                        note('NEW_INFERRED_REGION_WITHOUT_UPPER_ENCLOSURE',
+                             f'Storey {storey}: {p.area:.3f} m2 wall-enclosed region omitted; insufficient overhead or vertical enclosure evidence.')
+                        continue
+                    top,group,reaches = supported
                     sid = f'new-inferred-{storey}-{i+1}'
+                    evidence_ids = dict(walls=sorted({r['id'] for r in reaches}),
+                        floors=sorted({r['id'] for r in slabs if p.intersection(r['footprint']).area > tol**2}),
+                        overhead=sorted({r['id'] for r in group if p.intersection(r['footprint']).area > tol**2}))
                     references.append(dict(id=sid, source=sid, name=f'Inferred space {storey}.{i+1}',
                         type='INFERRED', storey=storey, z0=bottom, z1=top, footprint=cleaned(p), original_footprint=p,
-                        role='room', role_basis='wall_and_slab_enclosure', inferred=True))
+                        role='room', role_basis='wall_and_slab_enclosure', inferred=True,
+                        inferred_evidence_step_ids=evidence_ids))
             if references:
-                note('NEW_INFERRED_SPACES', 'Spaces inferred from enclosed wall regions supported by floor slabs; room boundaries and usage require review.')
+                note('NEW_INFERRED_SPACES', 'Spaces inferred from physically spanning walls and corroborating floor and overhead construction; room boundaries and usage require review.')
         if not references:
             raise ValueError('No usable explicit or wall-enclosed floor-supported spaces')
         # Some IFC exporters encode area measurements as IfcSpace volumes.
@@ -4809,6 +4870,12 @@ class IFC:
                     source_area_m2=float(r['original_footprint'].area),source_height_m=float(r['z1']-r['z0']),
                     source_footprint_iou=float(p.intersection(r['original_footprint']).area/max(p.union(r['original_footprint']).area,grid**2)),
                     absorbed_source_spaces=[dict(source=str(members[j]['source']),name=members[j].get('name',''),footprint=mapping(members[j]['original_footprint'])) for j in sorted(absorbed[id(row)])]))
+                if r.get('inferred'):
+                    rooms[-1]['inferred_evidence_step_ids'] = {
+                        key:sorted({value for member in [r]+[members[j] for j in absorbed[id(row)]]
+                                    for value in member.get('inferred_evidence_step_ids',{}).get(key,[])})
+                        for key in ('walls','floors','overhead')}
+
             if progress: progress('new_vector_partition_complete',band=band_index+1,atoms=len(atoms),rooms=sum(counts.values()),gap_area_m2=float(domain.difference(source_domain).area))
         if not rooms:
             raise ValueError('No usable analytical room footprints after vector partition')
@@ -5649,7 +5716,21 @@ class IFC:
             noded=union_all([p.boundary for p in ps],grid_size=0)
             atoms=[];os=[]
             for p in polygonize(noded):
-                point=p.representative_point();owner=tuple(sorted(ids[int(j)] for j in tree.query(point) if ps[int(j)].covers(point)))
+                # Floating-point noding across storeys can create zero-width
+                # triangular artifacts whose representative point is on a
+                # common boundary. They have no physical face ownership.
+                if p.area <= tol**2:
+                    continue
+                # Use fast interior-point ownership when the sample is safely
+                # inside the atom. Near-collinear overlays can return a point
+                # on or just outside the boundary; use area ownership there.
+                point=p.representative_point()
+                if p.contains(point) and p.boundary.distance(point)>min(tol*.01,1e-7):
+                    owner=tuple(sorted(ids[int(j)] for j in tree.query(point)
+                                       if ps[int(j)].covers(point)))
+                else:
+                    owner=tuple(sorted(ids[int(j)] for j in tree.query(p)
+                                       if ps[int(j)].intersection(p).area > .5*p.area))
                 if owner:atoms.append(p);os.append(owner)
             return atoms,os
         def polys(g):
@@ -6022,6 +6103,11 @@ class IFC:
         large.update(footprint=mapping(union),area=float(union.area),
             source_space_ids=sorted(set(large['source_space_ids'])|set(small['source_space_ids'])),
             absorbed_source_spaces=absorbed,source_footprint_iou=None)
+        if large.get('inferred') and small.get('inferred'):
+            large['inferred_evidence_step_ids'] = {
+                key:sorted(set(large.get('inferred_evidence_step_ids',{}).get(key,[])) |
+                           set(small.get('inferred_evidence_step_ids',{}).get(key,[])))
+                for key in ('walls','floors','overhead')}
         return [r for k,r in enumerate(rows) if k!=i],dict(absorbed=small['id'],retained=large['id'],
             source=small['source_space_id'],area_m2=float(polygons[i].area))
 
@@ -6995,6 +7081,12 @@ class IFC:
             storey = room.get('storey')
             if isinstance(storey, int) and storey in entities and entities[storey].type == 'IFCBUILDINGSTOREY':
                 links.append(('storey', storey))
+            if room.get('inferred'):
+                for key, role in (('walls','inferred_enclosure_wall'),
+                                  ('floors','inferred_floor_support'),
+                                  ('overhead','inferred_overhead_support')):
+                    links.extend((role,i) for i in room.get('inferred_evidence_step_ids',{}).get(key,[])
+                                 if i in entities)
             links.append(('context_building', building_id))
             room_links[str(room['id'])] = links
             apply(by_room.get(str(room['id'])), room, payload(links, 'source_space_evidence' if primary is not None else 'inferred_space_context'))
