@@ -5671,6 +5671,83 @@ class IFC:
         return rows,repairs
 
     @staticmethod
+    def _AnalyticalNew_repair_split_source_holes(rooms, records, settings, progress=None):
+        """Reconnect point-touching fragments of one evidenced source void.
+
+        A drafting-grid cleanup can split a narrow source hole into touching
+        polygons. Extruding them creates a vertical edge with four incident
+        faces. Preserve the void using a bounded bridge between its fragments;
+        never fill a void, merge rooms, or relax shell incidence validation.
+        Only use this repair when a single original IFC space hole supports
+        both fragments and their joined boundary within one drafting-grid step.
+        """
+        from copy import deepcopy
+        from shapely.geometry import shape, mapping, Polygon
+        from shapely.ops import unary_union
+        grid=settings['drafting_grid'];tol=settings['tolerance']
+        rows=deepcopy(rooms);polygons=[shape(r['footprint']) for r in rows]
+        sources={str(r['source']):r for r in records if r.get('type')=='IFCSPACE'}
+        repairs=[]
+        for i,r in enumerate(rows):
+            source=sources.get(str(r.get('source_space_id')))
+            if source is None or r.get('inferred'):
+                continue
+            original=source['footprint']
+            source_holes=[Polygon(h) for p in IFC._Analytical_evidence_polygons(original)
+                          for h in p.interiors]
+            if not source_holes:
+                continue
+            for _ in range(16):
+                p=polygons[i]
+                if p.geom_type!='Polygon' or len(p.interiors)<2:
+                    break
+                holes=[Polygon(h) for h in p.interiors];changed=False
+                for j,a in enumerate(holes):
+                    for k in range(j+1,len(holes)):
+                        b=holes[k];contact=a.intersection(b)
+                        if contact.geom_type not in {'Point','MultiPoint'} or contact.is_empty:
+                            continue
+                        old=unary_union([a,b]);joined=old.convex_hull
+                        added=joined.difference(old)
+                        if (joined.geom_type!='Polygon' or added.area<=tol**2
+                                or added.area>min(.01,.005*p.area)
+                                or old.hausdorff_distance(joined)>grid):
+                            continue
+                        # Source geometry must independently confirm that these
+                        # fragments belong to one void, including the bridge.
+                        support=[h for h in source_holes if h.intersection(a).area>=.25*a.area
+                                 and h.intersection(b).area>=.25*b.area
+                                 and joined.difference(h.buffer(grid)).area<=tol**2]
+                        if len(support)!=1:
+                            continue
+                        remaining=[h for n,h in enumerate(holes) if n not in {j,k}]
+                        if p.exterior.intersects(joined) or any(h.intersects(joined) for h in remaining):
+                            continue
+                        candidate=Polygon(p.exterior,[joined.exterior]+[h.exterior for h in remaining])
+                        if (not candidate.is_valid or candidate.area<=0
+                                or candidate.difference(p).area>tol**2
+                                or abs(p.area-candidate.area-added.area)>max(tol**2,1e-9)):
+                            continue
+                        # A bridge is permitted only in an unoccupied cavity
+                        # at these elevations; don't consume a different cell.
+                        if any(n!=i and min(r['top'],rows[n]['top'])-max(r['bottom'],rows[n]['bottom'])>tol
+                               and q.intersection(joined).area>tol**2 for n,q in enumerate(polygons)):
+                            continue
+                        polygons[i]=candidate
+                        rows[i].update(footprint=mapping(candidate),area=float(candidate.area),
+                                       source_footprint_iou=float(candidate.intersection(original).area/max(candidate.union(original).area,grid**2)))
+                        entry=dict(room=r['id'],source=str(source['source']),source_ifc_id=source.get('id'),
+                                   repair='reconnect_split_source_void',
+                                   added_void_area_m2=float(added.area),
+                                   added_void_volume_m3=float(added.area*(r['top']-r['bottom'])))
+                        repairs.append(entry);changed=True
+                        if progress:progress('new_manifold_footprint_repair',**entry)
+                        break
+                    if changed:break
+                if not changed:break
+        return rows,repairs
+
+    @staticmethod
     def _AnalyticalNew_roof_cap_plan(rooms, records, settings):
         """Fit a continuous, piecewise planar top-storey envelope.
 
@@ -6659,9 +6736,11 @@ class IFC:
             try:
                 rooms, diagnostics, fidelity=IFC._AnalyticalNew_layout(records,context,trial,progress)
                 rooms,repairs=IFC._AnalyticalNew_repair_touching_holes(rooms,trial,progress)
+                rooms,void_repairs=IFC._AnalyticalNew_repair_split_source_holes(rooms,records,trial,progress)
+                repairs.extend(void_repairs)
                 if repairs:
                     fidelity['manifold_footprint_repairs']=repairs
-                    diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_MANIFOLD_FOOTPRINT_REPAIR',f'{len(repairs)} bounded footprint transfers eliminated touching rings; no space removed.','warning'))
+                    diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_MANIFOLD_FOOTPRINT_REPAIR',f'{len(repairs)} bounded footprint repairs eliminated touching rings; no space removed.','warning'))
                 groups,pairs=IFC._AnalyticalNew_components(rooms,tolerance)
             except (ValueError,RuntimeError,GEOSException) as exc:
                 attempt_errors.append(str(exc));continue

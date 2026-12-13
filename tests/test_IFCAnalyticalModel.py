@@ -565,6 +565,58 @@ def test_numerically_pinched_horizontal_interface_preserves_both_face_regions():
     assert unary_union(shared).symmetric_difference(lower.intersection(upper)).area < 1e-7
 
 
+def split_source_hole_fixture():
+    from shapely.geometry import Polygon
+    a=Polygon([(2.23,2.01),(2.53,2.00),(2.53,2.005)])
+    b=Polygon([(2.23,2.01),(2.005,2.015),(2.,2.01)])
+    joined=unary_union([a,b]).convex_hull
+    other=box(3.,3.,3.1,3.1)
+    outer=box(0,0,4,4)
+    p=Polygon(outer.exterior,[a.exterior,b.exterior,other.exterior])
+    original=Polygon(outer.exterior,[joined.exterior,other.exterior])
+    room=dict(id='room',source_space_id='1',source_space_ids=['1'],
+              footprint=mapping(p),area=p.area,bottom=0.,top=3.)
+    return room,record(1,original),a,b,other,joined
+
+
+def test_split_source_void_reconnection_preserves_holes_and_manifold_edges():
+    room,source,a,b,other,joined=split_source_hole_fixture()
+    result,repairs=IFC._AnalyticalNew_repair_split_source_holes([room],[source],SETTINGS)
+    assert len(repairs)==1 and repairs[0]['repair']=='reconnect_split_source_void'
+    p=shape(result[0]['footprint']);old=shape(room['footprint'])
+    assert p.is_valid and len(p.interiors)==2
+    assert p.equals(source['footprint']) and p.exterior.equals(old.exterior)
+    assert old.area-p.area==pytest.approx(repairs[0]['added_void_area_m2'])
+    assert p.difference(old).area==0 and p.intersection(other).area==0
+    assert result[0]['source_space_ids']==room['source_space_ids']
+    faces,owners=IFC._AnalyticalNew_local_face_plan(result,SETTINGS['tolerance'])
+    _,rings=IFC._AnalyticalNew_shared_ring_graph(faces,SETTINGS['tolerance'])
+    counts=Counter(tuple(sorted((a,b))) for rr in rings for ring in rr
+                   for a,b in zip(ring,ring[1:]+ring[:1]))
+    assert counts and set(counts.values())=={2}
+    # No mutation and no cumulative enlargement on another pass.
+    again,more=IFC._AnalyticalNew_repair_split_source_holes(result,[source],SETTINGS)
+    assert not more and shape(again[0]['footprint']).equals(p)
+
+
+@pytest.mark.parametrize('case',['missing_source','different_holes','occupied_hole','inferred'])
+def test_split_source_void_reconnection_requires_source_and_unoccupied_cavity(case):
+    from shapely.geometry import Polygon
+    room,source,a,b,other,joined=split_source_hole_fixture()
+    rooms=[room];records=[source]
+    if case=='missing_source':records=[]
+    if case=='different_holes':
+        # Separate authored voids must never be joined by this repair.
+        source['footprint']=Polygon(box(0,0,4,4).exterior,
+            [a.buffer(-.0001).exterior,b.buffer(-.0001).exterior,other.exterior])
+    if case=='occupied_hole':
+        rooms.append(dict(id='neighbour',source_space_id='2',footprint=mapping(a),
+                          area=a.area,bottom=0.,top=3.))
+    if case=='inferred':room['inferred']=True
+    result,repairs=IFC._AnalyticalNew_repair_split_source_holes(rooms,records,SETTINGS)
+    assert not repairs and result==rooms
+
+
 @pytest.mark.pythonocc_only
 def test_native_roomless_multistorey_enclosure():
     refs,context=spanning_wall_evidence()
@@ -775,5 +827,10 @@ def test_bimdata_all_files(path):
         assert all(r['prismatic_volume_coverage']>=.95 for r in summaries)
         assert all(set(r['child_source_ids'])<=source_ids(result.spaces) for r in summaries)
         assert all(b.fidelity['source_space_coverage']==pytest.approx(1.) for b in result.building_models)
+    if stem=='OVW_32':
+        assert result.valid and result.statistics['rooms']==117
+        assert '3QwrOzjCDD8w5YU7NDQsNw' in source_ids(result.spaces)
+        repairs=[r for b in result.building_models for r in b.fidelity.get('manifold_footprint_repairs',[])]
+        assert any(r.get('repair')=='reconnect_split_source_void' and r.get('source')=='3QwrOzjCDD8w5YU7NDQsNw' for r in repairs)
     if stem=='SRP_1433':
         assert result.statistics['analytical_volume'] < 50000
