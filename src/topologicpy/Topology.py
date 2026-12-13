@@ -6938,13 +6938,16 @@ class Topology():
             output = None
 
             if topologyType == "cell":
-                c = Cell_ByFaces(topFaces, tolerance=tolerance)
+                c = Cell_ByFaces(topFaces, tolerance=tolerance, silent=True)
                 if Topology_IsInstance(c, "Cell"):
                     output = c
                 else:
-                    cc = CellComplex_ByFaces(topFaces, tolerance=tolerance)
+                    cc = CellComplex_ByFaces(topFaces, tolerance=tolerance, silent=True)
                     if Topology_IsInstance(cc, "CellComplex"):
-                        output = CellComplex_ExternalBoundary(cc)
+                        output = CellComplex_ExternalBoundary(cc, silent=True)
+                if output is None and not silent:
+                    print("Topology.ByGeometry - Error: Could not construct a Cell "
+                          "from the input faces. Returning None.")
 
             elif topologyType == "cellcomplex":
                 output = CellComplex_ByFaces(topFaces, tolerance=tolerance, silent=silent)

@@ -459,7 +459,8 @@ class Cell():
             try:
                 candidate = Core.Cell.ByFaces(
                     candidate_faces,
-                    sewing_tolerance
+                    tolerance=sewing_tolerance,
+                    silent=True
                 )
             except Exception:
                 candidate = None
