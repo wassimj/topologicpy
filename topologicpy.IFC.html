@@ -622,10 +622,11 @@ compatible inclined source space meshes. Default is True.</p></li>
 for direct inclined-space reconstruction. Default is 128.</p></li>
 <li><p>reconcile_conflicting_spaces : bool. Enable the additional
 consolidation rules for nested same-identity and strongly
-overlapping same-use spaces. Default is True. Such consolidation
-is an approximation; review source aliases and omitted volume in
-the fidelity report. Ordinary duplicate reconciliation remains
-enabled when this option is False.</p></li>
+overlapping same-use spaces, including corroborated cross-level
+hierarchical summaries. Default is True. Such consolidation
+is an approximation; review source aliases, summary exclusions
+and omitted volume in the fidelity report. Ordinary duplicate
+reconciliation remains enabled when this option is False.</p></li>
 <li><p>map_unfilled_openings : bool. Attempt conservative mapping of
 unresolved or unfilled IFC openings. Default is False. Filled
 windows and doors are mapped where suitable hosts are found;
@@ -718,6 +719,10 @@ and topology checks. At an evidenced floor slab, coincident physical
 wall end faces may complete the slab coverage; walls alone cannot
 establish an overhead boundary.
 Such repairs are recorded in fidelity[‘cross_level_overlap_repairs’].
+Redundant cross-level hierarchical space summaries may be excluded
+when explicit numbering, use and at least 95 percent source projected
+area and prismatic volume coverage corroborate constituent rooms.
+These exclusions are recorded in fidelity[‘excluded_cross_level_aggregates’].
 Independent verified components may be returned with error diagnostics
 when other components fail. Geometry verification alone does not establish
 thermal semantics or simulation readiness. Native geometry operations
