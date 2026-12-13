@@ -350,6 +350,66 @@ def test_stacked_rooms_preserve_horizontal_interface_without_repair():
     assert sorted((r['bottom'],r['top']) for r in rooms)==[(0.,3.),(3.,6.)]
 
 
+
+@pytest.mark.parametrize('case, extends', [('coincident', True), ('no_mesh', False),
+    ('wrong_elevation', False), ('wall_only', False), ('courtyard', False),
+    ('interior_hole', False)])
+def test_structural_wall_end_faces_complete_supported_floor_only(case, extends):
+    # 0.4 m wide strip between slabs at the same structural level.
+    # Wall footprint by itself is deliberately insufficient evidence.
+    refs = envelope_evidence()
+    cap_z = 4.5
+    slabs = [box(0,0,1.8,4),box(2.2,0,4,4)]
+    if case == 'interior_hole':
+        slabs = [box(0,0,1.8,4),box(2.2,0,2.5,4),box(3.5,0,4,4),
+                 box(2.5,0,3.5,1),box(2.5,3,3.5,4)]
+    def faces(p,z):
+        pts=[[x,y,z] for x,y in list(p.exterior.coords)[:-1]]
+        return dict(points=pts,faces=[list(range(len(pts)))])
+    if case != 'wall_only':
+        for i,p in enumerate(slabs,30):
+            refs.append(record(i,p,4.3,cap_z,type='IFCSLAB',predefined_type='FLOOR',**faces(p,cap_z)))
+    wall=box(1.8,0,2.2,4)
+    z=cap_z+.1 if case=='wrong_elevation' else cap_z
+    refs.append(record(40,wall,z,7.5,type='IFCWALL',**({} if case=='no_mesh' else faces(wall,z))))
+    if case=='courtyard':
+        refs.append(record(41,wall,2.8,7.5,name='Courtyard',external=True))
+    rooms,diagnostics,fidelity=layout(refs)
+    lower=next(r for r in rooms if r['source_space_id']=='1')
+    report=fidelity['vertical_reconciliation']
+    assert lower['top']==pytest.approx(4.5 if extends else 2.8)
+    assert bool(report['extensions'])==extends
+    if extends:
+        entry=report['extensions'][0]
+        assert entry['physical_cap_fraction_before_wall_support']==pytest.approx(.90)
+        assert entry['support_fraction']==pytest.approx(1.)
+        assert entry['structural_wall_source_ids']==['40']
+        assert {'30','31','40'} <= set(entry['construction_source_ids'])
+        assert not report['unresolved']
+        assert not any(d.code==ENVELOPE_ERROR for d in diagnostics)
+
+
+@pytest.mark.parametrize('width, repaired', [(.15,True),(.35,False)])
+def test_authored_tall_space_local_boundary_repair(width,repaired):
+    # The lower space spans two storeys; the upper room intersects only a
+    # boundary strip. The higher footprint is trimmed, leaving lower intact.
+    lower=box(0,0,2,2)
+    upper=box(2-width,0,8,1)
+    rooms,diagnostics,fidelity=layout([record(1,lower,0.,5.6,'Tall'),
+        record(2,upper,3.,5.6,'Upper',storey=3)])
+    by={r['source_space_id']:r for r in rooms}
+    repairs=fidelity['cross_level_overlap_repairs']
+    assert bool(repairs)==repaired
+    assert shape(by['1']['footprint']).equals(lower)
+    assert by['1']['top']==pytest.approx(5.6 if repaired else 3.)
+    if repaired:
+        assert repairs[0]['reason']=='preserve_authored_tall_space'
+        assert repairs[0]['removed_area_m2']==pytest.approx(width)
+        assert shape(by['2']['footprint']).equals(upper.difference(lower))
+        assert by['2']['bottom']==pytest.approx(3.)
+        assert by['2']['top']==pytest.approx(5.6)
+    assert_partition(rooms)
+
 def test_roundoff_equivalent_levels_emit_one_horizontal_interface():
     p = mapping(box(0,0,4,4))
     rooms = [dict(id='lower',footprint=p,bottom=0.,top=3.+1e-13),
@@ -585,7 +645,7 @@ def test_bimdata_all_files(path):
         assert not building.fidelity['rejected_native_rooms']
         assert not {d.code for d in building.diagnostics if d.severity=='error'}-allowed_errors
         assert all(r['ifc_provenance']['ifc_source_records'] for r in building.spaces)
-    minimum_rooms={'Medical_Clinic':258,'Munkerud_House':54,'SRP_1045':65,'Wellness_Center':53}
+    minimum_rooms={'Medical_Clinic':258,'Munkerud_House':54,'SRP_1045':65,'Wellness_Center':53,'Duplex_House':20}
     if stem in minimum_rooms:
         assert result.statistics['rooms'] >= minimum_rooms[stem]
     if stem=='Medical_Clinic':
@@ -623,5 +683,14 @@ def test_bimdata_all_files(path):
             assert all(evidence[key] for key in ('walls','floors','overhead'))
             roles={r['role'] for r in json.loads(room['ifc_provenance']['ifc_source_records'])}
             assert {'inferred_enclosure_wall','inferred_floor_support','inferred_overhead_support'} <= roles
+    if stem=='Duplex_House':
+        assert result.valid and result.statistics['rooms']==20
+        tall=[r for r in result.spaces if r['name'] in {'A105','B105'}]
+        assert len(tall)==2
+        assert all(r['top']-r['bottom']>=5.681-1e-4 for r in tall)
+        assert sum(len(b.fidelity['cross_level_overlap_repairs']) for b in result.building_models)>=2
+        extensions=[r for b in result.building_models for r in b.fidelity['vertical_reconciliation']['extensions']]
+        assert len([r for r in extensions if r.get('structural_wall_source_ids')])>=2
+        assert not any(b.fidelity['vertical_reconciliation']['unresolved'] for b in result.building_models)
     if stem=='SRP_1433':
         assert result.statistics['analytical_volume'] < 50000

@@ -4352,8 +4352,14 @@ class IFC:
         approximation; some architectural details, minor spaces, inclined
         surfaces or openings may be simplified, consolidated or omitted.
         Minor cross-level boundary overlaps that would collapse a room may be
-        removed from one footprint (at most 0.05 m2 and 0.5 percent of its area),
-        subject to source-geometry, boundary-displacement and topology checks.
+        removed from one footprint (at most 0.05 m2 and 0.5 percent of the
+        smaller footprint). For substantial truncation of an authored tall
+        space, a local trim of the higher room may be allowed (at most 0.25 m2
+        and 5 percent of the smaller footprint, bounded by the wall-gap
+        allowance). Both cases require source-geometry, boundary-displacement
+        and topology checks. At an evidenced floor slab, coincident physical
+        wall end faces may complete the slab coverage; walls alone cannot
+        establish an overhead boundary.
         Such repairs are recorded in fidelity['cross_level_overlap_repairs'].
         Independent verified components may be returned with error diagnostics
         when other components fail. Geometry verification alone does not establish
@@ -4957,18 +4963,20 @@ class IFC:
         """Resolve bounded side-by-side footprint conflicts at different floor levels.
 
         A small overlap in XY can otherwise truncate an entire room to a nearby
-        split level. Only repair conflicts that would violate minimum height,
-        and only when the original IFC footprints corroborate a minor boundary
-        overlap. Transfer the overlap to one owner, preserving both room IDs,
-        heights, connected polygons and their combined footprint. Reject larger
+        split level. Repair conflicts that would violate minimum height or remove a
+        substantial portion of an authored tall room, and only when original
+        IFC footprints corroborate a bounded boundary overlap. Transfer the
+        overlap to one owner, preserving both room IDs, heights, connected
+        polygons and their combined footprint. Reject larger
         conflicts; do not relax subsequent volume or native validity checks.
         """
         from shapely.geometry import shape, mapping
         from shapely.strtree import STRtree
         from shapely.errors import GEOSException
+        from collections import defaultdict
         tol = settings['tolerance']
         min_height = settings['minimum_clear_height']
-        distance_limit = min(.05, settings['simplification'])
+        short_distance = min(.05, settings['simplification'])
         area_epsilon = max(tol**2, 1e-12)
         polygons = [shape(r['footprint']) for r in rooms]
         initial = list(polygons)
@@ -4976,6 +4984,7 @@ class IFC:
         originals = {str(r['source']): r.get('original_footprint', r['footprint'])
                      for r in references}
         repairs = []
+        tall_claimed = defaultdict(float)
         # Only subtract from polygons: the initial spatial index remains a
         # conservative superset of every subsequent intersection query.
         for i in sorted(range(len(rooms)), key=lambda k: (rooms[k]['bottom'], k)):
@@ -4983,8 +4992,17 @@ class IFC:
             for j in sorted(map(int, tree.query(initial[i]))):
                 b = rooms[j]
                 dz = b['bottom'] - a['bottom']
-                if not tol < dz < min_height or min(a['top'], b['top']) <= b['bottom'] + tol:
+                if dz <= tol or min(a['top'], b['top']) <= b['bottom'] + tol:
                     continue
+                short = dz < min_height
+                lost_height = a['top'] - b['bottom']
+                tall = (not short and not a.get('inferred') and not b.get('inferred')
+                        and min(a['top'], b['top']) - b['bottom'] >= min_height
+                        and lost_height >= max(min_height, .25 * a['source_height_m']))
+                if not (short or tall):
+                    continue
+                distance_limit = short_distance if short else min(.25, settings['max_wall_gap']/2)
+                absolute_budget, relative_budget = (.05, .005) if short else (.25, .05)
                 if a['top'] - a['bottom'] < min_height or b['top'] - b['bottom'] < min_height:
                     continue
                 if len(a['source_space_ids']) != 1 or len(b['source_space_ids']) != 1:
@@ -4993,12 +5011,14 @@ class IFC:
                 s, t = originals.get(a['source_space_id']), originals.get(b['source_space_id'])
                 if s is None or t is None:
                     continue
-                budget = min(.05, .005 * min(initial[i].area, initial[j].area, s.area, t.area))
+                budget = min(absolute_budget, relative_budget * min(initial[i].area, initial[j].area, s.area, t.area))
                 try:
                     overlap = p.intersection(q)
                     if not tol**2*10 < overlap.area <= budget:
                         continue
-                    if s.intersection(t).area > budget:
+                    source_overlap = s.intersection(t).area
+                    if source_overlap > budget or (tall and (source_overlap <= area_epsilon
+                            or tall_claimed[i]+overlap.area > min(.25, .05*min(initial[i].area,s.area)))):
                         continue
                     # A compact overlap in the interior of either room is not
                     # a boundary-strip ambiguity, even if its area is small.
@@ -5006,12 +5026,15 @@ class IFC:
                            for g in (p, q, s, t)):
                         continue
                     candidates = []
-                    for k, own, other, source in ((i, p, q, s), (j, q, p, t)):
+                    # Preserve the tall room at all levels; trim only the higher
+                    # footprint so the lower storey partition is unchanged.
+                    choices = ((i, p, q, s), (j, q, p, t)) if short else ((j, q, p, t),)
+                    for k, own, other, source in choices:
                         trimmed = own.difference(other)
                         if (trimmed.geom_type != 'Polygon' or trimmed.is_empty or not trimmed.is_valid
                                 or len(trimmed.interiors) != len(own.interiors)
                                 or any(not trimmed.exterior.intersection(h).is_empty for h in trimmed.interiors)
-                                or initial[k].difference(trimmed).area > min(.05, .005*initial[k].area)
+                                or initial[k].difference(trimmed).area > min(absolute_budget, relative_budget*initial[k].area)
                                 or own.boundary.hausdorff_distance(trimmed.boundary) > distance_limit
                                 or trimmed.intersection(other).area > tol**2*10
                                 or own.union(other).symmetric_difference(trimmed.union(other)).area > area_epsilon):
@@ -5042,6 +5065,8 @@ class IFC:
                                  removed_prismatic_volume_m3=removed*(r['top']-r['bottom']),
                                  original_overlap_area_m2=float(s.intersection(t).area),
                                  floor_offset_m=float(dz))
+                    entry['reason'] = 'minimum_clear_height' if short else 'preserve_authored_tall_space'
+                    if tall: tall_claimed[i] += removed
                     repairs.append(entry)
                     if progress:
                         progress('new_cross_level_overlap_repair', **entry)
@@ -5111,6 +5136,7 @@ class IFC:
         # A product footprint alone cannot prove overhead cover: use actual
         # horizontal mesh faces. Landing and base slab faces are excluded.
         caps=[]
+        floor_caps=[]
         for r in records:
             typ=r.get('type','');kind=r.get('predefined_type')
             if typ!='IFCROOF' and not (typ.startswith('IFCSLAB') and kind not in {'LANDING','BASESLAB'}):continue
@@ -5131,9 +5157,42 @@ class IFC:
                     near=min(by_bottom,key=lambda b:abs(b-z))
                     if abs(near-z)<tol:z=near
                     caps.append((z,p,str(r.get('source',r.get('id')))))
+                    if not is_roof: floor_caps.append((z,p))
         cap_by_z=defaultdict(list)
         for z,p,sid in caps:cap_by_z[z].append((p,sid))
         cap_z=sorted(cap_by_z)
+        # Slabs may terminate against load-bearing walls rather than span
+        # their full footprint. Count only actual horizontal wall end faces
+        # coincident with an existing floor slab and contacting its geometry.
+        # Never establish a cap elevation using walls alone or extend a roof
+        # using this rule. Use the actual face polygon, preserving openings.
+        floor_by_z=defaultdict(list)
+        for z,p in floor_caps: floor_by_z[z].append(p)
+        structural_by_z=defaultdict(list)
+        floor_z=sorted(floor_by_z)
+        if floor_z:
+            from bisect import bisect_left
+            floor_domains={z:unary_union(parts) for z,parts in floor_by_z.items()}
+            contact_tol=max(grid,10*tol)
+            for w in walls:
+                points=np.asarray(w.get('points',[]),float)
+                if points.ndim!=2 or points.shape[1]!=3:continue
+                for ids in w.get('faces',[]):
+                    q=points[np.asarray(ids,int)]
+                    if len(q)<3 or np.ptp(q[:,2])>contact_tol:continue
+                    wz=float(q[:,2].mean())
+                    if min(abs(wz-w['z0']),abs(wz-w['z1']))>contact_tol:continue
+                    index=bisect_left(floor_z,wz-contact_tol)
+                    if index>=len(floor_z):continue
+                    z=min(floor_z[index:index+2],key=lambda f:abs(f-wz))
+                    if abs(z-wz)>contact_tol:continue
+                    wp=make_valid(Polygon(q[:,:2]))
+                    slab=floor_domains[z]
+                    if wp.area<=grid**2 or wp.distance(slab)>contact_tol:continue
+                    # A point contact is insufficient: the construction must
+                    # meet the floor along a measurable boundary segment.
+                    if wp.boundary.intersection(slab.buffer(contact_tol)).length<=4*contact_tol:continue
+                    structural_by_z[z].append((wp,str(w.get('source',w.get('id')))))
         wall_cache={};ceiling_cache={};protected_cache={};perimeter_cache={}
         def ceiling_at(z):
             if z not in ceiling_cache:
@@ -5194,6 +5253,16 @@ class IFC:
             upper_ids=[j for j in by_bottom.get(z,[]) if j in hits]
             upper=unary_union([ps[j] for j in upper_ids])
             physical=unary_union([q for q,_ in cap_by_z.get(z,[])])
+            slab_fraction=p.intersection(physical).area/area if not physical.is_empty else 0.
+            # Only supplement a substantial existing physical cap, never
+            # create one from wall faces over an open courtyard or void.
+            structural=[]
+            if z in floor_by_z and p.intersection(floor_domains[z]).area/area>=.80:
+                missing_physical=p.difference(physical)
+                structural=[(q,sid) for q,sid in structural_by_z.get(z,[])
+                            if missing_physical.intersection(q).area>grid**2]
+                if structural:
+                    physical=unary_union([physical]+[q for q,_ in structural])
             physical_fraction=p.intersection(physical).area/area if not physical.is_empty else 0.
             upper_fraction=p.intersection(upper).area/area if not upper.is_empty else 0.
             lateral,wall_fraction=lateral_support(b,t,z,p)
@@ -5221,7 +5290,9 @@ class IFC:
                 wall_fraction=float(wall_fraction),protected_area_m2=float(protected),
                 evidence='physical_cap' if physical_fraction>=.90 else 'occupied_upper_floor_and_ceiling',
                 upper_source_ids=sorted({sid for j in upper_ids for sid in rooms[j]['source_space_ids']}),
-                construction_source_ids=sorted({sid for q,sid in cap_by_z.get(z,[]) if q.intersection(p).area>grid**2}))
+                construction_source_ids=sorted({sid for q,sid in cap_by_z.get(z,[])+structural if q.intersection(p).area>grid**2}),
+                physical_cap_fraction_before_wall_support=float(slab_fraction),
+                structural_wall_source_ids=sorted({sid for q,sid in structural}))
             crossing=any(bottoms[j]<z-tol and tops[j]>t+tol and
                 p.intersection(ps[j]).area>tol**2*10 for j in nearby)
             if (supported_fraction>=.90 and missing.area<=max(grid**2,area*.005)
