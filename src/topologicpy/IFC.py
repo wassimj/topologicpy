@@ -4268,10 +4268,11 @@ class IFC:
               for direct inclined-space reconstruction. Default is 128.
             - reconcile_conflicting_spaces : bool. Enable the additional
               consolidation rules for nested same-identity and strongly
-              overlapping same-use spaces. Default is True. Such consolidation
-              is an approximation; review source aliases and omitted volume in
-              the fidelity report. Ordinary duplicate reconciliation remains
-              enabled when this option is False.
+              overlapping same-use spaces, including corroborated cross-level
+              hierarchical summaries. Default is True. Such consolidation
+              is an approximation; review source aliases, summary exclusions
+              and omitted volume in the fidelity report. Ordinary duplicate
+              reconciliation remains enabled when this option is False.
             - map_unfilled_openings : bool. Attempt conservative mapping of
               unresolved or unfilled IFC openings. Default is False. Filled
               windows and doors are mapped where suitable hosts are found;
@@ -4361,6 +4362,10 @@ class IFC:
         wall end faces may complete the slab coverage; walls alone cannot
         establish an overhead boundary.
         Such repairs are recorded in fidelity['cross_level_overlap_repairs'].
+        Redundant cross-level hierarchical space summaries may be excluded
+        when explicit numbering, use and at least 95 percent source projected
+        area and prismatic volume coverage corroborate constituent rooms.
+        These exclusions are recorded in fidelity['excluded_cross_level_aggregates'].
         Independent verified components may be returned with error diagnostics
         when other components fail. Geometry verification alone does not establish
         thermal semantics or simulation readiness. Native geometry operations
@@ -4740,6 +4745,22 @@ class IFC:
             if len(children)>=2 and unary_union(children).area >= .85*p.area:
                 aggregates.add(i); exclude(r,'overlapping aggregate area summary')
         references = [r for i,r in enumerate(references) if i not in aggregates]
+        # A coarse spatial representation can be authored on a nearby level
+        # while its detailed constituents belong to a separate split level.
+        # Recognise these only with corroborating numbering, use and volume
+        # coverage, before floor bands can incorrectly truncate the children.
+        hierarchical_aggregates = IFC._AnalyticalNew_cross_level_aggregates(references, settings)
+        if hierarchical_aggregates:
+            summaries = {entry['source'] for entry in hierarchical_aggregates}
+            for r in references:
+                if str(r['source']) in summaries:
+                    exclude(r, 'corroborated cross-level hierarchical aggregate')
+            references = [r for r in references if str(r['source']) not in summaries]
+            note('NEW_CROSS_LEVEL_AGGREGATES_EXCLUDED',
+                 f'{len(hierarchical_aggregates)} overlapping hierarchical space summaries excluded; constituent source rooms retained. Review aggregate evidence in fidelity.',
+                 sorted(summaries))
+            if progress:
+                progress('new_cross_level_aggregates_excluded', records=hierarchical_aggregates)
         if not references:
             raise ValueError('No independent space references remain')
         # Resolve near-duplicate representations before constructing floor bands.
@@ -4954,9 +4975,109 @@ class IFC:
         return rooms,diagnostics,dict(reference_spaces=len(all_references), independent_reference_spaces=len(references),duplicate_source_spaces=duplicate_records,represented_source_spaces=len(represented & {str(r['source']) for r in all_references}),
             source_space_coverage=len(represented & {str(r['source']) for r in all_references})/len(all_references),
             source_area_coverage=min(1.,coverage/max(area,grid**2)),excluded_source_spaces=excluded,
-            excluded_area_measurements=measurement_records,vertical_reconciliation=vertical_report,
+            excluded_area_measurements=measurement_records,excluded_cross_level_aggregates=hierarchical_aggregates,vertical_reconciliation=vertical_report,
             cross_level_overlap_repairs=cross_level_repairs,
             unrepresented_source_spaces=lost,reference_source_ids=sorted(str(r['source']) for r in all_references),source_space_coverage_applicable=not all(r.get('inferred') for r in all_references))
+
+    @staticmethod
+    def _AnalyticalNew_cross_level_aggregates(references, settings):
+        """Detect redundant coarse space records spanning detailed split-level rooms.
+
+        Require a shared explicit hierarchical number and use, several disjoint
+        child footprints almost contained by the parent, and at least 95% union
+        coverage of its unsimplified projected area and prismatic volume. Only
+        consider children in one lower floor band within the ordinary vertical
+        reconciliation allowance. Keep distinct rooms and retain summary IDs
+        separately in fidelity; the summary is not a room alias. No inference
+        from the numbering alone, and no removal of independent stacked rooms.
+        """
+        from collections import defaultdict
+        from shapely.ops import unary_union
+        from shapely.errors import GEOSException
+        if not settings.get('reconcile_conflicting_spaces', True):
+            return []
+        tol = settings['tolerance']
+        level_tol = settings['level_tolerance']
+        allowance = settings['vertical_gap']
+        def label(r):
+            return ' '.join(str(r.get('name') or '').casefold().split())
+        def use(r):
+            return ' '.join(str(r.get('long_name') or '').casefold().split()), r.get('role', 'room')
+        by_parent = defaultdict(list)
+        for r in references:
+            if r.get('inferred') or r.get('type') != 'IFCSPACE':
+                continue
+            prefix, separator, suffix = label(r).rpartition('.')
+            if separator and prefix and suffix.isdecimal():
+                by_parent[prefix].append(r)
+        candidates = []
+        for parent in references:
+            name = label(parent)
+            if parent.get('inferred') or parent.get('type') != 'IFCSPACE' or not name or not use(parent)[0]:
+                continue
+            p = parent.get('original_footprint', parent['footprint'])
+            ph = parent['z1'] - parent['z0']
+            if p.is_empty or p.area <= tol**2 or ph <= tol:
+                continue
+            children = []
+            try:
+                for child in by_parent.get(name, ()):
+                    if child is parent or child.get('building') != parent.get('building') or use(child) != use(parent):
+                        continue
+                    dz = parent['z0'] - child['z0']
+                    if not tol < dz <= allowance + tol:
+                        continue
+                    ch = child['z1'] - child['z0']
+                    h = min(parent['z1'], child['z1']) - max(parent['z0'], child['z0'])
+                    if ch <= tol or h < .8 * min(ph, ch):
+                        continue
+                    q = child.get('original_footprint', child['footprint'])
+                    if q.is_empty or not tol**2 < q.area < p.area:
+                        continue
+                    inter = p.intersection(q)
+                    if inter.area < .98 * q.area:
+                        continue
+                    children.append((child, q, inter))
+                if len(children) < 2 or len({label(c) for c, _, _ in children}) != len(children):
+                    continue
+                floors = [c['z0'] for c, _, _ in children]
+                if max(floors) - min(floors) > level_tol + tol or parent['z0'] - min(floors) <= level_tol + tol:
+                    continue
+                footprint_union = unary_union([q for _, q, _ in children])
+                # Reject overlapping children (apart from insignificant input
+                # noise), e.g. a second competing aggregate representation.
+                if sum(q.area for _, q, _ in children) - footprint_union.area > max(tol**2, .001 * footprint_union.area):
+                    continue
+                area_coverage = p.intersection(footprint_union).area / p.area
+                if area_coverage < .95:
+                    continue
+                # Union XY intersections in each Z interval, avoiding double
+                # counting overlapping children in the projected volume.
+                cuts = sorted({parent['z0'], parent['z1']} | {
+                    max(parent['z0'], min(parent['z1'], c[k]))
+                    for c, _, _ in children for k in ('z0', 'z1')})
+                volume = 0.
+                for low, high in zip(cuts, cuts[1:]):
+                    mid = (low + high) / 2
+                    covered = [inter for c, _, inter in children if c['z0'] < mid < c['z1']]
+                    if covered:
+                        volume += unary_union(covered).area * (high - low)
+                total = p.area * ph
+                if volume < .95 * total:
+                    continue
+                candidates.append(dict(source=str(parent['source']), name=parent.get('name',''),
+                    step_id=parent.get('id'), child_source_ids=sorted(str(c['source']) for c, _, _ in children),
+                    child_step_ids=sorted(c['id'] for c, _, _ in children),
+                    projected_area_coverage=min(1., float(area_coverage)),
+                    prismatic_volume_coverage=min(1., float(volume / total)),
+                    uncovered_parent_prismatic_volume_m3=max(0., float(total - volume)),
+                    floor_offset_range_m=[float(parent['z0'] - max(floors)), float(parent['z0'] - min(floors))]))
+            except GEOSException:
+                continue
+        # Do not remove nested chains of summaries in a single pass: each
+        # recorded constituent must be independently retained by this step.
+        child_ids = {sid for entry in candidates for sid in entry['child_source_ids']}
+        return [entry for entry in candidates if entry['source'] not in child_ids]
 
     @staticmethod
     def _AnalyticalNew_repair_cross_level_overlaps(rooms, references, settings, progress=None):
@@ -5825,9 +5946,29 @@ class IFC:
             roundoff_area = tol**2
             if p.area <= roundoff_area:
                 return
-            p=orient(p,sign=1.0)
-            rings=[clean_ring([convert(x,y) for x,y in list(r.coords)[:-1]]) for r in [p.exterior,*p.interiors]]
-            faces.append((rings[0],rings[1:]));owners.append(set(ids))
+            # An overlay can join two real face regions through a neck at
+            # floating-point scale. Native vertex coincidence then creates a
+            # repeated ring vertex. Split only such numerically pinched faces
+            # at roundoff precision, retaining both regions and their owners.
+            # Ordinary face geometry and all native validity checks are intact.
+            parts=[p]
+            if p.minimum_clearance <= min(tol*.01,1e-7):
+                from shapely import set_precision
+                from shapely.errors import GEOSException
+                precision=min(tol*.0001,1e-9)
+                try:
+                    snapped=set_precision(p,precision,mode='valid_output')
+                    split=polys(snapped)
+                    if (len(split)>1 and all(q.is_valid and q.area>max(tol**2,1e-8) for q in split)
+                            and p.symmetric_difference(snapped).area <= max(1e-10,2*p.length*precision)
+                            and p.boundary.hausdorff_distance(snapped.boundary) <= min(tol*.01,1e-7)):
+                        parts=split
+                except GEOSException:
+                    pass
+            for part in parts:
+                part=orient(part,sign=1.0)
+                rings=[clean_ring([convert(x,y) for x,y in list(r.coords)[:-1]]) for r in [part.exterior,*part.interiors]]
+                faces.append((rings[0],rings[1:]));owners.append(set(ids))
         for z in levels:
             below={i for i,r in enumerate(rooms) if abs(r['top']-z)<tol};above={i for i,r in enumerate(rooms) if abs(r['bottom']-z)<tol}
             atoms,os=arrangement(sorted(below|above));groups=defaultdict(list)

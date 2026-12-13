@@ -341,6 +341,52 @@ def test_substantial_split_level_overlap_remains_an_error():
                 record(2, box(3.8,0,8,4),.58,3.58,'Upper',storey=3)])
 
 
+@pytest.mark.parametrize('case', ['aggregate', 'unrelated_number', 'different_use',
+    'insufficient_area', 'insufficient_volume', 'overlapping_children',
+    'separate_floor', 'different_building'])
+def test_cross_level_hierarchical_aggregate_requires_corroborating_evidence(case):
+    # Coarse representation starts 450 mm above detailed constituent rooms.
+    parent=record(10,box(0,0,10,4),.45,3.45,'A.1',long_name='Commercial',storey=3)
+    children=[record(11,box(0,0,8.8,4),0.,3.5,'A.1.1',long_name='Commercial'),
+              record(12,box(8.9,0,10,4),0.,3.5,'A.1.2',long_name='Commercial')]
+    if case=='unrelated_number':children[1]['name']='A.2.2'
+    if case=='different_use':children[1]['long_name']='Office'
+    if case=='insufficient_area':children[1]['footprint']=box(9.5,0,10,4)
+    if case=='insufficient_volume':children[0]['z1']=2.95
+    if case=='overlapping_children':children[1]['footprint']=box(8.7,0,10,4)
+    if case=='separate_floor':parent.update(z0=3.5,z1=6.5)
+    if case=='different_building':children[1]['building']=2
+    refs=[parent,*children]
+    report=IFC._AnalyticalNew_cross_level_aggregates(refs,SETTINGS)
+    if case!='aggregate':
+        assert not report
+        return
+    assert len(report)==1 and report[0]['source']=='10'
+    assert not IFC._AnalyticalNew_cross_level_aggregates(refs,dict(SETTINGS,reconcile_conflicting_spaces=False))
+    assert set(report[0]['child_source_ids'])=={'11','12'}
+    assert report[0]['projected_area_coverage']==pytest.approx(.99)
+    assert report[0]['prismatic_volume_coverage']==pytest.approx(.99)
+    rooms,diagnostics,fidelity=layout(refs)
+    assert source_ids(rooms)=={'11','12'} and len(rooms)==2
+    assert all(r['top']-r['bottom']==pytest.approx(3.5) for r in rooms)
+    assert fidelity['source_space_coverage']==pytest.approx(1.)
+    assert exclusions(fidelity)['10']=='corroborated cross-level hierarchical aggregate'
+    assert fidelity['excluded_cross_level_aggregates']==report
+    assert any(d.code=='NEW_CROSS_LEVEL_AGGREGATES_EXCLUDED' for d in diagnostics)
+    assert_partition(rooms)
+
+
+def test_cross_level_summary_does_not_exclude_unrelated_same_number_below():
+    parent=record(10,box(0,0,10,4),.45,3.45,'A.1',long_name='Commercial',storey=3)
+    basement=record(13,box(0,0,10,4),-3.,0.,'A.1',long_name='Commercial',storey=1)
+    children=[record(11,box(0,0,8.8,4),0.,3.5,'A.1.1',long_name='Commercial'),
+              record(12,box(8.9,0,10,4),0.,3.5,'A.1.2',long_name='Commercial')]
+    rooms,_,fidelity=layout([parent,basement,*children])
+    assert source_ids(rooms)=={'11','12','13'}
+    assert [r['source'] for r in fidelity['excluded_cross_level_aggregates']]==['10']
+    assert_partition(rooms)
+
+
 def test_stacked_rooms_preserve_horizontal_interface_without_repair():
     p=box(0,0,4,4)
     rooms, _, fidelity=layout([record(1,p,0.,3.),record(2,p,3.,6.,storey=3)])
@@ -488,6 +534,35 @@ def test_diagonal_horizontal_overlay_keeps_narrow_real_interface():
     assert any(ids=={0,1} for ids in owners)
     assert any(ids=={0} and all(abs(p[2]-3.)<1e-8 for p in outer)
                for (outer,_),ids in zip(faces,owners))
+
+
+def test_numerically_pinched_horizontal_interface_preserves_both_face_regions():
+    from shapely.geometry import Polygon
+    # Two genuine overlap regions touch at a point at native precision.
+    # Their overlay can be one valid GEOS polygon with a numerical neck.
+    lower=Polygon([(15.785,13.325),(16.615,14.9),(18.63,13.835),
+        (16.58,9.96),(14.565,11.03),(14.595,11.09),(15.03,11.91),
+        (15.98,11.41),(16.19,11.8),(15.68,12.07),(16.215,13.09)])
+    upper=Polygon([(13.195,12.33),(13.945,13.75),(14.05,13.69),
+        (14.315,14.195),(15.06,15.595),(16.56,14.795),(15.63,13.04),
+        (14.57,11.04),(14.61,11.015),(14.54,10.985),(13.04,11.78),(13.3,12.27)])
+    rooms=[dict(id='lower',footprint=mapping(lower),bottom=0.,top=3.),
+           dict(id='upper',footprint=mapping(upper),bottom=3.,top=6.)]
+    faces,owners=IFC._AnalyticalNew_local_face_plan(rooms,SETTINGS['tolerance'])
+    xyz,rings=IFC._AnalyticalNew_shared_ring_graph(faces,SETTINGS['tolerance'])
+    counts=[Counter() for _ in rooms]
+    shared=[]
+    for (outer,holes),face,ids in zip(faces,rings,owners):
+        if ids=={0,1}:
+            shared.append(Polygon([(p[0],p[1]) for p in outer],
+                                  [[(p[0],p[1]) for p in h] for h in holes]))
+        for i in ids:
+            for ring in face:
+                assert len(set(ring))==len(ring)
+                counts[i].update(tuple(sorted((a,b))) for a,b in zip(ring,ring[1:]+ring[:1]))
+    assert all(c and set(c.values())=={2} for c in counts)
+    assert len(shared)>=2
+    assert unary_union(shared).symmetric_difference(lower.intersection(upper)).area < 1e-7
 
 
 @pytest.mark.pythonocc_only
@@ -692,5 +767,13 @@ def test_bimdata_all_files(path):
         extensions=[r for b in result.building_models for r in b.fidelity['vertical_reconciliation']['extensions']]
         assert len([r for r in extensions if r.get('structural_wall_source_ids')])>=2
         assert not any(b.fidelity['vertical_reconciliation']['unresolved'] for b in result.building_models)
+    if stem=='OVW_13':
+        assert result.valid and result.statistics['rooms']==330
+        summaries=[entry for b in result.building_models for entry in b.fidelity['excluded_cross_level_aggregates']]
+        assert len(summaries)==2
+        assert {r['source'] for r in summaries}=={'1ViDuDNyX9t8TTEejXyurN','1ViDuDNyX9t8TTEejXyveU'}
+        assert all(r['prismatic_volume_coverage']>=.95 for r in summaries)
+        assert all(set(r['child_source_ids'])<=source_ids(result.spaces) for r in summaries)
+        assert all(b.fidelity['source_space_coverage']==pytest.approx(1.) for b in result.building_models)
     if stem=='SRP_1433':
         assert result.statistics['analytical_volume'] < 50000

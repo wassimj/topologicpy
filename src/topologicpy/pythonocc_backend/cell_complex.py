@@ -437,7 +437,7 @@ class CellComplex(Topology):
         # face soup that a simpler single-cell sewing pass would tolerate).
         # Fall back to the single-cell path, same as ByCells does when its
         # own _build_from_shapes call fails.
-        cell = Cell.ByFaces(faces, tolerance=tolerance)
+        cell = cell = Cell.ByFaces(faces, tolerance=tolerance, silent=True)
         if cell is None:
             return None
         return CellComplex.ByCells([cell], tolerance)
