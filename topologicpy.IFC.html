@@ -709,8 +709,14 @@ together with NumPy, SciPy and Shapely. The reconstruction is an
 approximation; some architectural details, minor spaces, inclined
 surfaces or openings may be simplified, consolidated or omitted.
 Minor cross-level boundary overlaps that would collapse a room may be
-removed from one footprint (at most 0.05 m2 and 0.5 percent of its area),
-subject to source-geometry, boundary-displacement and topology checks.
+removed from one footprint (at most 0.05 m2 and 0.5 percent of the
+smaller footprint). For substantial truncation of an authored tall
+space, a local trim of the higher room may be allowed (at most 0.25 m2
+and 5 percent of the smaller footprint, bounded by the wall-gap
+allowance). Both cases require source-geometry, boundary-displacement
+and topology checks. At an evidenced floor slab, coincident physical
+wall end faces may complete the slab coverage; walls alone cannot
+establish an overhead boundary.
 Such repairs are recorded in fidelity[‘cross_level_overlap_repairs’].
 Independent verified components may be returned with error diagnostics
 when other components fail. Geometry verification alone does not establish
