@@ -834,3 +834,238 @@ def test_bimdata_all_files(path):
         assert any(r.get('repair')=='reconnect_split_source_void' and r.get('source')=='3QwrOzjCDD8w5YU7NDQsNw' for r in repairs)
     if stem=='SRP_1433':
         assert result.statistics['analytical_volume'] < 50000
+
+
+# Aperture recovery and physical roofing evidence regressions.
+def aperture_wall(bid, x0, x1, y, owners=None):
+    return dict(id=bid, vertices=[[x0,y,0],[x1,y,0],[x1,y,3],[x0,y,3]],
+                holes=[], owners=owners or ['room'])
+
+
+def aperture_window(i=1, source='window', y=0.):
+    return dict(id=i, source=source, points=[[0,y,1],[2,y,1],[2,y,2],[0,y,2]],
+                faces=[[0,1,2,3]], source_normal=[0,1,0])
+
+
+def test_aperture_recovery_slices_across_distinct_host_planes():
+    hosts=[aperture_wall('left',0,1,.10),aperture_wall('right',1,2,.20)]
+    rows,review=IFC._AnalyticalNew_aperture_candidates(hosts,[aperture_window()],
+                     {'1':dict(kind='window',source='window')},1e-5)
+    assert not review
+    assert {r['boundary_id'] for r in rows}=={'left','right'}
+    assert {r['source_element_id'] for r in rows}=={'window'}
+    assert .95<sum(r['area_retention'] for r in rows)<=1.000001
+    for r in rows:
+        assert all(abs(v[1]-({'left':.1,'right':.2}[r['boundary_id']]))<1e-7 for v in r['vertices'])
+
+
+def test_aperture_recovery_parallel_hosts_do_not_duplicate_opening():
+    hosts=[aperture_wall('external',0,2,-.1),aperture_wall('shared',0,2,.1,['a','b'])]
+    rows,review=IFC._AnalyticalNew_aperture_candidates(hosts,[aperture_window()],
+                     {'1':dict(kind='door',source='door')},1e-5)
+    assert not review and {r['boundary_id'] for r in rows}=={'shared'}
+    assert .95<sum(r['area_retention'] for r in rows)<=1.000001
+
+
+@pytest.mark.parametrize('distance,kind,expected',[(.4,'window',True),(2.,'window',False),(.4,'void',False)])
+def test_aperture_recovery_bounded_search_and_fill_policy(distance,kind,expected):
+    rows,review=IFC._AnalyticalNew_aperture_candidates([aperture_wall('host',0,2,distance)],
+                      [aperture_window()],{'1':dict(kind=kind,source='opening')},1e-5)
+    assert bool(rows)==expected
+    assert bool(review)!=expected
+
+
+def test_duplicate_source_opening_is_not_relocated_to_parallel_wall():
+    hosts=[aperture_wall('near',0,2,.05),aperture_wall('far',0,2,.35)]
+    rows,review=IFC._AnalyticalNew_aperture_candidates(hosts,[aperture_window(1,'a'),aperture_window(2,'b')],
+                    {'1':dict(kind='window',source='a'),'2':dict(kind='window',source='b')},1e-5)
+    assert {r['source_element_id'] for r in rows}=={'a'}
+    assert {r['source'] for r in review}=={'b'}
+
+
+@pytest.mark.parametrize('support,expected',[(False,False),(True,True)])
+def test_skylight_projection_requires_evidence_for_extended_roof_search(support,expected):
+    def horizontal(bid,z,owners):
+        return dict(id=bid,vertices=[[0,0,z],[3,0,z],[3,3,z],[0,3,z]],holes=[],owners=owners)
+    hosts=[horizontal('bottom',0.,['a']),horizontal('roof',3.,['a']),horizontal('shared',4.,['a','b'])]
+    o=dict(id=1,source='sky',points=[[.5,.5,4.1],[1.5,.5,4.1],[1.5,1.5,4.1],[.5,1.5,4.1]],
+           faces=[[0,1,2,3]],source_normal=[0,0,1])
+    if support:o.update(source_roof_support_id=20,source_roof_projection_limit_m=1.3)
+    rows,review=IFC._AnalyticalNew_aperture_candidates(hosts,[o],{'1':dict(kind='window',source='sky')},1e-5)
+    assert bool(rows)==expected
+    assert all(r['boundary_id']=='roof' for r in rows)
+
+
+def roofing_record(hole=False):
+    p=box(-.2,-.2,4.2,4.2)
+    if hole:p=p.difference(box(1.5,1.5,2.5,2.5))
+    return record(22,p,5.8,6.,type='IFCCOVERING',predefined_type='ROOFING',storey=4,
+                  points=[[-.2,-.2,5.8],[4.2,-.2,5.8],[4.2,4.2,5.8],[-.2,4.2,5.8]],faces=[[0,1,2,3]])
+
+
+def test_roomless_building_recognises_explicit_physical_roofing():
+    refs,context=spanning_wall_evidence(roof=False)
+    roof=roofing_record();refs.append(roof)
+    rooms,_,_=IFC._AnalyticalNew_layout(refs,context,SETTINGS)
+    assert len(rooms)==2 and max(r['top'] for r in rooms)==pytest.approx(5.8)
+    roof['predefined_type']='CEILING'
+    rooms,_,_=IFC._AnalyticalNew_layout(refs,context,SETTINGS)
+    assert len(rooms)==1
+
+
+@pytest.mark.parametrize('kind,z,extent,expected',[
+    ('IFCWINDOW',5.9,2.5,True),('IFCDOOR',5.9,2.5,False),('IFCWINDOW',8.,2.5,False),('IFCWINDOW',5.9,2.,False)])
+def test_roof_hole_requires_nearby_complete_physical_glazing(kind,z,extent,expected):
+    roof=roofing_record(hole=True)
+    window=record(23,box(1.5,1.5,extent,2.5),z,z+.02,type=kind,
+        points=[[1.5,1.5,z],[extent,1.5,z],[extent,2.5,z],[1.5,2.5,z]],faces=[[0,1,2,3]])
+    filled,used=IFC._AnalyticalNew_roof_glazed_holes(roof['footprint'],[roof],[window],SETTINGS)
+    assert bool(used)==expected
+    assert filled.area==pytest.approx(roof['footprint'].area+int(expected))
+    assert roof['footprint'].difference(filled).area<1e-8
+
+
+def test_opening_broad_face_rejects_wall_jamb_normal():
+    pts=[[0,0,0],[1,0,0],[1,.1,0],[0,.1,0],[0,0,2],[1,0,2],[1,.1,2],[0,.1,2]]
+    opening=record(1,box(0,0,1,.1),0,2,type='IFCOPENINGELEMENT',fill_type='door',fill_source='door',host_id=10,
+                   points=pts,faces=[[0,1,2,3],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]])
+    jamb=record(10,box(0,0,.01,.1),0,2,type='IFCWALL',points=[pts[j] for j in [3,0,4,7]],faces=[[0,1,2,3]])
+    openings,_=IFC._AnalyticalNew_opening_evidence([opening],[jamb])
+    assert abs(openings[0]['source_normal'][1])==pytest.approx(1.)
+    assert openings[0]['source_normal_basis']=='opening_thickness_axis'
+
+
+# Location-based redraw is a final fallback for explicit windows only.
+def redraw_horizontal(bid,x0,x1,y0,y1,z,owner='room'):
+    return dict(id=bid,vertices=[[x0,y0,z],[x1,y0,z],[x1,y1,z],[x0,y1,z]],
+                holes=[],owners=[owner])
+
+
+def test_window_redraw_perpendicular_wall_preserves_area():
+    # Original wall direction has disappeared from the analytical model.
+    host=dict(id='turned_wall',vertices=[[1,-1.5,0],[1,1.5,0],[1,1.5,3],[1,-1.5,3]],
+              holes=[],owners=['room'])
+    rows,review=IFC._AnalyticalNew_aperture_candidates([host],[aperture_window()],
+                    {'1':dict(kind='window',source='window')},1e-5)
+    assert not review and len(rows)==1
+    r=rows[0]
+    assert r['projection_method']=='location_based_redraw'
+    assert r['projection_alignment']==pytest.approx(0.)
+    assert .98<r['area_retention']<=1.
+    assert r['area']==pytest.approx(2.,abs=.02)
+    assert all(v[0]==pytest.approx(1.) for v in r['vertices'])
+
+
+def test_named_roof_window_redraw_on_flat_roof():
+    # A steep roof window has a normal almost horizontal. Name/host evidence
+    # overrides the purely normal-based role decision in the final redraw.
+    opening=dict(id=1,source='sky',source_name='Dachfenster',source_normal=[1.,0.,0.],
+                 points=[[1.,1.,4.],[1.,2.,4.],[1.,2.,5.],[1.,1.,5.]],faces=[[0,1,2,3]])
+    hosts=[redraw_horizontal('floor',-1,4,-1,4,0),
+           redraw_horizontal('roof',-1,4,-1,4,3)]
+    rows,review=IFC._AnalyticalNew_aperture_candidates(hosts,[opening],
+                 {'1':dict(kind='window',source='sky')},1e-5)
+    assert not review and len(rows)==1
+    r=rows[0]
+    assert r['boundary_id']=='roof'
+    assert r['projection_method']=='location_based_redraw'
+    assert r['redraw_host_role']=='roof'
+    assert r['projection_alignment']==pytest.approx(0.)
+    assert r['projection_distance_m']==pytest.approx(1.5)
+    assert r['area']==pytest.approx(1.,abs=.01)
+    assert all(v[2]==pytest.approx(3.) for v in r['vertices'])
+
+
+def test_roof_redraw_splits_across_stepped_roof_without_area_duplication():
+    opening=dict(id=1,source='sky',source_host_type='IFCROOF',source_normal=[1.,0.,0.],
+                 points=[[1.,.5,4.],[1.,2.5,4.],[1.,2.5,5.],[1.,.5,5.]],faces=[[0,1,2,3]])
+    hosts=[redraw_horizontal('floor',0,3,0,3,0),
+           redraw_horizontal('roof1',0,3,0,1.5,3),
+           redraw_horizontal('roof2',0,3,1.5,3,3.2)]
+    rows,review=IFC._AnalyticalNew_aperture_candidates(hosts,[opening],
+                 {'1':dict(kind='window',source='sky')},1e-5)
+    assert not review
+    assert {r['boundary_id'] for r in rows}=={'roof1','roof2'}
+    assert {r['source_element_id'] for r in rows}=={'sky'}
+    assert .98<sum(r['area_retention'] for r in rows)<=1.000001
+    assert sum(r['area'] for r in rows)==pytest.approx(2.,abs=.03)
+
+
+@pytest.mark.parametrize('name,kind,z,expect',[
+    ('Dachfenster','window',8.,False),
+    ('Dachfenster','door',4.5,False),
+    ('Blende Raffstore','window',4.5,False)])
+def test_location_redraw_rejects_remote_nonwindow_and_shading(name,kind,z,expect):
+    opening=dict(id=1,source='x',source_name=name,source_normal=[1.,0.,0.],
+                 points=[[1.,1.,z-.5],[1.,2.,z-.5],[1.,2.,z+.5],[1.,1.,z+.5]],faces=[[0,1,2,3]])
+    hosts=[redraw_horizontal('floor',0,3,0,3,0),
+           redraw_horizontal('roof',0,3,0,3,3)]
+    rows,review=IFC._AnalyticalNew_aperture_candidates(hosts,[opening],
+                      {'1':dict(kind=kind,source='x')},1e-5)
+    assert bool(rows)==expect
+    assert bool(review)!=expect
+
+
+def test_location_redraw_does_not_move_duplicate_to_other_wall():
+    opening=aperture_window(1,'a')
+    duplicate=aperture_window(2,'b')
+    hosts=[aperture_wall('near',0,2,.05),aperture_wall('far',0,2,.8)]
+    rows,review=IFC._AnalyticalNew_aperture_candidates(hosts,[opening,duplicate],
+                     {'1':dict(kind='window',source='a'),'2':dict(kind='window',source='b')},1e-5)
+    assert {r['source_element_id'] for r in rows}=={'a'}
+    assert {r['source'] for r in review}=={'b'}
+
+
+def test_location_redraw_existing_success_is_unchanged():
+    hosts=[aperture_wall('host',0,2,.05)]
+    o=aperture_window()
+    fills={'1':dict(kind='window',source='window')}
+    old,old_review=IFC._AnalyticalNew_aperture_candidates_strict(hosts,[o],fills,1e-5)
+    rows,review=IFC._AnalyticalNew_aperture_candidates(hosts,[o],fills,1e-5)
+    assert rows==old and not review and not old_review
+
+
+def test_filled_window_metadata_survives_omitted_filling_mesh():
+    opening=record(1,box(0,0,1,.1),1,2,type='IFCOPENINGELEMENT',fill_type='window',fill_source=2,
+                   host_id=10,points=[[0,0,1],[1,0,1],[1,0,2],[0,0,2]],faces=[[0,1,2,3]])
+    entities={1:IFCFastEntity(1,'IFCOPENINGELEMENT',['opening',None,'Opening']),
+              2:IFCFastEntity(2,'IFCWINDOW',['window',None,'RF-103-W01','Rooflight','Velux',None,None,'tag',1.,1.])}
+    resolved,_=IFC._Simplified_resolve_openings([opening],entities,{}, {})
+    assert len(resolved)==1
+    assert 'Rooflight' in resolved[0]['source_filling_name']
+    openings,fills=IFC._AnalyticalNew_opening_evidence(resolved,[opening])
+    assert 'Rooflight' in openings[0]['source_filling_name']
+    assert fills['1']['source']==2
+
+
+def test_evidenced_roof_window_redraw_above_simplified_double_height_ceiling():
+    opening=dict(id=1,source='sky',source_name='Rooflight',source_roof_support_id=21,
+                 source_normal=[0.,0.,1.],
+                 points=[[1.,1.,8.],[2.,1.,8.],[2.,2.,8.],[1.,2.,8.]],faces=[[0,1,2,3]])
+    hosts=[redraw_horizontal('floor',0,3,0,3,0,'a'),
+           redraw_horizontal('low_roof',0,3,0,3,2,'a'),
+           redraw_horizontal('upper_floor',0,3,0,3,2.5,'b'),
+           redraw_horizontal('upper_roof',0,3,0,3,3,'b')]
+    # Make the upper room tall enough to be a real upper boundary.
+    hosts[2]=redraw_horizontal('upper_floor',0,3,0,3,2.,'b')
+    rows,review=IFC._AnalyticalNew_aperture_candidates(hosts,[opening],
+                     {'1':dict(kind='window',source='sky')},1e-5)
+    assert not review and len(rows)==1
+    r=rows[0]
+    assert r['boundary_id']=='upper_roof'
+    assert r['redraw_extended_roof'] is True
+    assert r['projection_distance_m']==pytest.approx(5.)
+    assert r['redraw_in_plane_shift_m']==pytest.approx(0.)
+    assert .98<r['area_retention']<=1.
+
+
+def test_extended_roof_redraw_requires_actual_plan_overlap():
+    opening=dict(id=1,source='sky',source_name='Rooflight',source_roof_support_id=21,
+                 source_normal=[0.,0.,1.],
+                 points=[[1.,1.,8.],[2.,1.,8.],[2.,2.,8.],[1.,2.,8.]],faces=[[0,1,2,3]])
+    hosts=[redraw_horizontal('floor',2.1,4,0,3,0),
+           redraw_horizontal('roof',2.1,4,0,3,3)]
+    rows,review=IFC._AnalyticalNew_aperture_candidates(hosts,[opening],
+                     {'1':dict(kind='window',source='sky')},1e-5)
+    assert not rows and review
+    assert review[0]['redraw_reason']=='no_local_compatible_host'

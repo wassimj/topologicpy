@@ -2984,8 +2984,6 @@ m       key : str or list or tuple , optional
             wrapped = [Topology.ByOcctShape(s) for s in solids]
             if any(c is None for c in wrapped):
                 return None
-            if len(wrapped) == 1:
-                return _finalize(wrapped[0])
             if not all(isinstance(c, Cell) for c in wrapped):
                 return _finalize(Cluster(shape=_compound_of_shapes([_shape_from_topology(c) for c in wrapped]),
                                          topologies=wrapped))

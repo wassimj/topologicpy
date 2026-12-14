@@ -325,7 +325,10 @@ class CellComplex(Topology):
         if isinstance(result, Cell):
             # The faces/cells only bounded a single solid: still a valid
             # (single-cell) CellComplex per topologic_core semantics.
-            return CellComplex(shape=result_shape, cells=[result])
+            compsolid = _as_compsolid(result.shape)
+            if compsolid is None:
+                return None
+            return CellComplex(shape=compsolid, cells=[result])
         return None
 
     @staticmethod
@@ -349,7 +352,10 @@ class CellComplex(Topology):
             if (not CellComplex._has_solid(shapes[0])
                     or not CellComplex._cells_share_faces(shapes[0])):
                 return None
-            return CellComplex(shape=shapes[0], cells=cells)
+            compsolid = _as_compsolid(shapes[0])
+            if compsolid is None:
+                return None
+            return CellComplex(shape=compsolid, cells=cells)
 
         try:
             tolerance = abs(float(tolerance))

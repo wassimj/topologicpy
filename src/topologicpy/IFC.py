@@ -4366,6 +4366,24 @@ class IFC:
         when explicit numbering, use and at least 95 percent source projected
         area and prismatic volume coverage corroborate constituent rooms.
         These exclusions are recorded in fidelity['excluded_cross_level_aggregates'].
+        Roomless inference may use explicitly designated roofing assemblies
+        and physically filled skylight holes when slab evidence alone is
+        insufficient; floor support and enclosing walls remain mandatory.
+        Filled apertures can be split among nearby compatible analytical
+        faces. A final location-based redraw may rotate previously unmapped
+        explicit windows onto nearby wall or roof faces without a parallelism
+        requirement. It uses a maximum plane displacement of 1.25 m for wall
+        windows, 0.85 m for generic roof-like windows, or 3 m for windows with
+        corroborating roof evidence. Small in-plane shifts (up to 0.35 m or
+        0.5 m respectively) may accommodate simplified boundaries. At least
+        half the original opening section must be represented. A physically
+        corroborated rooflight may also be transferred vertically downward
+        to an exposed upper face at the same plan location, even where the
+        simplified ceiling is more than 3 m below the source roof; the
+        displacement is explicitly recorded. Redraw methods
+        and area retention are recorded for review. Recovery tracks unique
+        source area and retains source identities; no host is moved, and no
+        overlapping aperture area is intentionally added.
         Independent verified components may be returned with error diagnostics
         when other components fail. Geometry verification alone does not establish
         thermal semantics or simulation readiness. Native geometry operations
@@ -4546,6 +4564,50 @@ class IFC:
             return IFC._Analytical_model_Result(diagnostics=[IFC._Analytical_model_Diagnostic('NEW_RECONSTRUCTION_FAILED',str(exc),'error')])
 
     @staticmethod
+    def _AnalyticalNew_roof_glazed_holes(cover, roofing, records, settings):
+        """Complete only holes physically occupied by nearby roof glazing.
+
+        A filled IFC opening or an explicit window must have a broad, nearly
+        horizontal mesh face. The window footprint must explain the hole;
+        its footprint outside the roof is never added to the envelope.
+        """
+        import numpy as np
+        from shapely.geometry import Polygon
+        from shapely import union_all
+        from shapely.errors import GEOSException
+        holes=[Polygon(h) for p in IFC._Analytical_evidence_polygons(cover)
+               for h in p.interiors if Polygon(h).area>settings['drafting_grid']**2]
+        if not holes:return cover,[]
+        low=min(r['z0'] for r in roofing);high=max(r['z1'] for r in roofing)
+        candidates=[]
+        for r in records:
+            if not (IFC._Simplified_filling_kind(r.get('type'))=='window'
+                    or r.get('fill_type')=='window'):continue
+            if r['z1']<low-settings['level_tolerance'] or r['z0']>high+.8:continue
+            if r.get('method')=='convex_hull_fallback' or not r.get('faces'):continue
+            foot=r['footprint'];points=np.asarray(r.get('points',[]),float)
+            if foot.area<.02 or not any(foot.intersects(h) for h in holes):continue
+            horizontal=False
+            for ids in r['faces']:
+                if len(ids)<3:continue
+                v=points[np.asarray(ids,int)];v=v-v[0]
+                n=np.cross(v,np.roll(v,-1,axis=0)).sum(axis=0);size=float(np.linalg.norm(n))
+                if size>.04 and abs(float(n[2]))/size>=.65:
+                    horizontal=True;break
+            if horizontal:candidates.append(r)
+        if not candidates:return cover,[]
+        patches=[];used={}
+        for h in holes:
+            try:
+                hits=[r for r in candidates if r['footprint'].intersection(h).area>settings['tolerance']**2]
+                if not hits:continue
+                filled=union_all([r['footprint'].intersection(h) for r in hits])
+                if filled.area<.95*h.area or h.difference(filled).area>max(.01,.01*h.area):continue
+                patches.append(filled);used.update({r['id']:r for r in hits})
+            except GEOSException:continue
+        return (union_all([cover,*patches]),list(used.values())) if patches else (cover,[])
+
+    @staticmethod
     def _AnalyticalNew_layout(records, context, settings, progress=None):
         """Create a vector coverage with a single owner for every retained region.
 
@@ -4622,15 +4684,27 @@ class IFC:
             overhead = [r for r in records
                         if (r['type'].startswith('IFCSLAB') or r['type']=='IFCROOF')
                         and r.get('predefined_type') != 'LANDING']
+            # Some IFC models describe complete roof assemblies as IfcCovering
+            # ROOFING (including aggregate parents). These are physical envelope
+            # evidence; generic ceilings, finishes and membranes alone are not.
+            roof_coverings = [r for r in records if r['type']=='IFCCOVERING'
+                              and str(r.get('predefined_type','')).upper()=='ROOFING'
+                              and r.get('faces') and r['z1']>r['z0']+tol]
             for storey, members in sorted(by_storey.items(), key=lambda x:str(x[0])):
-                slabs = [r for r in members if r['type'].startswith('IFCSLAB') and r.get('predefined_type') not in {'ROOF','LANDING'}]
-                if not slabs:
-                    continue
                 declared = context.get('storeys',{}).get(storey,{}).get('elevation')
                 local_walls = [r for r in building_walls if r.get('storey') == storey]
                 if declared is None and not local_walls:
                     continue
                 bottom = float(np.median([r['z0'] for r in local_walls])) if declared is None else float(declared)
+                slabs = [r for r in members if r['type'].startswith('IFCSLAB') and r.get('predefined_type') not in {'ROOF','LANDING'}]
+                if not slabs and local_walls and declared is not None:
+                    # A floor slab can be contained in the storey below. Its
+                    # actual top must coincide with the occupied floor datum.
+                    slabs = [r for r in overhead if r['type'].startswith('IFCSLAB')
+                             and r.get('predefined_type') not in {'ROOF','LANDING'}
+                             and abs(r['z1']-bottom)<=settings['level_tolerance']]
+                if not slabs:
+                    continue
                 # Storey assignment describes containment, not vertical extent.
                 # Include continuous walls from other storeys only when they
                 # actually cross the floor and provide clear-height enclosure.
@@ -4654,6 +4728,27 @@ class IFC:
                 caps = [(float(np.median([r['z1'] for r in group])),
                          precise(unary_union([r['footprint'] for r in group])).buffer(grid),group)
                         for group in cap_groups]
+                # Try ordinary slabs/roofs first. A roofing-only fallback
+                # uses the lowest physically evidenced underside of a local
+                # roof band, rather than its parapet or external finish height.
+                # No convex hull, buffering across large roof holes, or extrapolation.
+                roofing_groups = []
+                for r in sorted(roof_coverings,key=lambda r:(r['z1'],r['id'])):
+                    if r['z0'] < bottom+min_height-tol:
+                        continue
+                    if roofing_groups and r['z1']-roofing_groups[-1][0]['z1'] <= settings['level_tolerance']:
+                        roofing_groups[-1].append(r)
+                    else:
+                        roofing_groups.append([r])
+                for group in roofing_groups:
+                    top = min(r['z0'] for r in group)
+                    cover = precise(unary_union([r['footprint'] for r in group]))
+                    # A real skylight may fill an interior hole in a roofing
+                    # assembly. Accept only the overlap of that hole with
+                    # nearby, substantially horizontal filled window evidence.
+                    # Never close an exterior notch, courtyard or unfilled hole.
+                    cover,glazing = IFC._AnalyticalNew_roof_glazed_holes(cover,group,records,settings)
+                    caps.append((float(top),cover.buffer(grid),group+glazing))
                 # Wall footprints are actual evidence; polygonise their union's
                 # enclosed interior rings rather than extrapolating a convex hull.
                 wall_union = precise(unary_union([r['footprint'] for r in walls]))
@@ -6449,6 +6544,20 @@ class IFC:
         by_id={r['id']:r for r in records};cache={}
         openings,fill_types=IFC._Simplified_opening_evidence(opening_records)
         originals={r['id']:r for r in opening_records}
+        # Horizontal windows can be raised above the roof by a curb. Measure
+        # the allowable offset using nearby real roof construction, rather
+        # than extending the search radius for every aperture.
+        from shapely.strtree import STRtree
+        roofs=[]
+        for r in records:
+            if not (r['type']=='IFCROOF' or (r['type'].startswith('IFCSLAB') and r.get('predefined_type')=='ROOF')
+                    or (r['type']=='IFCCOVERING' and r.get('predefined_type')=='ROOFING')):continue
+            if not r.get('faces'):continue
+            for poly in IFC._Analytical_evidence_polygons(r['footprint']):
+                # The exterior ring is used only to locate a source roof
+                # containing its own skylight cut. No geometric hole is filled.
+                roofs.append((r,Polygon(poly.exterior)))
+        roof_tree=STRtree([p for _,p in roofs])
         def planes(rec):
             if rec['id'] in cache:return cache[rec['id']]
             result=[];pts=np.asarray(rec.get('points',[]),float)
@@ -6463,7 +6572,13 @@ class IFC:
         for o in openings:
             raw=originals[o['id']];host=by_id.get(raw.get('host_id'));pts=np.asarray(o['points'],float)
             o.update(faces=raw.get('faces',[]),source_host_id=raw.get('host_id'),source_host_type=host.get('type') if host else None,
-                     source_storey=raw.get('storey'))
+                     source_storey=raw.get('storey'),source_name=raw.get('name'),source_ifc_type=raw.get('type'),
+                     source_predefined_type=raw.get('predefined_type'),
+                     source_host_predefined_type=host.get('predefined_type') if host else None)
+            filling=by_id.get(fill_types.get(str(o['id']),{}).get('source'))
+            o['source_filling_name']=raw.get('source_filling_name') or (filling.get('name') if filling else None)
+            o['source_filling_predefined_type']=raw.get('source_filling_predefined_type') or (
+                filling.get('predefined_type') if filling else None)
             if len(pts)<3:continue
             centre=pts.mean(0);matches=[]
             if host is not None:
@@ -6478,26 +6593,46 @@ class IFC:
                     # Prefer the broad side of the opening over a reveal,
                     # jamb or an incidental horizontal construction face.
                     aspect=thickness/max(math.sqrt(projected.area),1e-9)
-                    matches.append((aspect+.2*(1-coverage)+.1*dist,plane.normal))
+                    matches.append((aspect+.2*(1-coverage)+.1*dist,plane.normal,aspect))
+            # A wall with a hole can expose a jamb while its broad face
+            # has no polygon overlap with the void. Never select that jamb as
+            # the opening plane if the source solid has a much thinner axis.
+            choices=[]
+            kind=fill_types.get(str(o['id']),{}).get('kind')
+            for plane,poly in planes(raw):
+                if kind=='door' and abs(float(plane.normal[2]))>.25:continue
+                projected=MultiPoint(plane.project(pts)).convex_hull
+                if projected.area<.02:continue
+                thickness=float(np.ptp(pts@plane.normal));aspect=thickness/max(math.sqrt(projected.area),1e-9)
+                choices.append((aspect,-projected.area,plane.normal))
+            own=min(choices,key=lambda t:t[:2]) if choices else None
             if matches:
-                o['source_normal']=min(matches,key=lambda t:t[0])[1].tolist()
-                o['source_normal_basis']='ifc_host_surface'
-            else:
-                # The opening's own face normals give a stable thickness axis
-                # without a LAPACK/SVD call or a plan-only direction guess.
-                choices=[]
-                for plane,poly in planes(raw):
-                    projected=MultiPoint(plane.project(pts)).convex_hull
-                    if projected.area<.02:continue
-                    thickness=float(np.ptp(pts@plane.normal));aspect=thickness/max(math.sqrt(projected.area),1e-9)
-                    choices.append((aspect,-projected.area,plane.normal))
-                if choices:
-                    aspect,_,normal=min(choices,key=lambda t:t[:2])
-                    if aspect<=.8:
-                        o['source_normal']=normal.tolist();o['source_normal_basis']='opening_thickness_axis'
-                if 'source_normal' not in o:
-                    normal=IFC._Analytical_opening_normal(pts)
-                    if normal is not None:o['source_normal']=normal.tolist();o['source_normal_basis']='planar_opening'
+                plausible=[]
+                for score,n,aspect in matches:
+                    if kind=='door' and abs(float(n[2]))>.25:continue
+                    if own is not None and own[0]<=.5 and aspect>max(own[0]*2,own[0]+.12):continue
+                    plausible.append((score,n))
+                if plausible:
+                    o['source_normal']=min(plausible,key=lambda t:t[0])[1].tolist()
+                    o['source_normal_basis']='ifc_host_surface'
+            if 'source_normal' not in o and own is not None and own[0]<=.8:
+                o['source_normal']=own[2].tolist();o['source_normal_basis']='opening_thickness_axis'
+            if 'source_normal' not in o:
+                normal=IFC._Analytical_opening_normal(pts)
+                if normal is not None:o['source_normal']=normal.tolist();o['source_normal_basis']='planar_opening'
+            if kind=='window' and abs(float(o.get('source_normal',[0.,0.,0.])[2]))>=.45:
+                foot=raw['footprint'];supports=[]
+                if foot.area>.02:
+                    for j in roof_tree.query(foot):
+                        r,domain=roofs[int(j)]
+                        if r['z0']>raw['z1']+.25 or raw['z0']>r['z1']+.8:continue
+                        if domain.intersection(foot).area<.80*foot.area:continue
+                        distance=abs(float(centre[2])-r['z0'])
+                        if distance<=1.4:supports.append((distance,r))
+                if supports:
+                    distance,r=min(supports,key=lambda t:(t[0],t[1]['id']))
+                    o['source_roof_projection_limit_m']=min(1.5,max(.85,distance+.15))
+                    o['source_roof_support_id']=r['id']
         return openings,fill_types
 
     @staticmethod
@@ -6549,18 +6684,25 @@ class IFC:
             except ValueError:continue
             if abs(float(fp.normal@n))>.98:
                 poly=Polygon(plane.project(v))
-                if poly.is_valid and poly.area>.02:broad.append(poly)
+                if poly.is_valid and poly.area>1e-8:broad.append((float(np.mean(v@n)),poly))
         if segments:
             parts=list(polygonize(union_all(segments,grid_size=1e-7)))
             region=union_all(parts) if parts else None
             if region is not None and region.is_valid and region.area>.02:return plane,region,pts
         # A planar broad face is a conservative alternative for a missing or
         # incomplete section. Avoid the full-solid convex hull fallback.
-        if broad:return plane,max(broad,key=lambda p:p.area),pts
+        if broad:
+            bands=[]
+            for z,poly in sorted(broad,key=lambda q:q[0]):
+                if bands and z-bands[-1][0][0]<=1e-5:bands[-1].append((z,poly))
+                else:bands.append([(z,poly)])
+            regions=[union_all([p for _,p in band],grid_size=1e-7) for band in bands]
+            region=max(regions,key=lambda p:p.area)
+            if region.is_valid and region.area>.02:return plane,region,pts
         return None
 
     @staticmethod
-    def _AnalyticalNew_aperture_candidates(boundaries, openings, fill_types, tolerance,
+    def _AnalyticalNew_aperture_candidates_strict(boundaries, openings, fill_types, tolerance,
                                           map_unfilled=False, progress=None):
         """Select one physical host plane per source aperture, then clip to it.
 
@@ -6573,10 +6715,15 @@ class IFC:
         from shapely.geometry import Polygon, MultiPoint
         from shapely.strtree import STRtree
         from shapely import union_all
+        from shapely.errors import GEOSException
         from collections import defaultdict
         if not boundaries:return [],[dict(source=o['source'],reason='no_analytical_boundaries') for o in openings]
         anchor=np.asarray(boundaries[0]['vertices'][0],float)
         hosts=[];bottom=min(float(p[2]) for b in boundaries for p in b['vertices'])
+        owner_bottom={}
+        for b in boundaries:
+            z=min(float(p[2])-anchor[2] for p in b['vertices'])
+            for owner in b['owners']:owner_bottom[owner]=min(z,owner_bottom.get(owner,z))
         for b in boundaries:
             pts=np.asarray(b['vertices'],float)-anchor
             try:plane=IFC._Analytical_geometry_Plane.polygon(pts,max(tolerance,1e-6))
@@ -6593,79 +6740,481 @@ class IFC:
         ordered=sorted(openings,key=lambda o:(kind(o) not in ('window','door'),str(o['source'])))
         for o in ordered:
             fill=fill_types.get(str(o['id']),{'kind':'void','source':o['source']});k=fill['kind']
-            def reject(reason):review.append(dict(source=o['source'],kind=k,reason=reason,source_host_id=o.get('source_host_id')))
-            if k not in ('window','door') and not map_unfilled:
-                reject('unfilled_opening_requires_review');continue
-            if k not in ('window','door') and not o.get('source_host_id'):
-                reject('unfilled_opening_has_no_source_host');continue
-            section=IFC._AnalyticalNew_aperture_section(o,anchor)
-            if section is None:reject('no_reliable_source_section');continue
-            source_plane,region,pts=section;centre=pts.mean(0);normal=source_plane.normal
-            if k=='door' and abs(float(normal[2]))>.25:reject('door_source_is_not_wall_like');continue
-            foot=MultiPoint(pts[:,:2]).convex_hull;matches=[]
-            for index in tree.query(foot.buffer(.65)):
-                i=int(index);b,p,host,inset,_,lo,hi=hosts[i]
-                dot=abs(float(p.normal@normal))
-                if dot<.965:continue
-                if hi[2]<pts[:,2].min()-.25 or lo[2]>pts[:,2].max()+.25:continue
-                dist=abs(float(centre@p.normal-p.offset));d=pts@p.normal
-                gap=max(0.,float(d.min()-p.offset),float(p.offset-d.max()))
-                if dist>.65 or gap>.25:continue
-                parts=[]
-                for poly in IFC._Analytical_evidence_polygons(region):
-                    outer=p.project(source_plane.lift(np.asarray(poly.exterior.coords[:-1])))
-                    holes=[p.project(source_plane.lift(np.asarray(h.coords[:-1]))) for h in poly.interiors]
-                    q=Polygon(outer,holes)
-                    if q.is_valid and q.area>.02:parts.append(q)
-                if not parts:continue
-                projected=union_all(parts);clip=projected.intersection(host)
-                if clip.area<.02:continue
-                matches.append((i,dist,gap,projected,clip))
-            if not matches:reject('no_aligned_host');continue
-            # Group coplanar fragments, with sign-independent plane comparison.
-            groups=[]
-            for match in sorted(matches,key=lambda m:(m[1],m[0])):
-                p=hosts[match[0]][1];group=None
+            def reject(reason):review.append(dict(source=o['source'],kind=k,reason=reason,source_host_id=o.get('source_host_id'),
+                                                 source_name=o.get('source_name'),source_ifc_type=o.get('source_ifc_type'),
+                                                 source_element_id=fill.get('source') or o['source']))
+            try:
+                if k not in ('window','door') and not map_unfilled:
+                    reject('unfilled_opening_requires_review');continue
+                if k not in ('window','door') and not o.get('source_host_id'):
+                    reject('unfilled_opening_has_no_source_host');continue
+                section=IFC._AnalyticalNew_aperture_section(o,anchor)
+                if section is None:reject('no_reliable_source_section');continue
+                source_plane,region,pts=section;centre=pts.mean(0);normal=source_plane.normal
+                if k=='door' and abs(float(normal[2]))>.25:reject('door_source_is_not_wall_like');continue
+                foot=MultiPoint(pts[:,:2]).convex_hull;matches=[]
+                for index in tree.query(foot.buffer(.65)):
+                    i=int(index);b,p,host,inset,_,lo,hi=hosts[i]
+                    dot=abs(float(p.normal@normal))
+                    if k=='window' and abs(float(normal[2]))>=.45:
+                        if (len(b['owners'])!=1 or abs(float(p.normal[2]))<.45
+                                or (lo[2]+hi[2])*.5<=owner_bottom[b['owners'][0]]+.5):continue
+                    if dot<.965:continue
+                    if hi[2]<pts[:,2].min()-.25 or lo[2]>pts[:,2].max()+.25:continue
+                    dist=abs(float(centre@p.normal-p.offset));d=pts@p.normal
+                    gap=max(0.,float(d.min()-p.offset),float(p.offset-d.max()))
+                    if dist>.65 or gap>.25:continue
+                    parts=[]
+                    for poly in IFC._Analytical_evidence_polygons(region):
+                        outer=p.project(source_plane.lift(np.asarray(poly.exterior.coords[:-1])))
+                        holes=[p.project(source_plane.lift(np.asarray(h.coords[:-1]))) for h in poly.interiors]
+                        q=Polygon(outer,holes)
+                        if q.is_valid and q.area>.02:parts.append(q)
+                    if not parts:continue
+                    projected=union_all(parts);clip=projected.intersection(host)
+                    if clip.area<.02:continue
+                    matches.append((i,dist,gap,projected,clip))
+                if not matches:reject('no_aligned_host');continue
+                # Group coplanar fragments, with sign-independent plane comparison.
+                groups=[]
+                for match in sorted(matches,key=lambda m:(m[1],m[0])):
+                    p=hosts[match[0]][1];group=None
+                    for g in groups:
+                        q=hosts[g[0][0]][1];sign=1 if float(p.normal@q.normal)>=0 else -1
+                        if abs(float(p.normal@q.normal))>=.999999 and abs(p.offset-sign*q.offset)<=.003:
+                            group=g;break
+                    if group is None:groups.append([match])
+                    else:group.append(match)
+                ranked=[]
                 for g in groups:
-                    q=hosts[g[0][0]][1];sign=1 if float(p.normal@q.normal)>=0 else -1
-                    if abs(float(p.normal@q.normal))>=.999999 and abs(p.offset-sign*q.offset)<=.003:
-                        group=g;break
-                if group is None:groups.append([match])
-                else:group.append(match)
-            ranked=[]
-            for g in groups:
-                reference=max(m[3].area for m in g);coverage=min(1.,sum(m[4].area for m in g)/reference)
-                distance=min(m[1] for m in g);gap=min(m[2] for m in g)
-                if coverage<.60:continue
-                score=(1-coverage)+.40*distance+.5*gap
-                ranked.append((score,distance,coverage,g))
-            if not ranked:reject('insufficient_host_area_coverage');continue
-            ranked.sort(key=lambda x:x[:3]);best=ranked[0]
-            if len(ranked)>1 and ranked[1][0]-best[0]<.04:
-                reject('ambiguous_parallel_host_planes');continue
-            pending=[]
-            for i,dist,gap,projected,clip in best[3]:
-                b,p,host,inset,_,_,_=hosts[i];bid=b['id']
-                # GEOS negative buffer fixes aperture/host coincidence without
-                # relying on native face normal orientation or offset direction.
-                safe=projected.intersection(inset).buffer(-.001,join_style=2)
-                if occupied[bid]:safe=safe.difference(union_all(occupied[bid]).buffer(.001))
-                for poly in IFC._Analytical_evidence_polygons(safe):
-                    if poly.area<.02 or not poly.is_valid or poly.interiors:continue
-                    if not inset.buffer(1e-8).covers(poly):continue
-                    vertices=(p.lift(np.asarray(poly.exterior.coords[:-1]))+anchor).tolist()
-                    record=dict(id=fill.get('source') or o['source'],reference_opening_id=o['source'],boundary_id=bid,
-                        vertices=vertices,area=float(poly.area),kind=k,owners=b['owners'],sources=[o['source']]+([o['source_parent_opening']] if o.get('source_parent_opening') else []),
-                        source_element_id=fill.get('source') or o['source'],source_host_id=o.get('source_host_id'),
-                        source_normal_basis=o.get('source_normal_basis'),projection_distance_m=dist,projection_offset_m=.001,
-                        area_retention=min(1.,float(poly.area/projected.area)))
-                    pending.append((record,poly))
-            if not pending:reject('no_nonoverlapping_inset_fragment');continue
-            # Do not accept an opening whose remaining fragment is a tiny
-            # remnant of an overlapping or incorrectly clipped source aperture.
-            if sum(r['area_retention'] for r,_ in pending)<.50:reject('insufficient_unoccupied_aperture_area');continue
-            for r,poly in pending:occupied[r['boundary_id']].append(poly);output.append(r)
+                    reference=max(m[3].area for m in g);coverage=min(1.,sum(m[4].area for m in g)/reference)
+                    distance=min(m[1] for m in g);gap=min(m[2] for m in g)
+                    if coverage<.60:continue
+                    score=(1-coverage)+.40*distance+.5*gap
+                    ranked.append((score,distance,coverage,g))
+                if not ranked:reject('insufficient_host_area_coverage');continue
+                ranked.sort(key=lambda x:x[:3]);best=ranked[0]
+                if len(ranked)>1 and ranked[1][0]-best[0]<.04:
+                    reject('ambiguous_parallel_host_planes');continue
+                pending=[]
+                for i,dist,gap,projected,clip in best[3]:
+                    b,p,host,inset,_,_,_=hosts[i];bid=b['id']
+                    # GEOS negative buffer fixes aperture/host coincidence without
+                    # relying on native face normal orientation or offset direction.
+                    safe=projected.intersection(inset).buffer(-.001,join_style=2)
+                    if occupied[bid]:safe=safe.difference(union_all(occupied[bid]).buffer(.001))
+                    for poly in IFC._Analytical_evidence_polygons(safe):
+                        if poly.area<.02 or not poly.is_valid or poly.interiors:continue
+                        if not inset.buffer(1e-8).covers(poly):continue
+                        vertices=(p.lift(np.asarray(poly.exterior.coords[:-1]))+anchor).tolist()
+                        record=dict(id=fill.get('source') or o['source'],reference_opening_id=o['source'],boundary_id=bid,
+                            vertices=vertices,area=float(poly.area),kind=k,owners=b['owners'],sources=[o['source']]+([o['source_parent_opening']] if o.get('source_parent_opening') else []),
+                            source_element_id=fill.get('source') or o['source'],source_host_id=o.get('source_host_id'),
+                            source_normal_basis=o.get('source_normal_basis'),projection_distance_m=dist,projection_offset_m=.001,
+                            area_retention=min(1.,float(poly.area/projected.area)))
+                        pending.append((record,poly))
+                if not pending:reject('no_nonoverlapping_inset_fragment');continue
+                # Do not accept an opening whose remaining fragment is a tiny
+                # remnant of an overlapping or incorrectly clipped source aperture.
+                if sum(r['area_retention'] for r,_ in pending)<.50:reject('insufficient_unoccupied_aperture_area');continue
+                for r,poly in pending:occupied[r['boundary_id']].append(poly);output.append(r)
+            except (ValueError,TypeError,IndexError,GEOSException) as exc:
+                reject('source_or_host_overlay_failed: '+str(exc)[:160])
         if progress:progress('new_aperture_candidates',accepted=len(output),review=len(review),reference_openings=len(openings))
+        return output,review
+
+    @staticmethod
+    def _AnalyticalNew_aperture_candidates(boundaries, openings, fill_types, tolerance,
+                                          map_unfilled=False, progress=None):
+        """Recover filled apertures on nearby compatible host faces.
+
+        The strict single-plane mapping is retained first. Remaining explicit
+        openings are clipped against all compatible nearby faces, including
+        different planes. Their allocated footprints are tracked in the common
+        source section plane, so a source region is never counted twice.
+        The host geometry, its ownership, and native cell checks are unchanged.
+        Unfilled voids continue to use the original conservative policy.
+        A final location-based redraw recovers otherwise unmatched explicit
+        windows using an area-preserving rotation rather than requiring
+        parallel source and host planes. Displacement is bounded and audited.
+        """
+        import numpy as np
+        from collections import defaultdict
+        from shapely.geometry import Polygon, MultiPoint
+        from shapely.affinity import affine_transform
+        from shapely.strtree import STRtree
+        from shapely import union_all, make_valid
+        from shapely.errors import GEOSException
+        from shapely.ops import triangulate
+
+        output, review = IFC._AnalyticalNew_aperture_candidates_strict(
+            boundaries, openings, fill_types, tolerance, map_unfilled)
+        if not boundaries or not openings:
+            if progress:progress('new_aperture_candidates',accepted=len(output),review=len(review),reference_openings=len(openings))
+            return output,review
+        anchor=np.asarray(boundaries[0]['vertices'][0],float)
+        minimum_area=.02
+        clearance=.001
+        owner_bottom={}
+        for b in boundaries:
+            bottom=min(float(p[2])-anchor[2] for p in b['vertices'])
+            for owner in b['owners']:owner_bottom[owner]=min(bottom,owner_bottom.get(owner,bottom))
+        hosts=[];by_boundary={}
+        for b in boundaries:
+            pts=np.asarray(b['vertices'],float)-anchor
+            try:plane=IFC._Analytical_geometry_Plane.polygon(pts,max(tolerance,1e-6))
+            except ValueError:continue
+            host=Polygon(plane.project(pts),[plane.project(np.asarray(h,float)-anchor) for h in b.get('holes',[])])
+            if not host.is_valid or host.area<minimum_area:continue
+            inset=host.buffer(-clearance,join_style=2)
+            if inset.is_empty:continue
+            # Horizontal/oblique faces near a cell's bottom are floor faces,
+            # not roof hosts for a skylight. A shared slab is also excluded.
+            roof_like=(len(b['owners'])==1 and abs(float(plane.normal[2]))>=.45
+                       and float(pts[:,2].mean())>owner_bottom[b['owners'][0]]+.5)
+            by_boundary[b['id']]=len(hosts)
+            hosts.append((b,plane,inset,MultiPoint(pts[:,:2]).convex_hull,pts.min(0),pts.max(0),roof_like))
+        tree=STRtree([h[3] for h in hosts])
+        occupied=defaultdict(list);mapped=defaultdict(list);strict_coverage=defaultdict(float)
+        for r in output:
+            strict_coverage[r['reference_opening_id']]+=float(r.get('area_retention',0.))
+            i=by_boundary.get(r['boundary_id'])
+            if i is None:continue
+            p=hosts[i][1];poly=Polygon(p.project(np.asarray(r['vertices'],float)-anchor))
+            if poly.is_valid:
+                occupied[i].append(poly);mapped[r['reference_opening_id']].append((i,poly))
+        def transform(source,host):
+            # Orthogonal projection on the host plane, in local 2D coordinates.
+            matrix=np.array([[host.u@source.u,host.u@source.v],
+                             [host.v@source.u,host.v@source.v]])
+            offset=source.offset*np.array([host.u@source.normal,host.v@source.normal])
+            a,b=matrix[0];c,d=matrix[1];det=a*d-b*c
+            if abs(det)<1e-8:raise ValueError('Singular aperture projection')
+            inverse=np.array([[d,-b],[-c,a]])/det;back=-inverse@offset
+            return ([*matrix[0],*matrix[1],*offset],[*inverse[0],*inverse[1],*back])
+        def pieces(g):
+            # Native apertures need simple rings. Preserve real holes by
+            # partitioning a polygon, rather than filling them or dropping it.
+            for poly in IFC._Analytical_evidence_polygons(g):
+                if not poly.is_valid or poly.area<minimum_area:continue
+                if not poly.interiors:
+                    yield poly;continue
+                for tri in triangulate(poly):
+                    for q in IFC._Analytical_evidence_polygons(tri.intersection(poly)):
+                        if q.is_valid and not q.interiors and q.area>=max(tolerance**2,1e-6):yield q
+        recovered=set();notes=[]
+        # Filled windows/doors are eligible for the wider geometric search;
+        # unfilled voids and existing strict matches retain their semantics.
+        for o in sorted(openings,key=lambda x:str(x['source'])):
+            fill=fill_types.get(str(o['id']),{});kind=fill.get('kind','void')
+            if kind not in ('door','window'):continue
+            prior=mapped.get(o['source'],[])
+            if prior and strict_coverage[o['source']]>=.95:continue
+            try:
+                section=IFC._AnalyticalNew_aperture_section(o,anchor)
+                if section is None:continue
+                source,region,pts=section
+                if region.area<minimum_area:continue
+                n=source.normal;roof=abs(float(n[2]))>=.45
+                if kind=='door' and abs(float(n[2]))>.25:continue
+                # A source footprint is already evidence of location. Extend
+                # the normal search across physical wall/roof thickness; never
+                # translate along the aperture plane or create a remote host.
+                search=min(1.5,max(.85,float(o.get('source_roof_projection_limit_m',.85)))) if roof else .65
+                foot=MultiPoint(pts[:,:2]).convex_hull;centre=pts.mean(0)
+                covered=[]
+                for i,poly in prior:
+                    _,inv=transform(source,hosts[i][1]);covered.append(affine_transform(poly,inv).intersection(region))
+                used=union_all(covered,grid_size=1e-7) if covered else Polygon()
+                if used.area>=.95*region.area:continue
+                candidates=[]
+                for j in tree.query(foot.buffer(search)):
+                    i=int(j);b,p,inset,_,lo,hi,roof_host=hosts[i]
+                    if roof and not roof_host:continue
+                    if not roof and abs(float(p.normal[2]))>.35:continue
+                    dot=abs(float(p.normal@n))
+                    if dot<(.70 if roof else .90):continue
+                    if hi[2]<pts[:,2].min()-search or lo[2]>pts[:,2].max()+search:continue
+                    d=pts@p.normal;dist=abs(float(centre@p.normal-p.offset));gap=max(0.,float(d.min()-p.offset),float(p.offset-d.max()))
+                    if dist>search or gap>search:continue
+                    forward,inverse=transform(source,p)
+                    projected=affine_transform(region,forward)
+                    if not projected.is_valid:projected=make_valid(projected)
+                    clip=projected.intersection(inset)
+                    if clip.area<minimum_area:continue
+                    # Rank based on geometric agreement before subtracting
+                    # occupancy: a wholly occupied correct host must not send
+                    # a duplicate source window to a different parallel wall.
+                    coverage=min(1.,clip.area/max(projected.area,1e-9))
+                    if roof and dist>.85 and not o.get('source_roof_support_id'):continue
+                    score=1-coverage+.4*dist+.5*gap+.5*(1-dot)
+                    if kind=='door' and len(b['owners'])==2:score-=.05
+                    candidates.append(dict(i=i,forward=forward,inverse=inverse,clip=clip,
+                                           score=score,dist=dist,gap=gap,dot=dot,coverage=coverage))
+                if not candidates:continue
+                # Strongest evidence first. Fragments from adjacent planes may
+                # cover complementary pieces; coincident/parallel projections
+                # may not claim the same source area a second time.
+                candidates.sort(key=lambda c:(c['score'],c['dist'],str(hosts[c['i']][0]['id'])))
+                pending=[];blocked=Polygon();allocated=used
+                for c in candidates:
+                    i=c['i'];b,p,inset,_,_,_,_=hosts[i]
+                    projected_source=affine_transform(c['clip'],c['inverse']).intersection(region)
+                    if occupied[i]:
+                        obstruction=union_all(occupied[i],grid_size=1e-7).buffer(clearance)
+                        overlap=c['clip'].intersection(obstruction)
+                        # The best aligned physical location is occupied. Do
+                        # not move its overlapping portion to a more remote
+                        # face. Complementary, unoccupied fragments remain eligible.
+                        if overlap.area>minimum_area:
+                            blocked=union_all([blocked,affine_transform(overlap,c['inverse']).intersection(region)],grid_size=1e-7)
+                    else:obstruction=Polygon()
+                    remaining=region.difference(union_all([allocated,blocked],grid_size=1e-7))
+                    if remaining.area<minimum_area:break
+                    safe=affine_transform(remaining,c['forward']).intersection(c['clip'])
+                    if not obstruction.is_empty:safe=safe.difference(obstruction)
+                    safe=safe.buffer(-clearance,join_style=2)
+                    for poly in pieces(safe):
+                        if not inset.buffer(1e-8).covers(poly):continue
+                        source_piece=affine_transform(poly,c['inverse']).intersection(region)
+                        if source_piece.area<=1e-8:continue
+                        # Bound both native and source-plane overlap even after
+                        # roundoff in the affine transform.
+                        if source_piece.intersection(allocated).area>max(1e-7,source_piece.area*1e-6):continue
+                        vertices=(p.lift(np.asarray(poly.exterior.coords[:-1]))+anchor).tolist()
+                        record=dict(id=fill.get('source') or o['source'],reference_opening_id=o['source'],boundary_id=b['id'],
+                            vertices=vertices,area=float(poly.area),kind=kind,owners=b['owners'],
+                            sources=[o['source']]+([o['source_parent_opening']] if o.get('source_parent_opening') else []),
+                            source_element_id=fill.get('source') or o['source'],source_host_id=o.get('source_host_id'),
+                            source_normal_basis=o.get('source_normal_basis'),projection_distance_m=c['dist'],projection_offset_m=clearance,
+                            projection_method='multi_surface_recovery',projection_alignment=c['dot'],
+                            source_roof_support_id=o.get('source_roof_support_id'),
+                            area_retention=min(1.,float(source_piece.area/region.area)))
+                        pending.append((record,i,poly));allocated=union_all([allocated,source_piece],grid_size=1e-7)
+                # Preserve the original half-area threshold; a token sliver
+                # cannot turn a failed source identity into a recovered one.
+                if not pending or allocated.area<.50*region.area:continue
+                for record,i,poly in pending:
+                    occupied[i].append(poly);output.append(record);mapped[o['source']].append((i,poly))
+                recovered.add(o['source'])
+                notes.append(dict(source=o['source'],kind=kind,reason='multi_surface_recovery',
+                                  source_area_retention=min(1.,float(allocated.area/region.area)),
+                                  fragments=len(pending),host_candidates=len(candidates)))
+            except (ValueError,TypeError,IndexError,GEOSException,np.linalg.LinAlgError):
+                # Preserve any strict success and continue with other apertures.
+                continue
+
+        # Final location-based redraw: retain every successful earlier
+        # attachment. A changed roof or wall direction must not in itself
+        # prevent a real window from being represented in its original vicinity.
+        # A rigid planar transform preserves the source shape/area, unlike
+        # orthogonal projection through a large change of orientation.
+        from shapely.geometry import Point
+        from shapely.ops import nearest_points
+        mapped_elements={str(r['source_element_id']) for r in output}
+        redraw_review=defaultdict(dict)
+        def window_role(o,source):
+            label=' '.join(str(o.get(k) or '') for k in
+                ('source_name','source_filling_name','source_predefined_type',
+                 'source_filling_predefined_type')).casefold()
+            # A shading component authored as IFCWINDOW is not necessarily
+            # a second glazing opening. Leave it to the independent review.
+            if re.search(r'raffstore|rollladen|roller.?blind|louvre.?blind|shading.?device|sunshade',label):
+                return None,False
+            roof_evidence=bool(o.get('source_roof_support_id') is not None
+                or o.get('source_host_type')=='IFCROOF'
+                or str(o.get('source_host_predefined_type') or '').upper() in ('ROOF','ROOFING')
+                or re.search(r'skylight|roof[ _-]*window|roof[ _-]*light|dachfenster|dachflächenfenster|lichtkuppel|\bskyl(?:[-_\s]|\b)',label))
+            return ('roof' if roof_evidence or abs(float(source.normal[2]))>=.45 else 'wall'),roof_evidence
+
+        def rigid_transform(source,host,centre,target):
+            # Choose the sign of the host normal to minimise the rotation.
+            # The angle is a ranking signal only; perpendicular planes work.
+            n=source.normal
+            m=host.normal if float(n@host.normal)>=0 else -host.normal
+            cross=np.cross(n,m);c=float(np.clip(n@m,-1.,1.))
+            k=np.array([[0.,-cross[2],cross[1]],[cross[2],0.,-cross[0]],
+                        [-cross[1],cross[0],0.]])
+            rotation=np.eye(3)+k+(k@k)/(1.+c)
+            matrix=np.array([[host.u@(rotation@source.u),host.u@(rotation@source.v)],
+                             [host.v@(rotation@source.u),host.v@(rotation@source.v)]])
+            offset=host.project(np.asarray([target]))[0]-matrix@source.project(np.asarray([centre]))[0]
+            return matrix,offset
+
+        def redraw_transforms(matrix,offset,region,inset,limit):
+            # A small in-plane redraw can recover a window crossing a shifted
+            # corner or sill. Never choose a displacement based on occupancy:
+            # that would move a duplicate window away from its physical site.
+            base=affine_transform(region,[*matrix[0],*matrix[1],*offset])
+            shifts=[np.zeros(2)]
+            center=base.centroid
+            nearest=nearest_points(center,inset)[1]
+            shifts.append(np.array([nearest.x-center.x,nearest.y-center.y]))
+            lx,ly,hx,hy=inset.bounds
+            ax,ay,bx,by=base.bounds
+            shifts.append(np.array([np.clip(0.,lx-ax,hx-bx) if bx-ax<=hx-lx else 0.,
+                                    np.clip(0.,ly-ay,hy-by) if by-ay<=hy-ly else 0.]))
+            options=[]
+            inverse=np.linalg.inv(matrix)
+            for shift in shifts:
+                distance=float(np.linalg.norm(shift))
+                if distance>limit+1e-9:continue
+                t=offset+shift
+                forward=[*matrix[0],*matrix[1],*t]
+                back=-inverse@t
+                backward=[*inverse[0],*inverse[1],*back]
+                clip=affine_transform(region,forward).intersection(inset)
+                if clip.area<minimum_area:continue
+                options.append((clip.area/region.area-.30*distance,distance,forward,backward,clip))
+            return max(options,key=lambda row:(row[0],-row[1])) if options else None
+
+        for o in sorted(openings,key=lambda x:str(x['source'])):
+            fill=fill_types.get(str(o['id']),{})
+            identity=fill.get('source') or o['source']
+            if fill.get('kind')!='window' or str(identity) in mapped_elements or mapped.get(o['source']):
+                continue
+            note=redraw_review[o['source']]
+            note.update(redraw_attempted=True,redraw_reason='no_usable_source_section',
+                        source_filling_name=o.get('source_filling_name'))
+            try:
+                section=IFC._AnalyticalNew_aperture_section(o,anchor)
+                if section is None:
+                    # For explicit glazing with no usable central section,
+                    # derive its broad plane from the actual placed points.
+                    # Use a hull only as a last-resort redraw approximation.
+                    pts=np.asarray(o.get('points',[]),float)-anchor
+                    if len(pts)<3 or pts.ndim!=2 or pts.shape[1]!=3 or not np.isfinite(pts).all():continue
+                    centre0=pts.mean(0)
+                    _,singular,axes=np.linalg.svd(pts-centre0,full_matrices=False)
+                    if len(axes)!=3 or singular[1]<=1e-7 or singular[2]>.5*singular[1]:continue
+                    n=axes[-1];u=axes[0];v=np.cross(n,u)
+                    source=IFC._Analytical_geometry_Plane(n,float(centre0@n),u,v)
+                    region=MultiPoint(source.project(pts)).convex_hull
+                    section_basis='broad_point_hull'
+                else:
+                    source,region,pts=section
+                    section_basis='source_section'
+                if region.area<minimum_area or not region.is_valid:continue
+                role,evidenced=window_role(o,source)
+                if role is None:
+                    note['redraw_reason']='source_label_indicates_shading';continue
+                note.update(redraw_host_role=role,redraw_reason='no_local_compatible_host')
+                roof=role=='roof'
+                # For a named/evidenced roof window allow vertical relocation
+                # within the local roof zone, including a simplified flat roof.
+                # Generic horizontal glazing retains the conservative radius.
+                reach=3.0 if roof and evidenced else (.85 if roof else 1.25)
+                lateral=.50 if roof else .35
+                centre=source.lift(np.asarray([region.centroid.coords[0]]))[0]
+                foot=MultiPoint(pts[:,:2]).convex_hull
+                candidates=[]
+                for j in tree.query(foot.buffer(lateral if roof else reach)):
+                    i=int(j);b,p,inset,foot_host,lo,hi,roof_host=hosts[i]
+                    if roof:
+                        if not roof_host:continue
+                        if foot_host.distance(foot)>lateral:continue
+                        # Maintain plan position under a changed roof pitch.
+                        delta=(p.offset-centre@p.normal)/p.normal[2]
+                        target=centre+np.array([0.,0.,delta])
+                    else:
+                        if abs(float(p.normal[2]))>.45:continue
+                        target=centre+(p.offset-centre@p.normal)*p.normal
+                    distance=float(np.linalg.norm(target-centre))
+                    extended_roof=False
+                    if distance>reach:
+                        # A simplified room can be several metres below a real
+                        # rooflight (e.g. a tall roof void). For a physically
+                        # corroborated rooflight, search vertically downward
+                        # at the original plan location. Do not move it to an
+                        # unrelated neighbouring roof or up to another storey.
+                        physical_roof=(o.get('source_roof_support_id') is not None
+                            or o.get('source_host_type')=='IFCROOF'
+                            or str(o.get('source_host_predefined_type') or '').upper() in ('ROOF','ROOFING'))
+                        if not (roof and physical_roof and target[2]<centre[2]
+                                and foot.area>=minimum_area):continue
+                        # Use the true host outline with its holes, not the
+                        # convex-hull search index, to verify plan overlap.
+                        roof_plan=Polygon(p.lift(np.asarray(inset.exterior.coords[:-1]))[:,:2],
+                            [p.lift(np.asarray(h.coords[:-1]))[:,:2] for h in inset.interiors]) if inset.geom_type=='Polygon' else None
+                        if roof_plan is None:
+                            roof_plan=union_all([Polygon(p.lift(np.asarray(q.exterior.coords[:-1]))[:,:2],
+                                [p.lift(np.asarray(h.coords[:-1]))[:,:2] for h in q.interiors])
+                                for q in IFC._Analytical_evidence_polygons(inset)],grid_size=1e-7)
+                        if roof_plan.intersection(foot).area<minimum_area:continue
+                        extended_roof=True
+                    if not extended_roof and (hi[2]<pts[:,2].min()-reach or lo[2]>pts[:,2].max()+reach):continue
+                    host_distance=Point(p.project(np.asarray([target]))[0]).distance(inset)
+                    if host_distance>lateral+math.sqrt(region.area)*.75:continue
+                    matrix,offset=rigid_transform(source,p,centre,target)
+                    trial=redraw_transforms(matrix,offset,region,inset,0. if extended_roof else lateral)
+                    if trial is None:continue
+                    _,shift,forward,inverse,clip=trial
+                    # The nearest physical location and available host area
+                    # dominate. Alignment contributes only a small preference.
+                    dot=abs(float(source.normal@p.normal))
+                    coverage=clip.area/region.area
+                    score=(1-coverage)+.50*distance+.35*shift+.04*(1-dot)
+                    if not roof and len(b['owners'])!=1:score+=.10
+                    candidates.append((score,distance,shift,str(b['id']),i,forward,inverse,clip,dot,extended_roof))
+                note['redraw_host_candidates']=len(candidates)
+                if not candidates:continue
+                note['redraw_reason']='insufficient_unoccupied_redraw_area'
+                # For roof windows, the nearest exposed upper face along
+                # the local vertical search gets first claim on each piece.
+                # Wall redraws retain the coverage-and-distance ranking.
+                candidates.sort(key=(lambda c:(c[1],c[0],c[2],c[3])) if roof else (lambda c:c[:4]))
+                allocated=Polygon();blocked=Polygon();pending=[]
+                for score,distance,shift,_,i,forward,inverse,clip,dot,extended_roof in candidates:
+                    b,p,inset,_,_,_,_=hosts[i]
+                    if occupied[i]:
+                        obstruction=union_all(occupied[i],grid_size=1e-7).buffer(clearance)
+                        overlap=clip.intersection(obstruction)
+                        if overlap.area>minimum_area:
+                            blocked=union_all([blocked,affine_transform(overlap,inverse).intersection(region)],grid_size=1e-7)
+                    else:obstruction=Polygon()
+                    remaining=region.difference(union_all([allocated,blocked],grid_size=1e-7))
+                    if remaining.area<minimum_area:break
+                    safe=affine_transform(remaining,forward).intersection(clip)
+                    if not obstruction.is_empty:safe=safe.difference(obstruction)
+                    safe=safe.buffer(-clearance,join_style=2)
+                    for poly in pieces(safe):
+                        if not inset.buffer(1e-8).covers(poly):continue
+                        source_piece=affine_transform(poly,inverse).intersection(region)
+                        if source_piece.area<=1e-8:continue
+                        if source_piece.intersection(allocated).area>max(1e-7,source_piece.area*1e-6):continue
+                        vertices=(p.lift(np.asarray(poly.exterior.coords[:-1]))+anchor).tolist()
+                        r=dict(id=identity,reference_opening_id=o['source'],boundary_id=b['id'],
+                            vertices=vertices,area=float(poly.area),kind='window',owners=b['owners'],
+                            sources=[o['source']]+([o['source_parent_opening']] if o.get('source_parent_opening') else []),
+                            source_element_id=identity,source_host_id=o.get('source_host_id'),
+                            source_normal_basis=o.get('source_normal_basis'),projection_method='location_based_redraw',
+                            projection_distance_m=distance,projection_offset_m=clearance,projection_alignment=dot,
+                            redraw_in_plane_shift_m=shift,redraw_section_basis=section_basis,redraw_host_role=role,
+                            redraw_extended_roof=extended_roof,source_roof_support_id=o.get('source_roof_support_id'),
+                            area_retention=min(1.,float(source_piece.area/region.area)))
+                        pending.append((r,i,poly))
+                        allocated=union_all([allocated,source_piece],grid_size=1e-7)
+                note['redraw_area_retention']=min(1.,float(allocated.area/region.area))
+                if not pending or allocated.area<.50*region.area:continue
+                for r,i,poly in pending:
+                    occupied[i].append(poly);output.append(r);mapped[o['source']].append((i,poly))
+                mapped_elements.add(str(identity));recovered.add(o['source'])
+                notes.append(dict(source=o['source'],kind='window',reason='location_based_redraw',
+                                  source_area_retention=min(1.,float(allocated.area/region.area)),
+                                  fragments=len(pending),host_candidates=len(candidates)))
+            except (ValueError,TypeError,IndexError,GEOSException,np.linalg.LinAlgError) as exc:
+                note['redraw_reason']='redraw_geometry_failed: '+str(exc)[:120]
+                continue
+        for row in review:
+            if row['source'] in redraw_review:
+                row.update(redraw_review[row['source']])
+
+        review=[r for r in review if r['source'] not in recovered]
+        # Recovery method and retained source area are stored on accepted
+        # fragments, while review contains only unresolved evidence records.
+        if progress:
+            if notes:progress('new_aperture_recovery',recovered=len(recovered),additional_fragments=sum(r['fragments'] for r in notes))
+            progress('new_aperture_candidates',accepted=len(output),review=len(review),reference_openings=len(openings))
         return output,review
 
     @staticmethod
@@ -6696,7 +7245,13 @@ class IFC:
                     r['vertices']=[Vertex.Coordinates(v,mantissa=10) for v in Wire.Vertices(Face.ExternalBoundary(face))]
                     r['area']=area
                     Topology.SetDictionary(face,{'opening_id':r['id'],'source_element_id':r['source_element_id'],'kind':r['kind'],
-                        'host_boundary_id':r['boundary_id'],'projection_offset_m':r['projection_offset_m']})
+                        'host_boundary_id':r['boundary_id'],'projection_offset_m':r['projection_offset_m'],
+                        'projection_method':r.get('projection_method','strict_planar_projection'),
+                         **({'redraw_in_plane_shift_m':r['redraw_in_plane_shift_m'],
+                             'redraw_host_role':r['redraw_host_role'],
+                             'redraw_extended_roof':r.get('redraw_extended_roof',False),
+                             'projection_distance_m':r['projection_distance_m'],
+                             'area_retention':r['area_retention']} if r.get('projection_method')=='location_based_redraw' else {})})
                     if host is None or Aperture.ByTopologyContext(face,Context.ByTopologyParameters(host)) is None:
                         raise ValueError('Native aperture attachment failed')
                 except (ValueError,RuntimeError,TypeError,AttributeError) as exc:
@@ -6705,7 +7260,16 @@ class IFC:
         missing=sorted({o['source'] for o in plan.get('reference_openings',[])}-mapped)
         plan['fidelity'].update(reference_openings=len(plan.get('reference_openings',[])),mapped_reference_openings=len(mapped),
             opening_mapping_coverage=len(mapped)/max(1,len(plan.get('reference_openings',[]))),unmapped_openings=missing,
-            opening_fragment_count=len(result.openings),aperture_faces_attached=len(result.openings),opening_mapping_review=review)
+            opening_fragment_count=len(result.openings),aperture_faces_attached=len(result.openings),opening_mapping_review=review,
+            recovered_aperture_fragments=sum(r.get('projection_method') in ('multi_surface_recovery','location_based_redraw') for r in result.openings),
+            recovered_aperture_identities=len({str(r['source_element_id']) for r in result.openings if r.get('projection_method') in ('multi_surface_recovery','location_based_redraw')}),
+            redrawn_aperture_identities=len({str(r['source_element_id']) for r in result.openings if r.get('projection_method')=='location_based_redraw'}),
+            extended_roof_redraw_identities=len({str(r['source_element_id']) for r in result.openings if r.get('redraw_extended_roof')}),
+            redrawn_aperture_max_displacement_m=max((r['projection_distance_m'] for r in result.openings
+                if r.get('projection_method')=='location_based_redraw'),default=0.))
+        if plan['fidelity']['extended_roof_redraw_identities']:
+            result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_EXTENDED_ROOF_APERTURE_REDRAW',
+                f"{plan['fidelity']['extended_roof_redraw_identities']} evidenced roof windows were redrawn on exposed upper faces more than 3 m below their source positions. Review the envelope approximation.",'warning'))
         if review:result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_OPENINGS_REQUIRE_REVIEW',
             f'{len(review)} opening evidence records require review; ambiguous and unfilled openings are retained in the editable plan.','warning'))
         if progress:progress('new_aperture_attachment_complete',mapped_reference_openings=len(mapped),attached=len(result.openings),review=len(review))
@@ -7413,6 +7977,8 @@ class IFC:
             if ref is not None:
                 links.extend(('filling', i) for i in fills[ref] if i in entities)
                 links.extend(('source_opening_host', i) for i in hosts[ref] if i in entities)
+            roof_support = resolve(opening.get('source_roof_support_id'))
+            if roof_support in entities:links.append(('source_roof_support_candidate',roof_support))
             opening['ifc_provenance'] = payload(links, 'mapped_opening_evidence')
             opening_records[str(opening['id'])].append(opening)
         boundaries = {str(b['id']): b for b in result.boundaries}
@@ -7799,6 +8365,15 @@ class IFC:
                 continue
             resolved.append(r)
         resolved.extend(r for r in standalone if r['id'] not in consumed)
+        # Filled openings generally replace the detailed filling mesh during
+        # evidence extraction. Retain the actual IFC window label/description
+        # even when its geometry is deliberately omitted. This is lightweight
+        # semantic evidence for roof-window redraw and shading review.
+        for i,r in enumerate(resolved):
+            filling=entities.get(r.get('fill_source') or r['id'])
+            if filling is not None and IFC._Simplified_filling_kind(filling.type)=='window':
+                resolved[i]=dict(r,source_filling_name=' '.join(text(filling,k) for k in (2,3,4)),
+                    source_filling_predefined_type=text(filling,10))
         return resolved, review
 
     @staticmethod
@@ -8294,7 +8869,7 @@ class IFC:
                 offset += len(child['points'])
             record = dict(id=identity, source=entity.args[0] or f'#{identity}', name=entity.args[2] or '',
                 type=entity.type, long_name='', points=points, faces=faces,
-                predefined_type=entity.args[8] if entity.type.startswith('IFCSLAB') and len(entity.args)>8 else None,
+                predefined_type=entity.args[8] if (entity.type.startswith('IFCSLAB') or entity.type=='IFCCOVERING') and len(entity.args)>8 else None,
                 footprint=unary_union([c['footprint'] for c in children]), method='aggregate_children',
                 z0=float(points[:, 2].min()), z1=float(points[:, 2].max()),
                 component_sources=sorted({i for c in children for i in c.get('component_sources', [c['source']])}))
@@ -8405,8 +8980,20 @@ class IFC:
                     raise ValueError('Invalid reference coordinates')
                 shape, method = IFC._Analytical_evidence_footprint(points, mesh.get('faces', []))
                 if shape.is_empty or shape.area < 1e-05:
-                    missing.append({'id': entity.id, 'type': entity.type, 'reason': 'no usable footprint'})
-                    continue
+                    # A planar vertical window/door can have zero XY area but
+                    # a valid 3D section. Keep its line footprint for spatial
+                    # lookup; it is never used as room or construction area.
+                    is_aperture = bool(IFC._Simplified_filling_kind(entity.type) or entity.type=='IFCOPENINGELEMENT')
+                    has_section = False
+                    if is_aperture and not shape.is_empty:
+                        for ids in mesh.get('faces', []):
+                            if len(ids)<3:continue
+                            v=points[np.asarray(ids,int)];v=v-v[0]
+                            if np.linalg.norm(np.cross(v,np.roll(v,-1,axis=0)).sum(axis=0))>.04:
+                                has_section=True;break
+                    if not has_section:
+                        missing.append({'id': entity.id, 'type': entity.type, 'reason': 'no usable footprint'})
+                        continue
                 output.records.append({'id': entity.id, 'source': entity.args[0] or f'#{entity.id}', 'name': entity.args[2] or '' if len(entity.args) > 2 else '', 'type': entity.type, 'long_name': entity.args[7] or '' if entity.type == 'IFCSPACE' and len(entity.args) > 7 else '', 'predefined_type': entity.args[8] if entity.type in {'IFCCOVERING', 'IFCSLAB'} and len(entity.args) > 8 else None, 'external': entity.type == 'IFCSPACE' and len(entity.args) > 9 and (entity.args[9] == 'EXTERNAL'), 'points': points, 'faces': mesh.get('faces', []), 'footprint': shape, 'method': method, 'z0': float(points[:, 2].min()), 'z1': float(points[:, 2].max())})
             except (ValueError, RuntimeError, TypeError, IndexError) as exc:
                 missing.append({'id': entity.id, 'type': entity.type, 'reason': str(exc)[:240]})

@@ -592,6 +592,80 @@ def _candidate_brep_hash(topology):
     return value
 
 
+def _restore_legacy_singleton_complexes(shape, record):
+    """Restore unambiguous legacy Cell/CellComplex aliases in a Cluster.
+
+    Called only for a checksum-verified native PythonOCC archive. Keep the
+    exact existing solid occurrences; add only the missing containers.
+    The returned indices identify the old paths that need one extra level.
+    """
+    from OCC.Core.BRep import BRep_Builder
+    from OCC.Core.TopoDS import TopoDS_Iterator, TopoDS_Compound, TopoDS_CompSolid
+    from OCC.Core.TopAbs import TopAbs_COMPOUND, TopAbs_SOLID
+    from topologicpy.pythonocc_backend.occ_utils import is_valid_occ_solid
+
+    if shape.ShapeType() != TopAbs_COMPOUND:
+        return shape, frozenset()
+    # The legacy exporter wrote both dictionary records against one native
+    # solid. Require matching paths, checksums and metadata before migration.
+    aliases = {}
+    for entry in record.get('subtopologies', []):
+        if not isinstance(entry, dict):
+            continue
+        locator = entry.get('locator') or {}
+        if not isinstance(locator, dict):
+            continue
+        path = locator.get('nativePath')
+        kind = locator.get('type')
+        if (kind in ('cell', 'cellcomplex') and isinstance(path, list)
+                and len(path) == 1 and type(path[0]) is int and path[0] >= 0):
+            aliases.setdefault(path[0], {}).setdefault(kind, []).append(entry)
+    iterator = TopoDS_Iterator(shape, False, False)
+    children = []
+    while iterator.More():
+        children.append(iterator.Value())
+        iterator.Next()
+    indices = set()
+    for index, pair in aliases.items():
+        if index >= len(children) or children[index].ShapeType() != TopAbs_SOLID:
+            continue
+        cells, complexes = pair.get('cell', []), pair.get('cellcomplex', [])
+        if len(cells) != 1 or len(complexes) != 1:
+            continue
+        cell, complex_ = cells[0], complexes[0]
+        checksum = cell['locator'].get('brepSha256')
+        if (not isinstance(checksum, str) or len(checksum) != 64
+                or checksum != complex_['locator'].get('brepSha256')
+                or cell.get('dictionary') != complex_.get('dictionary')
+                or not is_valid_occ_solid(children[index])):
+            continue
+        indices.add(index)
+    if not indices:
+        return shape, frozenset()
+    builder = BRep_Builder()
+    rebuilt = TopoDS_Compound()
+    builder.MakeCompound(rebuilt)
+    for index, child in enumerate(children):
+        if index in indices:
+            container = TopoDS_CompSolid()
+            builder.MakeCompSolid(container)
+            builder.Add(container, child)
+            child = container
+        builder.Add(rebuilt, child)
+    rebuilt.Location(shape.Location())
+    rebuilt.Orientation(shape.Orientation())
+    return rebuilt, frozenset(indices)
+
+
+def _legacy_native_path(path, kind, indices):
+    # A CellComplex locator still points to the original top-level slot.
+    # Cell, face, shell, edge and vertex locators descend through the new
+    # single-child container. This also covers content/aperture hosts.
+    if path and path[0] in indices and not (len(path) == 1 and kind == 'cellcomplex'):
+        return [path[0], 0, *path[1:]]
+    return path
+
+
 def _resolve_locator(topology, locator, cache=None):
     from topologicpy.Topology import Topology
     if locator is None:
@@ -608,6 +682,9 @@ def _resolve_locator(topology, locator, cache=None):
     if 'nativePath' in locator:
         path = locator['nativePath']
         if not isinstance(path, list) or len(path) > 100 or any(type(index) is not int or index < 0 for index in path): return None
+        if cache is not None:
+            path = _legacy_native_path(path, str(locator.get('type', '')).lower(),
+                                       cache.get(('legacy_singletons', id(topology)), ()))
         try:
             shape = Topology.OCCTShape(topology, silent=True)
             if cache is not None:cache.setdefault(('native_root',id(topology)),topology)
@@ -2083,6 +2160,7 @@ class TPYCodec:
                     # sew detached shading faces and replace native identities.
                     # A TPY archive already records the exact hierarchy: retain
                     # its compound containers and child faces without sewing.
+                    legacy_singletons = frozenset()
                     if record.get('type')=='Cluster' and type(Core.Backend()).__module__.startswith('topologicpy.pythonocc_backend'):
                         from OCC.Core.TopAbs import TopAbs_COMPOUND
                         def compound_wrapper(shape):
@@ -2093,7 +2171,11 @@ class TPYCodec:
                             wrapper.shape=shape
                             return wrapper
                         from topologicpy.pythonocc_backend.topology import _shape_from_brep_text
-                        topology=compound_wrapper(_shape_from_brep_text(brep_text))
+                        shape = _shape_from_brep_text(brep_text)
+                        if (isinstance(expected_hash, str)
+                                and manifest.get('producer', {}).get('backend') == 'PythonOCCBackend'):
+                            shape, legacy_singletons = _restore_legacy_singleton_complexes(shape, record)
+                        topology = compound_wrapper(shape)
                         if isinstance(expected_hash,str):locator_cache[('verified_native_hierarchy',id(topology))]=topology
                     elif (type(Core.Backend()).__module__.startswith('topologicpy.pythonocc_backend')
                           and manifest.get('producer', {}).get('backend') == 'PythonOCCBackend'):
@@ -2134,6 +2216,10 @@ class TPYCodec:
                             {},
                         ),
                     )
+
+                    if legacy_singletons:
+                        locator_cache[('legacy_singletons', id(topology))] = legacy_singletons
+                        locator_cache[('verified_native_hierarchy', id(topology))] = topology
 
                     loaded[
                         object_id
