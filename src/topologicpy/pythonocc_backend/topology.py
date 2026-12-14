@@ -842,6 +842,38 @@ def _transfer_contents(source: Any, target: Any) -> None:
                 pass
 
 
+def _normalize_single_solid_result(shape: Any) -> Any:
+    """Unwrap a pure singleton Boolean aggregate without rebuilding geometry.
+
+    Explicit CellComplex construction, native wrapping and persistence retain
+    their container identities. Only callers requiring Boolean result-type
+    normalization should use this helper. A mixed-dimensional or multi-solid
+    aggregate is returned unchanged, as is any invalid solid.
+    """
+    if _is_null_shape(shape):
+        return shape
+    if shape.ShapeType() not in (TopAbs_COMPOUND, TopAbs_COMPSOLID):
+        return shape
+
+    from OCC.Core.TopoDS import TopoDS_Iterator
+    from .occ_utils import is_valid_occ_solid
+
+    candidate = shape
+    while candidate.ShapeType() in (TopAbs_COMPOUND, TopAbs_COMPSOLID):
+        iterator = TopoDS_Iterator(candidate)
+        if not iterator.More():
+            return shape
+        child = iterator.Value()
+        iterator.Next()
+        if iterator.More() or _is_null_shape(child):
+            return shape
+        candidate = child
+
+    if candidate.ShapeType() == TopAbs_SOLID and is_valid_occ_solid(candidate):
+        return candidate
+    return shape
+
+
 def _postprocess_boolean_result(shape: Any) -> Any:
     """
     Validates and, if necessary, repairs the result of an OCCT boolean operation.
@@ -1805,6 +1837,7 @@ def _make_occ_union(
     result_shape = _postprocess_boolean_result(
         result_shape
     )
+    result_shape = _normalize_single_solid_result(result_shape)
 
     # ------------------------------------------------------------------
     # Result dictionary
@@ -5595,6 +5628,9 @@ m       key : str or list or tuple , optional
         result_shape = _postprocess_boolean_result(result_shape)
         if _is_null_shape(result_shape):
             return None
+
+        if occt_op_class is BRepAlgoAPI_Cut:
+            result_shape = _normalize_single_solid_result(result_shape)
 
         if transferDictionary:
             _provenance_set_root_dictionary(result_shape, sources, policy=root_policy)
