@@ -8,6 +8,7 @@ Submodules
    :maxdepth: 4
 
    topologicpy.ANN
+   topologicpy.Agent
    topologicpy.Aperture
    topologicpy.BVH
    topologicpy.CSG
