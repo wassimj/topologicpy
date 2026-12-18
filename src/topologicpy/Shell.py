@@ -2780,6 +2780,15 @@ class Shell():
             normal = [x/mag for x in normal]
         except Exception:
             return None
+        # The fitted normal's sign is arbitrary (numpy eigh). Point it the same way as the
+        # shell's faces, or Flatten/Unflatten mirrors the shell and flips its faces.
+        face_normal_sum = [0.0, 0.0, 0.0]
+        for face in Topology.Faces(shell, silent=True) or []:
+            face_normal = Face.Normal(face, mantissa=mantissa, silent=True)
+            if isinstance(face_normal, (list, tuple)) and len(face_normal) == 3:
+                face_normal_sum = [a + float(b) for a, b in zip(face_normal_sum, face_normal)]
+        if sum(n * f for n, f in zip(normal, face_normal_sum)) < 0:
+            normal = [-x for x in normal]
         origin = Topology.Centroid(shell)
         flat_shell = Topology.Flatten(shell, origin=origin, direction=normal)
         if not Topology.IsInstance(flat_shell, "Shell"):
