@@ -101,7 +101,7 @@ class Wire(Topology):
 
             return Wire(
                 shape=shape,
-                edges=ordered
+                edges=Wire._edges_in_shape(shape, ordered, tolerance=tolerance)
             )
 
         # A connected non-manifold wire may have branch vertices and therefore
@@ -114,8 +114,100 @@ class Wire(Topology):
 
         return Wire(
             shape=shape,
-            edges=list(edges)
+            edges=Wire._edges_in_shape(shape, list(edges), tolerance=tolerance)
         )
+
+    @staticmethod
+    def _edges_in_shape(shape, edges, tolerance=0.0001):
+        """
+        Returns the Edge wrappers of the supplied edges as they occur in the
+        OCCT wire shape built from them.
+
+        BRepBuilderAPI_MakeWire merges coincident but distinct end vertices by
+        rebuilding the affected edges, so the supplied edge shapes are not
+        necessarily sub-shapes of the resulting wire. Each supplied edge is
+        matched to the wire's own edge with the same end points and mid point
+        and is re-wrapped in the same direction, carrying over its dictionary,
+        contents, contexts and apertures. End points that are one vertex of
+        the wire share one Vertex wrapper, the first supplied one. Edges that
+        need no change are returned as supplied. If any edge cannot be
+        matched, the supplied edges are returned unchanged.
+        """
+        try:
+            from OCC.Core.BRep import BRep_Tool
+            from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
+            from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
+            from OCC.Core.TopExp import topexp
+            from OCC.Core.TopTools import TopTools_IndexedMapOfShape
+            from OCC.Core.TopoDS import topods
+        except Exception:
+            return list(edges)
+
+        def signature(occ_edge):
+            first = BRep_Tool.Pnt(topexp.FirstVertex(occ_edge, True))
+            last = BRep_Tool.Pnt(topexp.LastVertex(occ_edge, True))
+            curve = BRepAdaptor_Curve(occ_edge)
+            middle = curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()))
+            return first, last, middle
+
+        try:
+            edge_map = TopTools_IndexedMapOfShape()
+            topexp.MapShapes(shape, TopAbs_EDGE, edge_map)
+            vertex_map = TopTools_IndexedMapOfShape()
+            topexp.MapShapes(shape, TopAbs_VERTEX, vertex_map)
+            candidates = [topods.Edge(edge_map.FindKey(i)) for i in range(1, edge_map.Size() + 1)]
+            signatures = {}
+            point_tolerance = 2.0 * tolerance
+            used = set()
+            wrappers = {}
+            result = []
+            for edge in edges:
+                occ_edge = None
+                index = edge_map.FindIndex(edge.shape)
+                if index > 0:
+                    used.add(index - 1)
+                    occ_edge = edge.shape
+                else:
+                    first, last, middle = signature(edge.shape)
+                    for i, other in enumerate(candidates):
+                        if i in used:
+                            continue
+                        if i not in signatures:
+                            signatures[i] = signature(other)
+                        other_first, other_last, other_middle = signatures[i]
+                        if middle.Distance(other_middle) > point_tolerance:
+                            continue
+                        if first.Distance(other_first) <= point_tolerance and last.Distance(other_last) <= point_tolerance:
+                            occ_edge = other
+                        elif first.Distance(other_last) <= point_tolerance and last.Distance(other_first) <= point_tolerance:
+                            occ_edge = topods.Edge(other.Reversed())
+                        if occ_edge is not None:
+                            used.add(i)
+                            break
+                if occ_edge is None:
+                    return list(edges)
+                ends = []
+                for occ_vertex, vertex in ((topexp.FirstVertex(occ_edge, True), edge.start),
+                                           (topexp.LastVertex(occ_edge, True), edge.end)):
+                    key = vertex_map.FindIndex(occ_vertex)
+                    if key not in wrappers:
+                        wrappers[key] = vertex if isinstance(vertex, Vertex) else Vertex.ByOcctShape(occ_vertex)
+                    ends.append(wrappers[key])
+                if occ_edge is edge.shape and ends[0] is edge.start and ends[1] is edge.end:
+                    result.append(edge)
+                    continue
+                result.append(Edge(
+                    shape=occ_edge,
+                    start=ends[0],
+                    end=ends[1],
+                    dictionary=edge.dictionary,
+                    contents=edge.contents,
+                    contexts=edge.contexts,
+                    apertures=edge.apertures,
+                ))
+            return result
+        except Exception:
+            return list(edges)
 
     @staticmethod
     def ByOcctShape(shape, dictionary=None, contents=None, contexts=None, apertures=None):
