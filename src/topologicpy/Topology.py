@@ -24752,11 +24752,21 @@ class Topology():
                 ]
                 for i in range(4)
             ]
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             if not silent:
                 print(
                     "Topology.Transform - Error: The input matrix contains "
                     "non-numeric values. Returning None."
+                )
+            return None
+
+        # NaN compares False with everything, so the checks below would let it
+        # through. A matrix with NaN or infinity cannot be applied.
+        if not all(math.isfinite(value) for row in m for value in row):
+            if not silent:
+                print(
+                    "Topology.Transform - Error: The input matrix contains "
+                    "NaN or infinite values. Returning None."
                 )
             return None
 
