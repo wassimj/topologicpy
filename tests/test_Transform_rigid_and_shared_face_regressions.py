@@ -28,6 +28,12 @@ Regression tests for two Merge performance fixes.
    solids. The answer must not change.
 
 No test here asserts a duration. They assert the geometry and the answers.
+
+Most tests use the public API. A few call private backend helpers on purpose,
+as contracts for the two changes themselves: _solids_share_face is checked
+against the original all-pairs algorithm, and Topology._rigid_trsf_or_none is
+checked to accept rotations plus translations only. Rename those helpers here
+too if they are renamed in the backend.
 """
 
 import itertools
@@ -43,6 +49,8 @@ from OCC.Core.TopoDS import topods
 
 from topologicpy.Cell import Cell
 from topologicpy.CellComplex import CellComplex
+from topologicpy.Cluster import Cluster
+from topologicpy.Dictionary import Dictionary
 from topologicpy.Face import Face
 from topologicpy.Topology import Topology
 from topologicpy.Vertex import Vertex
@@ -82,15 +90,25 @@ def _non_elementary(topology):
     return bad_faces, bad_edges
 
 
-def _coordinates(topology):
-    return sorted(tuple(round(c, 6) + 0.0 for c in Vertex.Coordinates(v)) for v in Topology.Vertices(topology))
+def _points(topology):
+    return [tuple(Vertex.Coordinates(v)) for v in Topology.Vertices(topology)]
 
 
 def _apply(matrix, point):
-    return tuple(
-        round(sum(matrix[i][k] * point[k] for k in range(3)) + matrix[i][3], 6) + 0.0
-        for i in range(3)
-    )
+    return tuple(sum(matrix[i][k] * point[k] for k in range(3)) + matrix[i][3] for i in range(3))
+
+
+def _assert_same_points(actual, expected, tolerance=1e-9):
+    """Every expected point is matched by exactly one actual point within the tolerance."""
+    remaining = list(actual)
+    assert len(remaining) == len(expected)
+    for point in expected:
+        match = next(
+            (i for i, q in enumerate(remaining) if max(abs(a - b) for a, b in zip(point, q)) <= tolerance),
+            None,
+        )
+        assert match is not None, f"no vertex within {tolerance} of {point}"
+        remaining.pop(match)
 
 
 def _rotation(axis, degrees, translation=(0.0, 0.0, 0.0)):
@@ -196,7 +214,7 @@ def test_rigid_transform_matches_the_matrix_and_stays_planar(matrix):
     before = [tuple(Vertex.Coordinates(v)) for v in Topology.Vertices(cell)]
     moved = Topology.Transform(cell, matrix)
     assert Topology.IsInstance(moved, "Cell")
-    assert _coordinates(moved) == sorted(_apply(matrix, p) for p in before)
+    _assert_same_points(_points(moved), [_apply(matrix, p) for p in before])
     assert _non_elementary(moved) == (0, 0)
     assert Cell.Volume(moved, mantissa=9) == pytest.approx(24.0, abs=1e-9)
 
@@ -217,7 +235,7 @@ def test_non_rigid_transform_still_matches_the_matrix(matrix):
     before = [tuple(Vertex.Coordinates(v)) for v in Topology.Vertices(cell)]
     moved = Topology.Transform(cell, matrix)
     assert Topology.IsInstance(moved, "Cell")
-    assert _coordinates(moved) == sorted(_apply(matrix, p) for p in before)
+    _assert_same_points(_points(moved), [_apply(matrix, p) for p in before])
     assert Cell.Volume(moved, mantissa=9) == pytest.approx(24.0 * abs(_determinant(matrix)), abs=1e-6)
 
 
@@ -239,6 +257,96 @@ def test_only_rotations_and_translations_are_classified_as_rigid():
     # A rotation rounded to three decimals is not orthonormal: it keeps the general path.
     rounded = [[round(v, 3) for v in row] for row in _rotation((1, 2, 3), 73.0)]
     assert not rigid(rounded)
+    # Non-finite values anywhere, including the translation, are never rigid.
+    for bad in (math.nan, math.inf, -math.inf):
+        for i, j in itertools.product(range(3), range(4)):
+            matrix = [list(row) for row in identity]
+            matrix[i][j] = bad
+            assert not rigid(matrix), (bad, i, j)
+
+
+@pytest.mark.filterwarnings("ignore:Topology.ByOcctShape. invalid solid:RuntimeWarning")
+@pytest.mark.parametrize("position", [(0, 0), (1, 2), (2, 3)], ids=["rotation_diagonal", "rotation_off_diagonal", "translation"])
+def test_transform_with_nan_returns_instead_of_crashing(position):
+    # A NaN in the 3x3 part once passed the rigid test (NaN comparisons are False)
+    # and crashed the process inside OCCT. It must take the general path, as before.
+    matrix = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+    matrix[position[0]][position[1]] = math.nan
+    result = Topology.Transform(Cell.Prism(), matrix, silent=True)
+    assert result is None or Topology.IsInstance(result, "Topology")
+
+
+@pytest.mark.parametrize(
+    "matrix, rigid",
+    [
+        (_rotation((1, 2, 3), 73.0, translation=(1.0, 2.0, 3.0)), True),
+        ([[2, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], False),
+    ],
+    ids=["rigid", "scale_x"],
+)
+def test_every_backend_transform_call_form_gives_the_same_result(matrix, rigid):
+    # The backend accepts a nested 4x4 list, a flat list of 16 values, or 12 scalars
+    # (translation first). The public Topology.Transform passes the 12 scalars.
+    m = matrix
+    cell = Cell.Prism(width=2, length=3, height=4)
+    expected = [_apply(m, p) for p in _points(cell)]
+    results = {
+        "nested_4x4": BackendTopology.Transform(cell, [list(row) for row in m]),
+        "flat_16": BackendTopology.Transform(cell, [v for row in m for v in row]),
+        "twelve_scalars": BackendTopology.Transform(
+            cell, m[0][3], m[1][3], m[2][3],
+            m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2],
+        ),
+        "public": Topology.Transform(cell, m),
+    }
+    for form, moved in results.items():
+        assert Topology.IsInstance(moved, "Cell"), form
+        _assert_same_points(_points(moved), expected)
+        assert Cell.Volume(moved, mantissa=9) == pytest.approx(24.0 * abs(_determinant(m)), abs=1e-6), form
+        if rigid:
+            assert _non_elementary(moved) == (0, 0), form
+
+
+def _named_pair():
+    """A Cluster of two separate cells, each with a name, and the Cluster with a group."""
+    a = Topology.SetDictionary(Cell.Prism(), Dictionary.ByKeysValues(["name"], ["a"]))
+    b = Topology.SetDictionary(
+        Topology.Translate(Cell.Prism(), 3, 0, 0), Dictionary.ByKeysValues(["name"], ["b"])
+    )
+    cluster = Cluster.ByTopologies([a, b])
+    cluster = Topology.SetDictionary(cluster, Dictionary.ByKeysValues(["group"], ["pair"]))
+    return cluster, {"a": _points(a), "b": _points(b)}
+
+
+def test_rigid_transform_of_a_cluster_moves_members_and_keeps_dictionaries():
+    cluster, originals = _named_pair()
+    matrix = _rotation((0, 0, 1), 90, translation=(1.0, 2.0, 3.0))
+    moved = Topology.Transform(cluster, matrix)
+    assert Topology.IsInstance(moved, "Cluster")
+    assert Dictionary.ValueAtKey(Topology.Dictionary(moved), "group") == "pair"
+    cells = Topology.Cells(moved)
+    assert len(cells) == 2
+    for cell in cells:
+        name = Dictionary.ValueAtKey(Topology.Dictionary(cell), "name")
+        assert name in originals
+        _assert_same_points(_points(cell), [_apply(matrix, p) for p in originals.pop(name)])
+        assert _non_elementary(cell) == (0, 0)
+    assert originals == {}
+
+
+def test_rigid_transform_of_a_cluster_without_dictionary_transfer():
+    cluster, originals = _named_pair()
+    matrix = _rotation((0, 0, 1), 90, translation=(1.0, 2.0, 3.0))
+    moved = Topology.Transform(cluster, matrix, transferDictionaries=False)
+    assert Topology.IsInstance(moved, "Cluster")
+    assert Dictionary.ValueAtKey(Topology.Dictionary(moved), "group") is None
+    cells = Topology.Cells(moved)
+    assert len(cells) == 2
+    for cell in cells:
+        assert Dictionary.ValueAtKey(Topology.Dictionary(cell), "name") is None
+        assert _non_elementary(cell) == (0, 0)
+    expected = [_apply(matrix, p) for points in originals.values() for p in points]
+    _assert_same_points([p for cell in cells for p in _points(cell)], expected)
 
 
 # ---------------------------------------------------------------------------

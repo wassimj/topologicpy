@@ -7005,6 +7005,12 @@ m       key : str or list or tuple , optional
         later Boolean has to intersect BSplines. BRepBuilderAPI_Transform keeps
         planes, lines and other elementary geometry. Scaling, shear and
         mirroring are not rigid and stay on the general path.
+
+        The orthonormality test is strict (1e-12) on purpose. A matrix that is
+        only close to a rotation, for example one rounded to 6 decimals as
+        Matrix.ByCoordinateSystems returns, keeps the general path and is
+        applied exactly as given. Treating it as rigid would apply a slightly
+        different matrix. The only cost of the strict test is speed.
         """
         if gp_Trsf is None:
             return None
@@ -7013,24 +7019,29 @@ m       key : str or list or tuple , optional
             (float(a10), float(a11), float(a12)),
             (float(a20), float(a21), float(a22)),
         )
+        translation = (float(tx), float(ty), float(tz))
+        # NaN compares False with everything, so without this check a NaN matrix
+        # would pass the tests below and reach OCCT as a "rigid" transform.
+        if not all(math.isfinite(v) for v in (*rows[0], *rows[1], *rows[2], *translation)):
+            return None
         tolerance = 1e-12
         for i in range(3):
             for j in range(i, 3):
                 dot = sum(rows[i][k] * rows[j][k] for k in range(3))
-                if abs(dot - (1.0 if i == j else 0.0)) > tolerance:
+                if not abs(dot - (1.0 if i == j else 0.0)) <= tolerance:
                     return None
         determinant = (
             rows[0][0] * (rows[1][1] * rows[2][2] - rows[1][2] * rows[2][1])
             - rows[0][1] * (rows[1][0] * rows[2][2] - rows[1][2] * rows[2][0])
             + rows[0][2] * (rows[1][0] * rows[2][1] - rows[1][1] * rows[2][0])
         )
-        if determinant <= 0.0:
+        if not determinant > 0.0:
             return None
         trsf = gp_Trsf()
         trsf.SetValues(
-            rows[0][0], rows[0][1], rows[0][2], float(tx),
-            rows[1][0], rows[1][1], rows[1][2], float(ty),
-            rows[2][0], rows[2][1], rows[2][2], float(tz),
+            rows[0][0], rows[0][1], rows[0][2], translation[0],
+            rows[1][0], rows[1][1], rows[1][2], translation[1],
+            rows[2][0], rows[2][1], rows[2][2], translation[2],
         )
         return trsf
 
