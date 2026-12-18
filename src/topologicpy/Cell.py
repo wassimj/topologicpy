@@ -413,10 +413,13 @@ class Cell():
         if len(source_faces) != len(faces):
             return _fail("Cell.ByFaces - Error: One or more input Faces are invalid. Returning None.")
 
-        if len(source_faces) < 3:
+        # A closed curved shell can have fewer than three faces (an exact
+        # sphere or torus has one, an exact cone has two). Whether the faces
+        # enclose a volume is decided by the backend below.
+        if len(source_faces) < 1:
             return _fail(
                 "Cell.ByFaces - Error: The input faces parameter does not contain "
-                "at least three valid Faces. Returning None."
+                "any valid Faces. Returning None."
             )
 
         try:
@@ -3618,6 +3621,12 @@ class Cell():
             return None
         
         shells = Topology.Shells(cell)
+        if not isinstance(shells, list) or len(shells) == 0:
+            if not silent:
+                print("Cell.ExternalBoundary - Error: The input cell parameter does not have any shells. Returning None.")
+            return None
+        if len(shells) == 1:
+            return shells[0]
         closed_shells = []
         temp_cells = []
         for shell in shells:
@@ -3628,6 +3637,10 @@ class Cell():
                     temp_cells.append(temp_cell)
             except:
                 pass
+        if len(closed_shells) == 0:
+            if not silent:
+                print("Cell.ExternalBoundary - Error: Could not identify a closed shell in the input cell. Returning None.")
+            return None
         volumes = [Cell.Volume(c) for c in temp_cells]
         closed_shells = Helper.Sort(closed_shells, volumes, silent=silent)
         return closed_shells[-1]
