@@ -2577,30 +2577,43 @@ class Cell():
             print("Cell.ContainmentStatus - Error: The input vertex parameter is not a valid topologic vertex. Returning None.")
             return None
         
-        # Core.CellUtility.Contains does not seem to respect the input tolerance. Thus we need to send eight additional vertices
-        # to check if any are contained and take the average result.
-        
-        test_vertices = [vertex]
-        if tolerance > 0:
-            test_cell = Cell.Prism(origin=vertex, width=tolerance*2, length=tolerance*2, height=tolerance*2, tolerance=tolerance)
-            test_vertices.extend(Topology.Vertices(test_cell))
         try:
-            av_results = []
-            for v in test_vertices:
-                
-                result  = Core.CellUtility.Contains(cell, v, tolerance)
-                if result == 0:
-                    status = 0
-                elif result == 1:
-                    status = 1
-                else:
-                    status = 2
-                av_results.append(status)
-            return min(av_results)
-            
+            result = Core.CellUtility.Contains(cell, vertex, tolerance)
         except:
             print("Cell.ContainmentStatus - Error: Could not determine containment status. Returning None.")
             return None
+        if result == 0:
+            status = 0
+        elif result == 1:
+            return 1
+        else:
+            status = 2
+
+        # Core.CellUtility.Contains does not fully respect the input tolerance. A vertex whose
+        # distance to the boundary of the cell is within the tolerance is on the boundary,
+        # whichever side of the boundary it lies on.
+        if tolerance > 0:
+            if Cell._BoundaryDistance(cell, vertex, tolerance=tolerance) <= tolerance:
+                return 1
+        return status
+
+    @staticmethod
+    def _BoundaryDistance(cell, vertex, tolerance: float = 0.0001) -> float:
+        """
+        Returns the shortest distance between the input vertex and the faces of the input cell, or infinity if it cannot be computed.
+        """
+        from topologicpy.Topology import Topology
+        from topologicpy.Cluster import Cluster
+
+        try:
+            faces = Topology.Faces(cell)
+            boundary = Cluster.ByTopologies(faces, silent=True)
+            distance = Topology.ShortestDistance(vertex, boundary, mantissa=12, tolerance=tolerance, silent=True)
+        except Exception:
+            distance = None
+        if distance is None:
+            return float("inf")
+        return distance
     
     @staticmethod
     def CrossShape(origin=None,
