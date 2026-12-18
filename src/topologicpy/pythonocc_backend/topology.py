@@ -1017,18 +1017,22 @@ def _solids_share_face(solids: list) -> bool:
         if ra != rb:
             parent[ra] = rb
 
-    for i in range(n):
-        for j in range(i + 1, n):
-            shared = False
-            for fa in face_sets[i]:
-                for fb in face_sets[j]:
-                    if fa.IsSame(fb):
-                        shared = True
-                        break
-                if shared:
-                    break
-            if shared:
-                union(i, j)
+    # One pass over the faces instead of comparing every pair of solids, which
+    # took a minute for ~1500 cells. TopTools_IndexedMapOfShape keys shapes by
+    # TopoDS_Shape.IsSame and Add returns the index of an equal shape already
+    # in the map, so two solids are joined exactly when they hold the same
+    # face, as before.
+    from OCC.Core.TopTools import TopTools_IndexedMapOfShape
+
+    seen = TopTools_IndexedMapOfShape()
+    owner = {}
+    for i, faces in enumerate(face_sets):
+        for face in faces:
+            index = seen.Add(face)
+            if index in owner:
+                union(i, owner[index])
+            else:
+                owner[index] = i
 
     roots = {find(k) for k in range(n)}
     return len(roots) == 1
@@ -6974,17 +6978,61 @@ m       key : str or list or tuple , optional
             else:
                 return None
 
-            gtrsf = gp_GTrsf()
-            mat = gp_Mat(
-                float(a00), float(a01), float(a02),
-                float(a10), float(a11), float(a12),
-                float(a20), float(a21), float(a22),
+            trsf = Topology._rigid_trsf_or_none(
+                a00, a01, a02, a10, a11, a12, a20, a21, a22, tx, ty, tz
             )
-            gtrsf.SetVectorialPart(mat)
-            gtrsf.SetTranslationPart(gp_XYZ(float(tx), float(ty), float(tz)))
+            if trsf is None:
+                gtrsf = gp_GTrsf()
+                mat = gp_Mat(
+                    float(a00), float(a01), float(a02),
+                    float(a10), float(a11), float(a12),
+                    float(a20), float(a21), float(a22),
+                )
+                gtrsf.SetVectorialPart(mat)
+                gtrsf.SetTranslationPart(gp_XYZ(float(tx), float(ty), float(tz)))
         except Exception:
             return None
+        if trsf is not None:
+            return Topology._apply_rigid(self, trsf, bool(transferDictionaries))
         return Topology._apply_gtrsf(self, gtrsf, bool(transferDictionaries))
+
+    @staticmethod
+    def _rigid_trsf_or_none(a00, a01, a02, a10, a11, a12, a20, a21, a22, tx, ty, tz):
+        """Return a gp_Trsf when the matrix is a rotation plus a translation, else None.
+
+        BRepBuilderAPI_GTransform rewrites every surface and curve as a BSpline,
+        even for a pure rotation, so planar faces stop being planes and every
+        later Boolean has to intersect BSplines. BRepBuilderAPI_Transform keeps
+        planes, lines and other elementary geometry. Scaling, shear and
+        mirroring are not rigid and stay on the general path.
+        """
+        if gp_Trsf is None:
+            return None
+        rows = (
+            (float(a00), float(a01), float(a02)),
+            (float(a10), float(a11), float(a12)),
+            (float(a20), float(a21), float(a22)),
+        )
+        tolerance = 1e-12
+        for i in range(3):
+            for j in range(i, 3):
+                dot = sum(rows[i][k] * rows[j][k] for k in range(3))
+                if abs(dot - (1.0 if i == j else 0.0)) > tolerance:
+                    return None
+        determinant = (
+            rows[0][0] * (rows[1][1] * rows[2][2] - rows[1][2] * rows[2][1])
+            - rows[0][1] * (rows[1][0] * rows[2][2] - rows[1][2] * rows[2][0])
+            + rows[0][2] * (rows[1][0] * rows[2][1] - rows[1][1] * rows[2][0])
+        )
+        if determinant <= 0.0:
+            return None
+        trsf = gp_Trsf()
+        trsf.SetValues(
+            rows[0][0], rows[0][1], rows[0][2], float(tx),
+            rows[1][0], rows[1][1], rows[1][2], float(ty),
+            rows[2][0], rows[2][1], rows[2][2], float(tz),
+        )
+        return trsf
 
     @staticmethod
     def _apply_rigid(topology: Any, trsf, transfer_dictionaries: bool = True) -> Any:
