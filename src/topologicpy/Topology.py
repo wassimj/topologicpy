@@ -25931,6 +25931,19 @@ class Topology():
 
         from topologicpy.Dictionary import Dictionary
 
+        def without_negative_zero(value):
+            # -0.0 == 0.0, but str() and json.dumps() write "-0.0". Normalise it so that
+            # equal content always gives the same UUID. Adding 0.0 keeps the value's type.
+            if isinstance(value, float):
+                return value + 0.0
+            if isinstance(value, list):
+                return [without_negative_zero(v) for v in value]
+            if isinstance(value, tuple):
+                return tuple(without_negative_zero(v) for v in value)
+            if isinstance(value, dict):
+                return {k: without_negative_zero(v) for k, v in value.items()}
+            return value
+
         is_tgraph = False
         try:
             from topologicpy.TGraph import TGraph
@@ -26016,7 +26029,7 @@ class Topology():
                 "edges": sorted(edges, key=lambda item: item.get("index", 0)),
             }
 
-            final_str = json.dumps(final_data, sort_keys=True, default=str)
+            final_str = json.dumps(without_negative_zero(final_data), sort_keys=True, default=str)
             return str(uuid.uuid5(namespace_uuid, final_str))
 
 
@@ -26031,16 +26044,17 @@ class Topology():
 
         subTopologies = cellComplexes + cells + shells + faces + wires + edges + vertices + apertures
 
-        dictionaries = [Dictionary.PythonDictionary(Topology.Dictionary(topology))]
+        dictionaries = [Dictionary.PythonDictionary(Topology.Dictionary(topology), silent=True)]
         dictionaries.extend(
-            Dictionary.PythonDictionary(Topology.Dictionary(subTopology))
+            Dictionary.PythonDictionary(Topology.Dictionary(subTopology), silent=True)
             for subTopology in subTopologies
         )
 
         top_geom = Topology.Geometry(topology, mantissa=6)
+        dictionaries = without_negative_zero(dictionaries)
 
         final_str = (
-            str(top_geom.get("vertices", [])) +
+            str(without_negative_zero(top_geom.get("vertices", []))) +
             str(top_geom.get("edges", [])) +
             str(top_geom.get("faces", [])) +
             str(dictionaries)
