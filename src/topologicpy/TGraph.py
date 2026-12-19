@@ -14628,11 +14628,24 @@ class TGraph:
                 d.setdefault("x", float(v[0])); d.setdefault("y", float(v[1])); d.setdefault("z", float(v[2]))
             g.AddVertex(dictionary=d)
         edgeDictionaries = edgeDictionaries or []
+        # The records AddEdge would make for index pairs, without its per-call
+        # resolution of other edge forms: every vertex here is new and active,
+        # self-loops and parallel edges are allowed, and edges are undirected.
+        n, records, register = len(g._vertices), g._edges, g._register_edge_adjacency
         for i, pair in enumerate(edges or []):
             if not isinstance(pair, (list, tuple)) or len(pair) < 2:
                 continue
             d = edgeDictionaries[i] if i < len(edgeDictionaries) and isinstance(edgeDictionaries[i], dict) else {}
-            g.AddEdge(int(pair[0]), int(pair[1]), dictionary=d)
+            src, dst = int(pair[0]), int(pair[1])
+            if not (0 <= src < n and 0 <= dst < n):
+                continue  # AddEdge returns None for an unknown vertex index
+            index = len(records)
+            d = dict(d)
+            d.update({"index": index, "src": src, "dst": dst, "directed": False, "active": True})
+            records.append({"index": index, "src": src, "dst": dst, "directed": False,
+                            "dictionary": d, "representation": None, "active": True})
+            register(index, src, dst, False)
+            g._invalidate_cache()
         return TGraph._OntologyAnnotateGraph(
             g, graphClass="top:Graph", vertexClass="top:Node", edgeClass="top:Relationship",
             generatedBy="TGraph.ByMeshData", ontology=ontology, silent=True)
@@ -31795,8 +31808,9 @@ class TGraph:
         returnCost : bool , optional
             If True, also returns the total routing cost. Default is False.
         snapEndpoints : bool , optional
-            If True, unresolved source/target inputs are snapped to the nearest
-            active TGraph vertices. Default is True.
+            If True, source/target inputs that are not vertex indices or records,
+            such as coordinates, are snapped to the nearest active TGraph
+            vertices. The index of a removed vertex is not snapped. Default is True.
         tolerance : float , optional
             The desired tolerance. Retained for API compatibility. Default is 0.0001.
         silent : bool , optional
@@ -31835,7 +31849,10 @@ class TGraph:
             idx = TGraph._as_index(value)
             if graph._validate_vertex_index(idx):
                 return idx
-            if not snapEndpoints:
+            # A vertex index or record names one vertex: if it is removed or
+            # out of range there is no path, as in KShortestPaths. Only other
+            # inputs (coordinates, Topologic vertices) are snapped.
+            if idx is not None or not snapEndpoints:
                 return None
             try:
                 record = TGraph.NearestVertex(
