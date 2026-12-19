@@ -121,10 +121,12 @@ Provides-Extra: test
 Requires-Dist: defusedxml>=0.7.1; extra == "test"
 Requires-Dist: xmlschema<5,>=4.3.2; extra == "test"
 Requires-Dist: elementpath<6,>=5.1.4; extra == "test"
+Requires-Dist: pytest>=8.3.5; extra == "test"
 Requires-Dist: pytest-xdist>=2.4.0; extra == "test"
 Requires-Dist: rdflib>=6.0.0; extra == "test"
 Requires-Dist: pyshacl>=0.20.0; extra == "test"
 Requires-Dist: owlrl>=6.0.2; extra == "test"
+Requires-Dist: meshio>=5.3.5; extra == "test"
 Provides-Extra: rhino
 Requires-Dist: rhino3dm>=8.17.0; extra == "rhino"
 Dynamic: license-file
