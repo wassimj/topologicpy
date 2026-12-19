@@ -220,3 +220,260 @@ def test_a_copy_does_not_share_the_cached_structure():
     c.AddEdge(0, 2, silent=True)
     assert TGraph.ShortestPath(c, 0, 2) == [0, 2]
     assert TGraph.ShortestPath(g, 0, 2) == [0, 1, 2]
+
+
+# ---------------------------------------------------------------------------
+# Independent references: built from the edge records alone, not from TGraph's
+# search code.
+# ---------------------------------------------------------------------------
+
+def _arcs(graph, costs, mode="out", vertexCost=None, allowed=None):
+    """Arcs (u, v, edge index, cost) as the traversal mode allows them."""
+    active = {v["index"] for v in graph._vertices if v.get("active", True)}
+    if allowed is not None:
+        active &= allowed
+    arcs = {i: [] for i in active}
+    for e in graph._edges:
+        if not e.get("active", True):
+            continue
+        a, b, ei = e["src"], e["dst"], e["index"]
+        if a not in active or b not in active or a == b or not math.isfinite(costs[ei]):
+            continue
+        directed = e.get("directed", graph._directed)
+        pairs = [(a, b), (b, a)] if (not directed or mode == "all") else ([(a, b)] if mode == "out" else [(b, a)])
+        for u, v in pairs:
+            arcs[u].append((v, ei, costs[ei] + (vertexCost(v) if vertexCost else 0.0)))
+    return arcs
+
+
+def _reference_least_cost(arcs, s, t):
+    import heapq
+    dist, heap = {s: 0.0}, [(0.0, s)]
+    while heap:
+        d, u = heapq.heappop(heap)
+        if d > dist[u]:
+            continue
+        if u == t:
+            return d
+        for v, _, w in arcs.get(u, ()):
+            if d + w < dist.get(v, math.inf):
+                dist[v] = d + w
+                heapq.heappush(heap, (d + w, v))
+    return None
+
+
+def _reference_simple_path_costs(arcs, s, t):
+    """Cost of every simple path from s to t; parallel edges are distinct paths."""
+    found = []
+
+    def walk(u, seen, cost):
+        if u == t:
+            found.append(cost)
+            return
+        for v, _, w in arcs.get(u, ()):
+            if v not in seen:
+                walk(v, seen | {v}, cost + w)
+
+    walk(s, {s}, 0.0)
+    return sorted(found)
+
+
+def _small_graph(seed, n=8, m=15):
+    return _random_graph(seed, n=n, m=m, directedShare=0.4)
+
+
+# ---------------------------------------------------------------------------
+# edgeCosts against the independent references
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("mode", ["out", "in", "all"])
+@pytest.mark.parametrize("seed", range(8))
+def test_shortest_path_edge_costs_match_reference_dijkstra(seed, mode):
+    g = _random_graph(seed)
+    costs = _random_costs(seed + 500, len(g._edges))
+    arcs = _arcs(g, costs, mode)
+    rng = random.Random(seed + 600)
+    for _ in range(15):
+        s, t = rng.randrange(30), rng.randrange(30)
+        expected = 0.0 if s == t else _reference_least_cost(arcs, s, t)
+        result = TGraph.ShortestPath(g, s, t, mode=mode, edgeCosts=costs, returnCost=True, silent=True)
+        if expected is None:
+            assert result is None
+        else:
+            assert result[1] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("mode", ["out", "in", "all"])
+@pytest.mark.parametrize("seed", range(8))
+def test_k_shortest_edge_costs_match_every_simple_path(seed, mode):
+    g = _small_graph(seed)
+    costs = _random_costs(seed + 700, len(g._edges))
+    arcs = _arcs(g, costs, mode)
+    for s in range(8):
+        for t in range(8):
+            if s == t:
+                continue
+            expected = _reference_simple_path_costs(arcs, s, t)[:6]
+            result = TGraph.KShortestPaths(g, s, t, k=6, mode=mode, edgeCosts=costs, returnCost=True)
+            assert [c for _, c in result] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_k_shortest_edge_costs_with_filters_match_every_simple_path(seed):
+    g = _small_graph(seed)
+    costs = _random_costs(seed + 800, len(g._edges))
+    banned_vertex, banned_edge = 3, 2
+    filtered = list(costs)
+    filtered[banned_edge] = math.inf
+    for s, t in [(0, 7), (1, 6), (5, 2)]:
+        allowed = set(range(8)) - ({banned_vertex} - {s, t})
+        arcs = _arcs(g, filtered, "out", allowed=allowed)
+        expected = _reference_simple_path_costs(arcs, s, t)[:5]
+        result = TGraph.KShortestPaths(g, s, t, k=5, edgeCosts=costs,
+                                       vertexFilter=lambda v: v["index"] != banned_vertex or v["index"] in (s, t),
+                                       edgeFilter=lambda e: e["index"] != banned_edge, returnCost=True)
+        assert [c for _, c in result] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_vertex_costs_with_edge_costs_match_reference(seed):
+    g = _random_graph(seed)
+    costs = _random_costs(seed + 900, len(g._edges))
+    vertex_cost = lambda i: (i % 3) * 0.5
+    arcs = _arcs(g, costs, "out", vertexCost=vertex_cost)
+    rng = random.Random(seed + 950)
+    for _ in range(10):
+        s, t = rng.randrange(30), rng.randrange(30)
+        if s == t:
+            continue
+        expected = _reference_least_cost(arcs, s, t)
+        result = TGraph.ShortestPath(g, s, t, edgeCosts=costs, vertexCostFunc=lambda v: vertex_cost(v["index"]),
+                                     returnCost=True, silent=True)
+        if expected is None:
+            assert result is None
+        else:
+            assert result[1] == pytest.approx(expected)
+
+
+def test_numpy_and_list_edge_costs_give_the_same_routes():
+    np = pytest.importorskip("numpy")
+    g = _random_graph(11)
+    costs = _random_costs(1100, len(g._edges))
+    for s, t in [(0, 9), (4, 21), (13, 2)]:
+        assert TGraph.ShortestPath(g, s, t, edgeCosts=costs, returnCost=True, silent=True) == \
+            TGraph.ShortestPath(g, s, t, edgeCosts=np.asarray(costs), returnCost=True, silent=True)
+        assert TGraph.KShortestPaths(g, s, t, k=4, edgeCosts=costs, returnCost=True) == \
+            TGraph.KShortestPaths(g, s, t, k=4, edgeCosts=np.asarray(costs), returnCost=True)
+
+
+def test_scipy_route_returns_matching_vertex_and_edge_records():
+    g = _random_graph(12)
+    costs = _random_costs(1200, len(g._edges))
+    for s, t in [(0, 9), (4, 21), (13, 2)]:
+        result = TGraph.ShortestPath(g, s, t, edgeCosts=costs, returnVertices=True, returnEdges=True,
+                                     returnCost=True, silent=True)
+        if result is None:
+            continue
+        path, vertices, edges, cost = result
+        assert [v["index"] for v in vertices] == path
+        assert len(edges) == len(path) - 1
+        _check_path(g, (path, edges, cost), costs, s, t)
+
+
+def test_k_larger_than_the_number_of_paths_with_edge_costs():
+    g = TGraph.ByMeshData([[0, 0, 0], [1, 0, 0], [2, 0, 0], [1, 1, 0]], [[0, 1], [1, 2], [0, 3], [3, 2]])
+    result = TGraph.KShortestPaths(g, 0, 2, k=10, edgeCosts=[1.0, 1.0, 2.0, 2.0], returnCost=True)
+    assert [c for _, c in result] == [2.0, 4.0]
+
+
+def test_time_limit_with_edge_costs_returns_a_sorted_prefix():
+    g, m = _lattice()
+    info = TGraph.KShortestPaths(g, 0, 80, k=20, edgeCosts=[1.0] * m, timeLimit=0, returnInfo=True)
+    assert info["timedOut"] and info["paths"] == []
+    info = TGraph.KShortestPaths(g, 0, 80, k=5, edgeCosts=[1.0] * m, timeLimit=60, returnInfo=True, returnCost=True)
+    costs = [c for _, c in info["paths"]]
+    assert info["completed"] and costs == sorted(costs) and len(costs) == 5
+
+
+# ---------------------------------------------------------------------------
+# Callbacks, filters and options on the cached structure
+# ---------------------------------------------------------------------------
+
+def test_callbacks_run_only_for_edges_the_search_reaches():
+    n = 300
+    g = TGraph.ByMeshData([[float(i), 0, 0] for i in range(n)], [[i, i + 1] for i in range(n - 1)])
+    calls = []
+
+    def counting_filter(edge):
+        calls.append(edge["index"])
+        return True
+
+    assert TGraph.ShortestPath(g, 0, 3, edgeFilter=counting_filter) == [0, 1, 2, 3]
+    assert len(calls) < 10  # not all 299 edges
+
+
+def test_negative_cost_met_by_the_search_is_reported():
+    g = TGraph.ByMeshData([[0, 0, 0], [1, 0, 0], [2, 0, 0]], [[0, 1], [1, 2]])
+    assert TGraph.ShortestPath(g, 0, 2, edgeCostFunc=lambda e: -1.0 if e["index"] == 1 else 1.0, silent=True) is None
+    assert TGraph.ShortestPath(g, 0, 2, vertexCostFunc=lambda v: -1.0 if v["index"] == 1 else 0.0, silent=True) is None
+
+
+def test_vertex_filter_still_applies():
+    g = TGraph.ByMeshData([[0, 0, 0], [1, 1, 0], [1, -1, 0], [2, 0, 0]], [[0, 1], [1, 3], [0, 2], [2, 3]])
+    assert TGraph.ShortestPath(g, 0, 3, vertexFilter=lambda v: v["index"] != 1) == [0, 2, 3]
+    assert TGraph.ShortestPath(g, 0, 3, vertexFilter=lambda v: v["index"] != 2) == [0, 1, 3]
+
+
+def test_turn_costs_still_apply():
+    # 3 x 3 grid, 4-connected: every corner-to-corner route is 4 long and the
+    # cheapest has one right-angle turn (spread 0.5).
+    points = [[float(i), float(j), 0.0] for i in range(3) for j in range(3)]
+    edges = [[i * 3 + j, i * 3 + j + 1] for i in range(3) for j in range(2)] + \
+            [[i * 3 + j, (i + 1) * 3 + j] for i in range(2) for j in range(3)]
+    g = TGraph.ByMeshData(points, edges)
+    path, cost = TGraph.ShortestPath(g, 0, 8, turnWeight=2.0, returnCost=True)
+    assert cost == pytest.approx(4.0 + 2.0 * 0.5)
+    assert len(path) == 5
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_a_star_matches_dijkstra_on_the_cached_structure(seed):
+    g = _random_graph(seed)
+    rng = random.Random(seed + 1300)
+    for _ in range(10):
+        s, t = rng.randrange(30), rng.randrange(30)
+        plain = TGraph.ShortestPath(g, s, t, returnCost=True, silent=True)
+        guided = TGraph.ShortestPath(g, s, t, useAStar=True, returnCost=True, silent=True)
+        assert (plain is None) == (guided is None)
+        if plain is not None:
+            assert guided[1] == pytest.approx(plain[1])
+
+
+def test_repeated_calls_return_the_same_result():
+    g = _random_graph(14)
+    costs = _random_costs(1400, len(g._edges))
+    first = [TGraph.KShortestPaths(g, 0, t, k=4, edgeCosts=costs, returnCost=True) for t in range(1, 10)]
+    again = [TGraph.KShortestPaths(g, 0, t, k=4, edgeCosts=costs, returnCost=True) for t in range(1, 10)]
+    assert first == again
+    assert [TGraph.ShortestPath(g, 0, t) for t in range(1, 10)] == [TGraph.ShortestPath(g, 0, t) for t in range(1, 10)]
+
+
+def test_removed_vertex_is_not_routed_through():
+    g = TGraph.ByMeshData([[0, 0, 0], [1, 0, 0], [2, 0, 0], [1, 3, 0]], [[0, 1], [1, 2], [0, 3], [3, 2]])
+    assert TGraph.ShortestPath(g, 0, 2) == [0, 1, 2]
+    g.RemoveVertex(1, silent=True)
+    assert TGraph.ShortestPath(g, 0, 2) == [0, 3, 2]
+    assert TGraph.KShortestPaths(g, 0, 2, k=3) == [[0, 3, 2]]
+    assert TGraph.ShortestPath(g, 0, 1, snapEndpoints=False, silent=True) is None
+
+
+def test_a_graph_loaded_from_tpy_routes_like_the_original(tmp_path):
+    g = TGraph.ByMeshData([[0, 0, 0], [1, 1, 0], [1, -2, 0], [2, 0, 0]], [[0, 1], [1, 3], [0, 2], [2, 3]])
+    assert TGraph.ShortestPath(g, 0, 3) == [0, 1, 3]
+    path = tmp_path / "route.tpy"
+    if not TGraph.Save(g, str(path), silent=True):
+        pytest.skip("TPY saving is not available here")
+    loaded = TGraph.Load(str(path), silent=True)
+    assert TGraph.ShortestPath(loaded, 0, 3) == [0, 1, 3]
+    assert TGraph.KShortestPaths(loaded, 0, 3, k=2, returnCost=True) == \
+        TGraph.KShortestPaths(g, 0, 3, k=2, returnCost=True)
