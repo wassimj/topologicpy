@@ -40484,6 +40484,7 @@ class TGraph:
 
         Vertex cost is charged on arrival; the source has no entry charge.
         Self-loops are excluded from simple paths. Parallel edges retain IDs.
+        An infinite cost makes the edge impassable, as in ShortestPath.
         """
         if not isinstance(graph, TGraph):
             raise TypeError("graph must be a TGraph")
@@ -40491,12 +40492,17 @@ class TGraph:
             raise ValueError("mode must be 'out', 'in', or 'all'")
         def number(value):
             value = float(value)
-            if not math.isfinite(value) or value < 0:
-                raise ValueError("Path costs must be finite and non-negative")
+            if math.isnan(value) or value < 0:
+                raise ValueError("Path costs must be non-negative numbers")
             return value
         vertices = [i for i in TGraph.ActiveVertexIndices(graph)
                     if vertexFilter is None or vertexFilter(graph._vertices[i])]
         adjacency = {i: [] for i in vertices}
+        coordinates = {}
+        def point(i):
+            if i not in coordinates:
+                coordinates[i] = TGraph.Coordinates(graph, i, default=None)
+            return coordinates[i]
         for e in graph._edges:
             u, v = e.get("src"), e.get("dst")
             if not e.get("active", True) or u not in adjacency or v not in adjacency or u == v: continue
@@ -40504,7 +40510,7 @@ class TGraph:
             if edgeCostFunc is not None:
                 base = number(edgeCostFunc(e))
             elif str(edgeKey).lower() == "length":
-                ca, cb = TGraph.Coordinates(graph, u, default=None), TGraph.Coordinates(graph, v, default=None)
+                ca, cb = point(u), point(v)
                 base = number(e.get("dictionary", {}).get("Length", e.get("dictionary", {}).get("length",
                     math.dist(ca, cb) if ca is not None and cb is not None else 1.0)))
             else:
@@ -40512,7 +40518,9 @@ class TGraph:
             def add(a, b):
                 rec = graph._vertices[b]
                 vc = vertexCostFunc(rec) if vertexCostFunc else rec.get("dictionary", {}).get(vertexKey, 0) if vertexKey else 0
-                adjacency[a].append((b, e["index"], base + number(vc)))
+                cost = base + number(vc)
+                if math.isfinite(cost):
+                    adjacency[a].append((b, e["index"], cost))
             directed = bool(e.get("directed", graph._directed))
             if not directed or mode == "all": add(u, v); add(v, u)
             elif mode == "out": add(u, v)
@@ -40521,8 +40529,15 @@ class TGraph:
         return adjacency
 
     @staticmethod
-    def _SearchDijkstra(adjacency, source, target=None, blockedVertices=None, blockedEdges=None, deadline=None):
-        """Return a path/cost or a full distance map, with optional exclusions."""
+    def _SearchDijkstra(adjacency, source, target=None, blockedVertices=None, blockedEdges=None, deadline=None,
+                        remaining=None, bound=None):
+        """Return a path/cost or a full distance map, with optional exclusions.
+
+        With bound, a vertex v is not entered when its cost plus remaining[v], a
+        consistent lower bound on its cost to target, exceeds bound. Vertices of
+        every path within bound are searched exactly as without it, so the same
+        path is returned; a target beyond bound returns None.
+        """
         import heapq
         import time
         blocked_v, blocked_e = set(blockedVertices or []), set(blockedEdges or [])
@@ -40541,6 +40556,7 @@ class TGraph:
                 if v in blocked_v or edge in blocked_e: continue
                 value = cost + weight
                 if value < distances.get(v, float("inf")):
+                    if bound is not None and value + remaining.get(v, float("inf")) > bound: continue
                     distances[v] = value; parents[v] = (u, edge); heapq.heappush(heap, (value, v))
         return None if target is not None else distances
 
@@ -40559,11 +40575,14 @@ class TGraph:
         ShortestPath's result convention. returnInfo returns paths, completed and
         timedOut. A time-limited result is a sorted prefix, never an unranked list.
         """
+        import bisect
         import heapq
         import time
         import itertools
         if isinstance(k, bool) or not isinstance(k, int) or k < 0: raise ValueError("k must be a non-negative integer")
         if timeLimit is not None and (not math.isfinite(timeLimit) or timeLimit < 0): raise ValueError("timeLimit must be finite and non-negative")
+        if edgeKey is None or str(edgeKey).strip().lower() in ("", "length", "distance", "metric"):
+            edgeKey = "Length"  # Geometric length, as documented for ShortestPath.
         adjacency = TGraph._SearchNetwork(graph, mode, edgeKey, vertexKey, edgeFilter, vertexFilter, edgeCostFunc, vertexCostFunc)
         source, target = TGraph._SearchVertex(graph, source), TGraph._SearchVertex(graph, target)
         deadline = None if timeLimit is None else time.perf_counter() + timeLimit
@@ -40573,20 +40592,40 @@ class TGraph:
             first = TGraph._SearchDijkstra(adjacency, source, target, deadline=deadline) if k and target is not None else None
             if first is not None:
                 paths.append(first); seen.add(tuple(first[1]))
+            # Only the k - len(paths) cheapest candidates can still be returned, so
+            # the cost of the last of them bounds every later spur search. Exact
+            # costs to the target (reverse search) make that bound prune the search
+            # without changing the path it finds; a candidate beyond the bound could
+            # never be popped and is not kept (its signature is, as before).
+            remaining = None; cheapest = []
+            if k > 1 and paths:
+                reverse = {i: [] for i in adjacency}
+                for u, row in adjacency.items():
+                    for v, e, w in row: reverse[v].append((u, e, w))
+                remaining = TGraph._SearchDijkstra(reverse, target, deadline=deadline)
             while len(paths) < k and paths:
                 nodes, edges, _ = paths[-1]; root_cost = 0.0
+                needed = k - len(paths)
                 for i in range(len(nodes)-1):
+                    limit = cheapest[needed-1] if len(cheapest) >= needed else None
+                    slack = None if limit is None else 1e-9 * max(1.0, abs(limit))
+                    if limit is not None and root_cost > limit + slack: break  # later roots cost more
                     blocked = {p[1][i] for p in paths if len(p[1]) > i and p[0][:i+1] == nodes[:i+1] and p[1][:i] == edges[:i]}
-                    spur = TGraph._SearchDijkstra(adjacency, nodes[i], target, nodes[:i], blocked, deadline)
+                    spur = TGraph._SearchDijkstra(adjacency, nodes[i], target, nodes[:i], blocked, deadline, remaining,
+                                                  None if limit is None else limit - root_cost + slack)
                     if spur:
                         pnodes = nodes[:i] + spur[0]; pedges = edges[:i] + spur[1]
                         signature = tuple(pedges)
                         if signature not in seen:
                             seen.add(signature)
-                            heapq.heappush(candidates, (root_cost + spur[2], next(counter), pnodes, pedges))
+                            cost = root_cost + spur[2]
+                            if limit is None or cost <= limit:
+                                heapq.heappush(candidates, (cost, next(counter), pnodes, pedges))
+                                bisect.insort(cheapest, cost); del cheapest[needed:]
                     root_cost += weights[(nodes[i], nodes[i+1], edges[i])]
                 if not candidates: break
                 cost, _, nodes, edges = heapq.heappop(candidates); paths.append((nodes, edges, cost))
+                if cheapest: cheapest.pop(0)
         except TimeoutError:
             timed_out = True
         output = []
