@@ -1,4 +1,5 @@
 from __future__ import annotations
+from collections import OrderedDict
 
 try:
     from OCC.Core.gp import gp_Pnt
@@ -199,6 +200,43 @@ def make_occ_shell(faces: list, tolerance=0.0001):
         return None
 
 
+# Solids already found valid, by the hash of their TShape. Wrapping the cells of
+# a CellComplex checked every cell again on every call (Topology.Cells read 20
+# times on 125 cells spent 92% of its time there). Only valid results are kept,
+# matched with IsEqual (same TShape, location and orientation); the cache holds
+# at most _VALID_SOLIDS_MAX solids, oldest out first.
+_VALID_SOLIDS = OrderedDict()
+_VALID_SOLIDS_MAX = 2048
+
+
+def _known_valid_solid(shape):
+    try:
+        key = hash(shape.TShape())
+    except Exception:
+        return None, False
+    bucket = _VALID_SOLIDS.get(key)
+    if bucket:
+        for known in bucket:
+            if known.IsEqual(shape):
+                _VALID_SOLIDS.move_to_end(key)
+                return key, True
+    return key, False
+
+
+def _remember_valid_solid(key, shape):
+    if key is None:
+        return
+    _VALID_SOLIDS.setdefault(key, []).append(shape)
+    _VALID_SOLIDS.move_to_end(key)
+    while len(_VALID_SOLIDS) > _VALID_SOLIDS_MAX:
+        _VALID_SOLIDS.popitem(last=False)
+
+
+def clear_valid_solid_cache():
+    """Forget the solids known to be valid."""
+    _VALID_SOLIDS.clear()
+
+
 def is_valid_occ_solid(shape):
     """Validate native type, every boundary shell and the entire solid."""
     try:
@@ -207,8 +245,14 @@ def is_valid_occ_solid(shape):
         from OCC.Core.BRepCheck import BRepCheck_Analyzer
         if shape is None or shape.IsNull() or shape.ShapeType() != TopAbs_SOLID:
             return False
+        key, known = _known_valid_solid(shape)
+        if known:
+            return True
         shells = _native_subshapes(shape, TopAbs_SHELL)
-        return bool(shells) and all(BRep_Tool.IsClosed(s) for s in shells) and bool(BRepCheck_Analyzer(shape).IsValid())
+        valid = bool(shells) and all(BRep_Tool.IsClosed(s) for s in shells) and bool(BRepCheck_Analyzer(shape).IsValid())
+        if valid:
+            _remember_valid_solid(key, shape)
+        return valid
     except Exception:
         return False
 

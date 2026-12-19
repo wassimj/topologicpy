@@ -2110,10 +2110,19 @@ class Topology:
     # Inert constructor slot for internal wrapper compatibility. Apertures()
     # derives its result from contents; no aperture registry is maintained.
     apertures: list = field(default_factory=list)
-    _uuid: str = field(default_factory=_new_uuid)
+    # The identifier is made the first time it is read (see the _uuid property
+    # after the class): most wrappers are short-lived and never need one, and
+    # uuid4 was a large share of the cost of creating a wrapper.
+    _uuid: Optional[str] = None
 
     def __hash__(self) -> int:
         return hash(self._uuid)
+
+    def __getstate__(self):
+        # Fix the identifier before the state is copied or pickled, so a copy
+        # shares it, as it did when every wrapper got one on creation.
+        self._uuid
+        return self.__dict__
 
     @staticmethod
     def MaximalWires(topology, key=None, predicate=None, transferDictionaries=False, returnProvenance=False, angularTolerance=0.1, tolerance=0.0001, silent=False):
@@ -12279,3 +12288,19 @@ m       key : str or list or tuple , optional
 # module; without this alias the whole pythonocc_backend package fails to
 # import (ImportError: cannot import name 'TopologyUtility').
 TopologyUtility = Topology
+
+
+def _topology_uuid_get(self):
+    value = self.__dict__.get("_uuid_value")
+    if value is None:
+        value = self.__dict__["_uuid_value"] = _new_uuid()
+    return value
+
+
+def _topology_uuid_set(self, value):
+    self.__dict__["_uuid_value"] = value
+
+
+# Replaces the dataclass default: passing or setting _uuid still works, and an
+# unset identifier is created on first read.
+Topology._uuid = property(_topology_uuid_get, _topology_uuid_set)
