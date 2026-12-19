@@ -2759,6 +2759,36 @@ class Shell():
             second = douglas_peucker(points[max_index:], local_tolerance)
             return first[:-1] + second
 
+        def ordered_points(wire):
+            # Topology.Vertices does not return the vertices of a Wire in traversal order.
+            # Douglas-Peucker needs the path order, otherwise it drops real corners.
+            ordered_edges = Wire._OrderedEdges(wire, tolerance=tolerance, silent=True)
+            if not ordered_edges:
+                return None, False
+            points = [Edge.StartVertex(ordered_edges[0], silent=True)] + [Edge.EndVertex(e, silent=True) for e in ordered_edges]
+            closed = Vertex.IsCoincident(points[0], points[-1], tolerance=tolerance, silent=True)
+            return points, closed
+
+        def simplify_wire(wire):
+            points, closed = ordered_points(wire)
+            if points is None:
+                return wire
+            if not closed:
+                points = douglas_peucker(points, local_tolerance=tolerance)
+                return Wire.ByVertices(points, close=False, tolerance=tolerance, silent=True) if len(points) >= 2 else None
+            # A closed loop has no fixed end points: split it at the vertex farthest from its start.
+            points = points[:-1]
+            if len(points) < 3:
+                return wire
+            distances = [Vertex.Distance(points[0], p) for p in points]
+            split_index = distances.index(max(distances))
+            first = douglas_peucker(points[:split_index+1], tolerance)
+            second = douglas_peucker(points[split_index:] + [points[0]], tolerance)
+            points = first[:-1] + second[:-1]
+            if len(points) < 3:
+                return wire
+            return Wire.ByVertices(points, close=True, tolerance=tolerance, silent=True)
+
         if not Topology.IsInstance(shell, "Shell"):
             if not silent:
                 print("Shell.Simplify - Error: The input shell parameter is not a valid Shell. Returning None.")
@@ -2780,6 +2810,15 @@ class Shell():
             normal = [x/mag for x in normal]
         except Exception:
             return None
+        # The fitted normal's sign is arbitrary (numpy eigh). Point it the same way as the
+        # shell's faces, or Flatten/Unflatten mirrors the shell and flips its faces.
+        face_normal_sum = [0.0, 0.0, 0.0]
+        for face in Topology.Faces(shell, silent=True) or []:
+            face_normal = Face.Normal(face, mantissa=mantissa, silent=True)
+            if isinstance(face_normal, (list, tuple)) and len(face_normal) == 3:
+                face_normal_sum = [a + float(b) for a, b in zip(face_normal_sum, face_normal)]
+        if sum(n * f for n, f in zip(normal, face_normal_sum)) < 0:
+            normal = [-x for x in normal]
         origin = Topology.Centroid(shell)
         flat_shell = Topology.Flatten(shell, origin=origin, direction=normal)
         if not Topology.IsInstance(flat_shell, "Shell"):
@@ -2829,11 +2868,9 @@ class Shell():
         separators = Helper.Flatten(separators)
         simplified = []
         for wire_item in wires:
-            points = douglas_peucker(wire_item, local_tolerance=tolerance)
-            if len(points) >= 2:
-                temp_wire = Wire.ByVertices(points, close=False, tolerance=tolerance, silent=True)
-                if Topology.IsInstance(temp_wire, "Wire"):
-                    simplified.append(temp_wire)
+            temp_wire = simplify_wire(wire_item)
+            if Topology.IsInstance(temp_wire, "Wire"):
+                simplified.append(temp_wire)
 
         final_edges = (Topology.Edges(Cluster.ByTopologies(simplified)) or []) + separators if simplified else separators
         if not final_edges:
@@ -2852,10 +2889,16 @@ class Shell():
                 return shell
             selector = Face.VertexByParameters(br, 0.1, 0.1)
             result = Topology.Slice(br, cluster, tolerance=tolerance)
+            original_faces = Topology.Faces(flat_shell) or []
             final_faces = []
             for face in Topology.Faces(result) or []:
-                if not Vertex.IsInternal(selector, face, tolerance=0.01):
-                    final_faces.append(face)
+                if Vertex.IsInternal(selector, face, tolerance=0.01):
+                    continue
+                # Regions enclosed by the shell but not covered by it (holes) are not part of the result.
+                iv = Face.InternalVertex(face, tolerance=tolerance, silent=True)
+                if Topology.IsInstance(iv, "Vertex") and not any(Vertex.IsInternal(iv, f, tolerance=tolerance) for f in original_faces):
+                    continue
+                final_faces.append(face)
             final_result = Shell.ByFaces(final_faces, tolerance=tolerance, silent=True)
 
         if not Topology.IsInstance(final_result, "Shell"):

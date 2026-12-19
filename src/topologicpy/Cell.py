@@ -413,10 +413,13 @@ class Cell():
         if len(source_faces) != len(faces):
             return _fail("Cell.ByFaces - Error: One or more input Faces are invalid. Returning None.")
 
-        if len(source_faces) < 3:
+        # A closed curved shell can have fewer than three faces (an exact
+        # sphere or torus has one, an exact cone has two). Whether the faces
+        # enclose a volume is decided by the backend below.
+        if len(source_faces) < 1:
             return _fail(
                 "Cell.ByFaces - Error: The input faces parameter does not contain "
-                "at least three valid Faces. Returning None."
+                "any valid Faces. Returning None."
             )
 
         try:
@@ -2574,30 +2577,43 @@ class Cell():
             print("Cell.ContainmentStatus - Error: The input vertex parameter is not a valid topologic vertex. Returning None.")
             return None
         
-        # Core.CellUtility.Contains does not seem to respect the input tolerance. Thus we need to send eight additional vertices
-        # to check if any are contained and take the average result.
-        
-        test_vertices = [vertex]
-        if tolerance > 0:
-            test_cell = Cell.Prism(origin=vertex, width=tolerance*2, length=tolerance*2, height=tolerance*2, tolerance=tolerance)
-            test_vertices.extend(Topology.Vertices(test_cell))
         try:
-            av_results = []
-            for v in test_vertices:
-                
-                result  = Core.CellUtility.Contains(cell, v, tolerance)
-                if result == 0:
-                    status = 0
-                elif result == 1:
-                    status = 1
-                else:
-                    status = 2
-                av_results.append(status)
-            return min(av_results)
-            
+            result = Core.CellUtility.Contains(cell, vertex, tolerance)
         except:
             print("Cell.ContainmentStatus - Error: Could not determine containment status. Returning None.")
             return None
+        if result == 0:
+            status = 0
+        elif result == 1:
+            return 1
+        else:
+            status = 2
+
+        # Core.CellUtility.Contains does not fully respect the input tolerance. A vertex whose
+        # distance to the boundary of the cell is within the tolerance is on the boundary,
+        # whichever side of the boundary it lies on.
+        if tolerance > 0:
+            if Cell._BoundaryDistance(cell, vertex, tolerance=tolerance) <= tolerance:
+                return 1
+        return status
+
+    @staticmethod
+    def _BoundaryDistance(cell, vertex, tolerance: float = 0.0001) -> float:
+        """
+        Returns the shortest distance between the input vertex and the faces of the input cell, or infinity if it cannot be computed.
+        """
+        from topologicpy.Topology import Topology
+        from topologicpy.Cluster import Cluster
+
+        try:
+            faces = Topology.Faces(cell)
+            boundary = Cluster.ByTopologies(faces, silent=True)
+            distance = Topology.ShortestDistance(vertex, boundary, mantissa=12, tolerance=tolerance, silent=True)
+        except Exception:
+            distance = None
+        if distance is None:
+            return float("inf")
+        return distance
     
     @staticmethod
     def CrossShape(origin=None,
@@ -3618,6 +3634,12 @@ class Cell():
             return None
         
         shells = Topology.Shells(cell)
+        if not isinstance(shells, list) or len(shells) == 0:
+            if not silent:
+                print("Cell.ExternalBoundary - Error: The input cell parameter does not have any shells. Returning None.")
+            return None
+        if len(shells) == 1:
+            return shells[0]
         closed_shells = []
         temp_cells = []
         for shell in shells:
@@ -3628,6 +3650,10 @@ class Cell():
                     temp_cells.append(temp_cell)
             except:
                 pass
+        if len(closed_shells) == 0:
+            if not silent:
+                print("Cell.ExternalBoundary - Error: Could not identify a closed shell in the input cell. Returning None.")
+            return None
         volumes = [Cell.Volume(c) for c in temp_cells]
         closed_shells = Helper.Sort(closed_shells, volumes, silent=silent)
         return closed_shells[-1]

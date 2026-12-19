@@ -240,19 +240,31 @@ class CellComplex(Topology):
 
     @staticmethod
     def _cells_share_faces(shape):
-        """Require each solid in a multi-cell result to share a native face.
+        """Require the solids of a multi-cell result to be face-connected.
 
-        Indexed OCCT shape identity ignores orientation, so opposite uses of
-        an interface face match. Repeated face uses within one solid do not
-        count as adjacency. No Cell/Face wrappers or pairwise scans are needed.
-        Single-cell complexes retain their existing supported semantics.
+        Every solid must be reachable from every other solid through a chain
+        of shared native faces, so separate groups of touching cells are
+        rejected just like a single isolated cell. Indexed OCCT shape identity
+        ignores orientation, so opposite uses of an interface face match.
+        Repeated face uses within one solid do not count as adjacency. No
+        Cell/Face wrappers or pairwise scans are needed. Single-cell complexes
+        retain their existing supported semantics.
         """
         from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 
         solids = TopTools_IndexedMapOfShape()
         faces = TopTools_IndexedMapOfShape()
         owners = {}
-        adjacent = set()
+        parents = {}
+
+        def find(solid_id):
+            root = solid_id
+            while parents[root] != root:
+                root = parents[root]
+            while parents[solid_id] != root:
+                parents[solid_id], solid_id = root, parents[solid_id]
+            return root
+
         explorer = TopExp_Explorer(shape, TopAbs_SOLID)
         while explorer.More():
             solid = explorer.Current()
@@ -260,16 +272,18 @@ class CellComplex(Topology):
             if solids.Contains(solid):
                 continue
             solid_id = solids.Add(solid)
+            parents[solid_id] = solid_id
             face_explorer = TopExp_Explorer(solid, TopAbs_FACE)
             while face_explorer.More():
                 face_id = faces.Add(face_explorer.Current())
                 face_explorer.Next()
                 owner = owners.setdefault(face_id, solid_id)
                 if owner != solid_id:
-                    adjacent.add(owner)
-                    adjacent.add(solid_id)
+                    parents[find(owner)] = find(solid_id)
         count = solids.Extent()
-        return count == 1 or (count > 1 and len(adjacent) == count)
+        if count == 1:
+            return True
+        return count > 1 and len({find(solid_id) for solid_id in parents}) == 1
 
     @staticmethod
     def _build_from_shapes(shapes, tolerance=0.0001):
@@ -338,7 +352,7 @@ class CellComplex(Topology):
         Existing Solids are assembled with BOPAlgo_CellsBuilder first so split
         parts and shared interface Faces are preserved. MakerVolume remains a
         fallback for cases CellsBuilder cannot assemble. In multi-cell results,
-        every cell must share at least one face with another cell.
+        the cells must form a single group connected through shared faces.
         """
         from .occ_utils import is_valid_occ_solid, _positive_tolerance
         cells = list(cells or [])

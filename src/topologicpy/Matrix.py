@@ -577,8 +577,9 @@ class Matrix:
     @staticmethod
     def Multiply(matA, matB):
         """
-        Multiplies two matrices (matA and matB). The first matrix (matA) is applied first in the transformation,
-        followed by the second matrix (matB).
+        Multiplies two matrices (matA and matB) and returns the matrix product matA x matB.
+        When the result is used as a transformation matrix acting on column vectors (as in Topology.Transform),
+        the second matrix (matB) is applied first, followed by the first matrix (matA).
 
         Parameters
         ----------

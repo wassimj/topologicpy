@@ -303,13 +303,13 @@ class Vector(list):
             if not silent:
                 print("Vector.Dot - Error: The input vectorB parameter is not a valid vector. Returning None.")
             return None
-        if Vector._magnitude_raw(a) <= tolerance:
+        if Vector._magnitude_raw(a) == 0.0:
             if not silent:
-                print("Vector.Dot - Error: The magnitude of the input vectorA parameter is less than the input tolerance parameter. Returning None.")
+                print("Vector.Dot - Error: The input vectorA parameter is a zero vector. Returning None.")
             return None
-        if Vector._magnitude_raw(b) <= tolerance:
+        if Vector._magnitude_raw(b) == 0.0:
             if not silent:
-                print("Vector.Dot - Error: The magnitude of the input vectorB parameter is less than the input tolerance parameter. Returning None.")
+                print("Vector.Dot - Error: The input vectorB parameter is a zero vector. Returning None.")
             return None
         return Vector._round(Vector._dot_raw(a, b), mantissa)
 
@@ -325,16 +325,16 @@ class Vector(list):
             if not silent:
                 print("Vector.Cross - Error: The input vectorB parameter is not a valid vector. Returning None.")
             return None
-        if Vector._magnitude_raw(a) <= tolerance:
+        if Vector._magnitude_raw(a) == 0.0:
             if not silent:
-                print("Vector.Cross - Error: The magnitude of the input vectorA parameter is less than the input tolerance parameter. Returning None.")
+                print("Vector.Cross - Error: The input vectorA parameter is a zero vector. Returning None.")
             return None
-        if Vector._magnitude_raw(b) <= tolerance:
+        if Vector._magnitude_raw(b) == 0.0:
             if not silent:
-                print("Vector.Cross - Error: The magnitude of the input vectorB parameter is less than the input tolerance parameter. Returning None.")
+                print("Vector.Cross - Error: The input vectorB parameter is a zero vector. Returning None.")
             return None
         result = Vector._cross_raw(a, b)
-        if Vector._magnitude_raw(result) <= tolerance:
+        if Vector._magnitude_raw(result) <= tolerance * Vector._magnitude_raw(a) * Vector._magnitude_raw(b):
             return [0, 0, 0]
         return Vector._round_vector(result, mantissa)
 

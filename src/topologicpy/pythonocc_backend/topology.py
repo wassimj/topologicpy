@@ -6833,7 +6833,7 @@ m       key : str or list or tuple , optional
                     shape=getattr(result, "shape", None),
                     cells=[],
                     dictionary=Topology.GetDictionary(original),
-                    contents=list(getattr(original, "contents", []) or []),
+                    contents=list(getattr(result, "contents", []) or []),
                     contexts=list(getattr(original, "contexts", []) or []),
                     apertures=list(getattr(original, "apertures", []) or []),
                 )
@@ -6842,6 +6842,53 @@ m       key : str or list or tuple , optional
             pass
 
         return result
+
+    @staticmethod
+    def _transfer_contents_by_modifier(
+        source_shape: Any,
+        result_shape: Any,
+        modifier: Any,
+        apply_one,
+        subtopologies: bool = True,
+    ) -> None:
+        """Attach transformed contents to the exact images of their hosts.
+
+        Contents of the root shape and, if requested, of its native
+        subtopologies are passed through ``apply_one`` (the same operation
+        applied to the host) and added to the counterpart reported by the
+        modifier's ``ModifiedShape``. This must run before the result shape is
+        wrapped so that the wrapper reads the transferred contents.
+        """
+        if _is_null_shape(source_shape) or _is_null_shape(result_shape) or modifier is None:
+            return
+        manager = AttributeManager.GetInstance()
+        pairs = [(source_shape, result_shape)]
+        if subtopologies:
+            for shape_type in (TopAbs_VERTEX, TopAbs_EDGE, TopAbs_WIRE, TopAbs_FACE,
+                               TopAbs_SHELL, TopAbs_SOLID, TopAbs_COMPSOLID):
+                for source_subshape in _iter_occ_subshapes_unique(source_shape, shape_type):
+                    if source_subshape.IsSame(source_shape) or not manager.HasContents(source_subshape):
+                        continue
+                    try:
+                        pairs.append((source_subshape, modifier.ModifiedShape(source_subshape)))
+                    except Exception:
+                        continue
+        for source_host, target_host in pairs:
+            if _is_null_shape(target_host) or not manager.HasContents(source_host):
+                continue
+            contents = manager.GetContents(source_host)
+            if not contents:
+                continue
+            host = Topology.ByOcctShape(target_host)
+            if host is None:
+                continue
+            for content in contents:
+                try:
+                    transformed = apply_one(content)
+                except Exception:
+                    transformed = None
+                if isinstance(transformed, Topology):
+                    host.AddContent(transformed)
 
     def _apply_gtrsf(
         self,
@@ -6882,6 +6929,10 @@ m       key : str or list or tuple , optional
                         else:
                             # Capture is independent of dictionary writes.
                             _capture_modifier_only(shape, new_shape, maker, "GTransform")
+                        Topology._transfer_contents_by_modifier(
+                            shape, new_shape, maker,
+                            lambda content: Topology._apply_gtrsf(content, gtrsf, True),
+                        )
                         result = Topology.ByOcctShape(new_shape)
                         if result is not None:
                             result = Topology._rewrap_preserving_wrapper(result, self)
@@ -7081,6 +7132,10 @@ m       key : str or list or tuple , optional
                         else:
                             # Capture is independent of dictionary writes.
                             _capture_modifier_only(shape, new_shape, maker, "Transform")
+                        Topology._transfer_contents_by_modifier(
+                            shape, new_shape, maker,
+                            lambda content: Topology._apply_rigid(content, trsf, True),
+                        )
                         result = Topology.ByOcctShape(new_shape)
                         if result is not None:
                             result = Topology._rewrap_preserving_wrapper(result, topology)
@@ -7370,6 +7425,11 @@ m       key : str or list or tuple , optional
         # Exact copy lineage, including subshapes without dictionaries.
         _capture_modifier_only(shape, copied_shape, copier, "Copy")
 
+        Topology._transfer_contents_by_modifier(
+            shape, copied_shape, copier,
+            lambda content: content.Copy(),
+            subtopologies=False,
+        )
 
         # ------------------------------------------------------------------
         # Wrap copied native topology.
@@ -7767,6 +7827,11 @@ m       key : str or list or tuple , optional
                     source_subshape,
                     copied_subshape
                 )
+
+        Topology._transfer_contents_by_modifier(
+            shape, copied_shape, copier,
+            lambda content: content.DeepCopy(),
+        )
 
         # ------------------------------------------------------------------
         # Wrap copied native topology.

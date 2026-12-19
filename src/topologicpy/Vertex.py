@@ -753,10 +753,10 @@ class Vertex():
         topology : Topology
             The input topology.
         includeCentroid : bool
-            If set to True, the centroid of the input topology will be considered in finding the nearest subTopology to the input vertex. Default is True.
+            If set to True, the centroid of the input topology will be considered in finding the nearest subTopology to the input vertex. The centroid is only considered if it lies on the input topology. Default is True.
         mantissa : int , optional
             The number of decimal places to round the result to. Default is 6.
-        
+
         Returns
         -------
         float
@@ -822,7 +822,18 @@ class Vertex():
             svp = (Vertex.X(sv, mantissa=mantissa), Vertex.Y(sv, mantissa=mantissa), Vertex.Z(sv, mantissa=mantissa))
             evp = (Vertex.X(ev, mantissa=mantissa), Vertex.Y(ev, mantissa=mantissa), Vertex.Z(ev, mantissa=mantissa))
             return distance_point_to_line(a,svp, evp)
-        
+
+        def distance_to_centroid(vertex, topology, distance):
+            # The centroid of a closed wire, a shell, a face with holes or a concave face or cell
+            # does not necessarily lie on the topology. Only use it if it does.
+            centroid = Topology.Centroid(topology)
+            if centroid is None:
+                return distance
+            d = distance_to_vertex(vertex, centroid)
+            if d < distance and Vertex.IsInternal(centroid, topology, silent=True):
+                return d
+            return distance
+
         def distance_to_face(vertex, face, includeCentroid):
             v_proj = Vertex.Project(vertex, face, mantissa=mantissa)
             if v_proj is None or not Vertex.IsInternal(v_proj, face):
@@ -831,7 +842,7 @@ class Vertex():
                 edges = Topology.Edges(face)
                 distances += [distance_to_edge(vertex, e) for e in edges]
                 if includeCentroid:
-                    distances.append(distance_to_vertex(vertex, Topology.Centroid(face)))
+                    return distance_to_centroid(vertex, face, min(distances))
                 return min(distances)
             dic = Face.PlaneEquation(face)
             if dic is None:
@@ -840,7 +851,7 @@ class Vertex():
                 edges = Topology.Edges(face)
                 distances += [distance_to_edge(vertex, e) for e in edges]
                 if includeCentroid:
-                    distances.append(distance_to_vertex(vertex, Topology.Centroid(face)))
+                    return distance_to_centroid(vertex, face, min(distances))
                 return min(distances)
             a = dic["a"]
             b = dic["b"]
@@ -863,18 +874,20 @@ class Vertex():
             distances = [distance_to_vertex(vertex, v) for v in vertices]
             edges = Topology.Edges(topology)
             distances += [distance_to_edge(vertex, e) for e in edges]
+            distance = min(distances)
             if includeCentroid:
-                distances.append(distance_to_vertex(vertex, Topology.Centroid(topology)))
-            return round(min(distances), mantissa)
+                distance = distance_to_centroid(vertex, topology, distance)
+            return round(distance, mantissa)
         elif Topology.IsInstance(topology, "Face"):
             vertices = Topology.Vertices(topology)
             distances = [distance_to_vertex(vertex, v) for v in vertices]
             edges = Topology.Edges(topology)
             distances += [distance_to_edge(vertex, e) for e in edges]
             distances.append(distance_to_face(vertex,topology, includeCentroid))
+            distance = min(distances)
             if includeCentroid:
-                distances.append(distance_to_vertex(vertex, Topology.Centroid(topology)))
-            return round(min(distances), mantissa)
+                distance = distance_to_centroid(vertex, topology, distance)
+            return round(distance, mantissa)
         elif Topology.IsInstance(topology, "Shell") or Topology.IsInstance(topology, "Cell") or Topology.IsInstance(topology, "CellComplex") or Topology.IsInstance(topology, "Cluster"):
             vertices = Topology.Vertices(topology)
             distances = [distance_to_vertex(vertex, v) for v in vertices]
@@ -882,9 +895,10 @@ class Vertex():
             distances += [distance_to_edge(vertex, e) for e in edges]
             faces = Topology.Faces(topology)
             distances += [distance_to_face(vertex, f, includeCentroid) for f in faces]
+            distance = min(distances)
             if includeCentroid:
-                distances.append(distance_to_vertex(vertex, Topology.Centroid(topology)))
-            return round(min(distances), mantissa)
+                distance = distance_to_centroid(vertex, topology, distance)
+            return round(distance, mantissa)
         else:
             print("Vertex.Distance - Error: Could not recognize the input topology. Returning None.")
             return None
@@ -3865,7 +3879,8 @@ class Vertex():
             The input topology.
         includeCentroid : bool
             If set to True, the centroid of the input topology will be considered in finding
-            the nearest subTopology to the input vertex. Default is True.
+            the nearest subTopology to the input vertex. The centroid is only considered if
+            it lies on the input topology. Default is True.
         mantissa : int , optional
             The number of decimal places to round the result to. Default is 6.
 
@@ -3925,6 +3940,17 @@ class Vertex():
             b = (Vertex.X(ev, mantissa=mantissa), Vertex.Y(ev, mantissa=mantissa), Vertex.Z(ev, mantissa=mantissa))
             return quad_point_to_segment(p, a, b)
 
+        def quad_to_centroid(v, topology, quad: float) -> float:
+            # The centroid is only used if it lies on the topology (e.g. not for a closed wire,
+            # a shell, a face with holes or a concave face or cell whose centroid is outside it).
+            centroid = Topology.Centroid(topology)
+            if centroid is None:
+                return quad
+            q = quad_to_vertex(v, centroid)
+            if q < quad and Vertex.IsInternal(centroid, topology, silent=True):
+                return q
+            return quad
+
         def quad_to_face(v, face, includeCentroid_flag: bool) -> float:
             # If projection is outside, fall back to vertices/edges/centroid of the *face*.
             v_proj = Vertex.Project(v, face, mantissa=mantissa)
@@ -3933,9 +3959,11 @@ class Vertex():
                 quads = [quad_to_vertex(v, vv) for vv in verts]
                 eds = Topology.Edges(face)
                 quads += [quad_to_edge(v, ee) for ee in eds]
+                if not quads:
+                    return 0.0
                 if includeCentroid_flag:
-                    quads.append(quad_to_vertex(v, Topology.Centroid(face)))
-                return min(quads) if quads else 0.0
+                    return quad_to_centroid(v, face, min(quads))
+                return min(quads)
 
             # Squared orthogonal distance to plane of the face.
             eq = Face.PlaneEquation(face)  # expects keys: a,b,c,d
@@ -3965,9 +3993,12 @@ class Vertex():
             quads = [quad_to_vertex(vertex, v) for v in verts]
             eds = Topology.Edges(topology)
             quads += [quad_to_edge(vertex, e) for e in eds]
+            if not quads:
+                return 0.0
+            quad = min(quads)
             if includeCentroid:
-                quads.append(quad_to_vertex(vertex, Topology.Centroid(topology)))
-            return round(min(quads), mantissa) if quads else 0.0
+                quad = quad_to_centroid(vertex, topology, quad)
+            return round(quad, mantissa)
 
         elif Topology.IsInstance(topology, "Face"):
             verts = Topology.Vertices(topology)
@@ -3975,9 +4006,12 @@ class Vertex():
             eds = Topology.Edges(topology)
             quads += [quad_to_edge(vertex, e) for e in eds]
             quads.append(quad_to_face(vertex, topology, includeCentroid))
+            if not quads:
+                return 0.0
+            quad = min(quads)
             if includeCentroid:
-                quads.append(quad_to_vertex(vertex, Topology.Centroid(topology)))
-            return round(min(quads), mantissa) if quads else 0.0
+                quad = quad_to_centroid(vertex, topology, quad)
+            return round(quad, mantissa)
 
         elif (Topology.IsInstance(topology, "Shell") or Topology.IsInstance(topology, "Cell") or
             Topology.IsInstance(topology, "CellComplex") or Topology.IsInstance(topology, "Cluster")):
@@ -3987,9 +4021,12 @@ class Vertex():
             quads += [quad_to_edge(vertex, e) for e in eds]
             faces = Topology.Faces(topology)
             quads += [quad_to_face(vertex, f, includeCentroid) for f in faces]
+            if not quads:
+                return 0.0
+            quad = min(quads)
             if includeCentroid:
-                quads.append(quad_to_vertex(vertex, Topology.Centroid(topology)))
-            return round(min(quads), mantissa) if quads else 0.0
+                quad = quad_to_centroid(vertex, topology, quad)
+            return round(quad, mantissa)
 
         else:
             print("Vertex.Quadrance - Error: Could not recognize the input topology. Returning None.")

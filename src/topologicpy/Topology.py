@@ -7328,6 +7328,7 @@ class Topology():
             The list of imported topologies. The list can contain 0, 1, or many topologies,
             but this method always returns a list.
         """
+        import math
         from collections import defaultdict, deque
 
         from topologicpy.Vertex import Vertex
@@ -7598,6 +7599,89 @@ class Topology():
                                 for top_level_uuid in owner_top_level_uuids:
                                     apertures_by_top_level[top_level_uuid][sub_topology_type].extend(apertures)
 
+        # Constructors such as Shell.ByFaces, Cell.ByShell and CellComplex.ByCells
+        # build new native sub-shapes, so dictionaries set on the input entities
+        # do not reach the sub-topologies of the result. Restore them by matching
+        # each sub-topology of a top-level topology to the JSON records it was
+        # exported from, using the type and the set of vertex coordinates.
+        try:
+            key_mantissa = max(0, int(round(-math.log10(tolerance))))
+        except Exception:
+            key_mantissa = 4
+        child_keys_by_type = {
+            "Edge": "vertices",
+            "Wire": "edges",
+            "Face": "wires",
+            "Shell": "faces",
+            "Cell": "shells",
+            "CellComplex": "cells",
+        }
+        bookkeeping_keys = {"uuid", "toplevel"}
+
+        def _child_uuids(record):
+            child_key = child_keys_by_type.get(record.get("type", None), None)
+            if child_key is None:
+                return []
+            return record.get(child_key, []) or []
+
+        def _coordinates_key(coordinates):
+            return tuple(round(float(c), key_mantissa) for c in coordinates)
+
+        def _record_vertex_key(uuid, memo):
+            if uuid in memo:
+                return memo[uuid]
+            memo[uuid] = frozenset()
+            record = records_by_uuid.get(uuid, None)
+            if record is not None:
+                if record.get("type", None) == "Vertex":
+                    memo[uuid] = frozenset([_coordinates_key(record.get("coordinates", []))])
+                else:
+                    keys = set()
+                    for child_uuid in _child_uuids(record):
+                        keys |= _record_vertex_key(child_uuid, memo)
+                    memo[uuid] = frozenset(keys)
+            return memo[uuid]
+
+        def _topology_vertex_key(topology):
+            if Topology.IsInstance(topology, "Vertex"):
+                return frozenset([_coordinates_key(Vertex.Coordinates(topology))])
+            return frozenset(_coordinates_key(Vertex.Coordinates(v)) for v in (Topology.Vertices(topology, silent=True) or []))
+
+        def _restore_subtopology_dictionaries(top_level_uuid, topology):
+            top_level_record = records_by_uuid.get(top_level_uuid, None)
+            if top_level_record is None:
+                return
+            memo = {}
+            raw_dictionaries = {}
+            visited = set()
+            stack = list(_child_uuids(top_level_record))
+            while stack:
+                child_uuid = stack.pop()
+                if child_uuid in visited:
+                    continue
+                visited.add(child_uuid)
+                record = records_by_uuid.get(child_uuid, None)
+                if record is None:
+                    continue
+                stack.extend(_child_uuids(record))
+                raw_dictionary = record.get("dictionary", {}) or {}
+                if not isinstance(raw_dictionary, dict) or set(raw_dictionary.keys()) <= bookkeeping_keys:
+                    continue
+                key = (record.get("type", None), _record_vertex_key(child_uuid, memo))
+                raw_dictionaries.setdefault(key, raw_dictionary)
+            if not raw_dictionaries:
+                return
+            for entity_type in {key[0] for key in raw_dictionaries}:
+                sub_topologies = Topology.SubTopologies(topology, subTopologyType=entity_type.lower(), silent=True) or []
+                for sub_topology in sub_topologies:
+                    try:
+                        key = (entity_type, _topology_vertex_key(sub_topology))
+                    except Exception:
+                        continue
+                    raw_dictionary = raw_dictionaries.get(key, None)
+                    if raw_dictionary is not None:
+                        _set_dictionary(sub_topology, raw_dictionary)
+
         # Apply apertures once, and only to the top-level topology that owns them.
         top_level_topologies_by_uuid = {}
 
@@ -7637,6 +7721,7 @@ class Topology():
                         tolerance=0.001
                     )
 
+            _restore_subtopology_dictionaries(uuid, topology)
             top_level_topologies_by_uuid[uuid] = topology
 
         # Group directly from the raw JSON dictionary instead of traversing Topologic
@@ -20082,7 +20167,7 @@ class Topology():
         )
 
     @staticmethod
-    def SetDictionary(topology, dictionary, silent: biool = False):
+    def SetDictionary(topology, dictionary, silent: bool = False):
         """
         Sets the input topology's dictionary to the input dictionary.
 
@@ -24667,11 +24752,21 @@ class Topology():
                 ]
                 for i in range(4)
             ]
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             if not silent:
                 print(
                     "Topology.Transform - Error: The input matrix contains "
                     "non-numeric values. Returning None."
+                )
+            return None
+
+        # NaN compares False with everything, so the checks below would let it
+        # through. A matrix with NaN or infinity cannot be applied.
+        if not all(math.isfinite(value) for row in m for value in row):
+            if not silent:
+                print(
+                    "Topology.Transform - Error: The input matrix contains "
+                    "NaN or infinite values. Returning None."
                 )
             return None
 
@@ -25846,6 +25941,19 @@ class Topology():
 
         from topologicpy.Dictionary import Dictionary
 
+        def without_negative_zero(value):
+            # -0.0 == 0.0, but str() and json.dumps() write "-0.0". Normalise it so that
+            # equal content always gives the same UUID. Adding 0.0 keeps the value's type.
+            if isinstance(value, float):
+                return value + 0.0
+            if isinstance(value, list):
+                return [without_negative_zero(v) for v in value]
+            if isinstance(value, tuple):
+                return tuple(without_negative_zero(v) for v in value)
+            if isinstance(value, dict):
+                return {k: without_negative_zero(v) for k, v in value.items()}
+            return value
+
         is_tgraph = False
         try:
             from topologicpy.TGraph import TGraph
@@ -25931,7 +26039,7 @@ class Topology():
                 "edges": sorted(edges, key=lambda item: item.get("index", 0)),
             }
 
-            final_str = json.dumps(final_data, sort_keys=True, default=str)
+            final_str = json.dumps(without_negative_zero(final_data), sort_keys=True, default=str)
             return str(uuid.uuid5(namespace_uuid, final_str))
 
 
@@ -25946,16 +26054,17 @@ class Topology():
 
         subTopologies = cellComplexes + cells + shells + faces + wires + edges + vertices + apertures
 
-        dictionaries = [Dictionary.PythonDictionary(Topology.Dictionary(topology))]
+        dictionaries = [Dictionary.PythonDictionary(Topology.Dictionary(topology), silent=True)]
         dictionaries.extend(
-            Dictionary.PythonDictionary(Topology.Dictionary(subTopology))
+            Dictionary.PythonDictionary(Topology.Dictionary(subTopology), silent=True)
             for subTopology in subTopologies
         )
 
         top_geom = Topology.Geometry(topology, mantissa=6)
+        dictionaries = without_negative_zero(dictionaries)
 
         final_str = (
-            str(top_geom.get("vertices", [])) +
+            str(without_negative_zero(top_geom.get("vertices", []))) +
             str(top_geom.get("edges", [])) +
             str(top_geom.get("faces", [])) +
             str(dictionaries)
