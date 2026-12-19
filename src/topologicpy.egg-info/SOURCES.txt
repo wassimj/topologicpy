@@ -13,13 +13,13 @@ src/topologicpy/Cell.py
 src/topologicpy/CellComplex.py
 src/topologicpy/Cluster.py
 src/topologicpy/Color.py
+src/topologicpy/ComputeBackend.py
 src/topologicpy/Context.py
 src/topologicpy/Core.py
 src/topologicpy/Daylight.py
 src/topologicpy/Dictionary.py
 src/topologicpy/Edge.py
 src/topologicpy/EnergyModel.py
-src/topologicpy/EnergyModel_01.py
 src/topologicpy/Face.py
 src/topologicpy/GA.py
 src/topologicpy/GQL.py
@@ -32,7 +32,11 @@ src/topologicpy/Honeybee.py
 src/topologicpy/IDS.py
 src/topologicpy/IFC.py
 src/topologicpy/IFC_01.py
-src/topologicpy/IFC_instrumented.py
+src/topologicpy/IFC_02.py
+src/topologicpy/IFC_03.py
+src/topologicpy/IFC_04.py
+src/topologicpy/IFC_05.py
+src/topologicpy/IFC_06.py
 src/topologicpy/KnowledgeGraph.py
 src/topologicpy/Kuzu.py
 src/topologicpy/LLM.py
@@ -42,7 +46,6 @@ src/topologicpy/Navigation.py
 src/topologicpy/Neo4j.py
 src/topologicpy/Ontology.py
 src/topologicpy/Plotly.py
-src/topologicpy/Plotly_01.py
 src/topologicpy/Polyskel.py
 src/topologicpy/Provenance.py
 src/topologicpy/PyG.py
@@ -53,9 +56,8 @@ src/topologicpy/Shell.py
 src/topologicpy/Speckle.py
 src/topologicpy/Sun.py
 src/topologicpy/TGraph.py
+src/topologicpy/TGraph_06.py
 src/topologicpy/Topology.py
-src/topologicpy/Topology_01.py
-src/topologicpy/Topology_02.py
 src/topologicpy/Vector.py
 src/topologicpy/Vertex.py
 src/topologicpy/Wire.py
@@ -154,6 +156,7 @@ tests/test_Cell.py
 tests/test_CellComplex.py
 tests/test_CellComplex_CurveSupport.py
 tests/test_CellComplex_regressions.py
+tests/test_CellConstructionDiagnostics.py
 tests/test_Cell_CurveSupport.py
 tests/test_Clearance.py
 tests/test_Cluster.py

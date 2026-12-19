@@ -1,0 +1,12 @@
+[package]
+name = "topologicpy-rust-native"
+version = "0.2.0"
+edition = "2021"
+license = "LGPL-3.0-or-later"
+
+[lib]
+name = "topologicpy_rust_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "=0.23.5", features = ["extension-module"] }

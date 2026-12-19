@@ -30,6 +30,7 @@ import csv
 import io
 import json
 import math
+from topologicpy.ComputeBackend import ComputeBackend
 
 
 class TGraph:
@@ -249,7 +250,7 @@ class TGraph:
             return result
 
         def _key(self, namespace, settings, **dependencies):
-            return (namespace, self._stamp(**dependencies), TGraph._AnalysisDigest(settings))
+            return (namespace, self._stamp(**dependencies), TGraph._AnalysisDigest((ComputeBackend.Get(), settings)))
 
         def _lookup(self, key):
             namespace = key[0]
@@ -960,6 +961,13 @@ class TGraph:
                 endpoints[index] = (u, v)
                 pair = (min(u,v), max(u,v))
                 pair_counts[pair] = pair_counts.get(pair, 0)+1
+            if ComputeBackend.Get() == "rust":
+                vertices = sorted(vertices)
+                pos = {v:i for i,v in enumerate(vertices)}
+                edges = [(pos[u],pos[v],index) for index,(u,v) in endpoints.items()]
+                bridges,cuts,blocks = ComputeBackend._Run("low_link",len(vertices),edges)
+                return {"bridges":bridges,"cuts":[vertices[i] for i in cuts],
+                        "blocks":[[vertices[i] for i in block] for block in blocks]}
             discovery, low, parent, parent_edge, children = {}, {}, {}, {}, {}
             cuts, bridges, blocks, edges = set(), [], [], []
             def pop_block(stop=None):
@@ -1012,6 +1020,11 @@ class TGraph:
     def _ClusteringStats(graph):
         def calculate():
             adjacency = TGraph._SimpleUndirectedNeighborSets(graph, includeSelfLoops=False)
+            if ComputeBackend.Get() == "rust":
+                vertices = sorted(adjacency)
+                position = {v:i for i,v in enumerate(vertices)}
+                rows = [[position[u] for u in sorted(adjacency[v])] for v in vertices]
+                return dict(zip(vertices,ComputeBackend._Run("clustering",rows)))
             result = {}
             for v, neighbors in adjacency.items():
                 neighbors = sorted(neighbors)
@@ -1216,6 +1229,8 @@ class TGraph:
         Tuple[List[int], List[int]]
             The resulting bfscompiled stateompact list.
         """
+        if ComputeBackend.Get() == "rust":
+            return ComputeBackend._Run("bfs", [list(row) for row in adj],source)
         n = len(adj)
         dist = [-1] * n
         parent = [-1] * n
@@ -4284,87 +4299,96 @@ class TGraph:
         flow_value = 0.0
         augmentations = 0
 
-        while flow_value < flow_limit - tol:
+        if ComputeBackend.Get() == "rust":
+            position = {node:i for i,node in enumerate(node_list)}
+            flow_value,augmentations,capacities,native_potentials = ComputeBackend._Run("flow",len(node_list),
+                [(position[r["src"]],position[r["dst"]],r["reverse"],
+                  r["residual_capacity"],r.get("cost",0.0)) for r in residual],
+                position[source],position[sink],flow_limit,tol,False)
+            for record,capacity in zip(residual,capacities):
+                record["residual_capacity"] = capacity
+        else:
+            while flow_value < flow_limit - tol:
 
-            parent_arc = {source: None}
-            queue = deque([source])
+                parent_arc = {source: None}
+                queue = deque([source])
 
-            # --------------------------------------------------------------
-            # Breadth-first search of the residual network.
-            # --------------------------------------------------------------
+                # --------------------------------------------------------------
+                # Breadth-first search of the residual network.
+                # --------------------------------------------------------------
 
-            while queue and sink not in parent_arc:
-                current = queue.popleft()
+                while queue and sink not in parent_arc:
+                    current = queue.popleft()
 
-                for residual_index in adjacency.get(current, []):
+                    for residual_index in adjacency.get(current, []):
+                        arc = residual[residual_index]
+
+                        if arc["residual_capacity"] <= tol:
+                            continue
+
+                        next_node = arc["dst"]
+
+                        if next_node in parent_arc:
+                            continue
+
+                        parent_arc[next_node] = residual_index
+
+                        if next_node == sink:
+                            break
+
+                        queue.append(next_node)
+
+                if sink not in parent_arc:
+                    break
+
+                # --------------------------------------------------------------
+                # Determine augmentation capacity.
+                # --------------------------------------------------------------
+
+                increment = math.inf
+                current = sink
+
+                while current != source:
+                    residual_index = parent_arc[current]
                     arc = residual[residual_index]
 
-                    if arc["residual_capacity"] <= tol:
-                        continue
+                    increment = min(
+                        increment,
+                        arc["residual_capacity"],
+                    )
 
-                    next_node = arc["dst"]
+                    current = arc["src"]
 
-                    if next_node in parent_arc:
-                        continue
+                if flow_limit != math.inf:
+                    increment = min(
+                        increment,
+                        flow_limit - flow_value,
+                    )
 
-                    parent_arc[next_node] = residual_index
+                if not math.isfinite(increment) or increment <= tol:
+                    break
 
-                    if next_node == sink:
-                        break
+                # --------------------------------------------------------------
+                # Augment and update reverse residual capacities.
+                # --------------------------------------------------------------
 
-                    queue.append(next_node)
+                current = sink
 
-            if sink not in parent_arc:
-                break
+                while current != source:
+                    residual_index = parent_arc[current]
+                    reverse_index = residual[residual_index]["reverse"]
 
-            # --------------------------------------------------------------
-            # Determine augmentation capacity.
-            # --------------------------------------------------------------
+                    residual[residual_index]["residual_capacity"] -= increment
+                    residual[reverse_index]["residual_capacity"] += increment
 
-            increment = math.inf
-            current = sink
+                    # Suppress insignificant floating-point residue.
+                    if abs(residual[residual_index]["residual_capacity"]) <= tol:
+                        residual[residual_index]["residual_capacity"] = 0.0
 
-            while current != source:
-                residual_index = parent_arc[current]
-                arc = residual[residual_index]
+                    current = residual[residual_index]["src"]
 
-                increment = min(
-                    increment,
-                    arc["residual_capacity"],
-                )
-
-                current = arc["src"]
-
-            if flow_limit != math.inf:
-                increment = min(
-                    increment,
-                    flow_limit - flow_value,
-                )
-
-            if not math.isfinite(increment) or increment <= tol:
-                break
-
-            # --------------------------------------------------------------
-            # Augment and update reverse residual capacities.
-            # --------------------------------------------------------------
-
-            current = sink
-
-            while current != source:
-                residual_index = parent_arc[current]
-                reverse_index = residual[residual_index]["reverse"]
-
-                residual[residual_index]["residual_capacity"] -= increment
-                residual[reverse_index]["residual_capacity"] += increment
-
-                # Suppress insignificant floating-point residue.
-                if abs(residual[residual_index]["residual_capacity"]) <= tol:
-                    residual[residual_index]["residual_capacity"] = 0.0
-
-                current = residual[residual_index]["src"]
-
-            flow_value += increment
-            augmentations += 1
+                flow_value += increment
+                augmentations += 1
 
         # ------------------------------------------------------------------
         # Recover the flow associated with every original input arc.
@@ -4664,212 +4688,222 @@ class TGraph:
         # Successive shortest augmenting paths.
         # ------------------------------------------------------------------
 
-        while flow_value + tol < flow_limit:
+        if ComputeBackend.Get() == "rust":
+            position = {node:i for i,node in enumerate(node_list)}
+            flow_value,augmentations,capacities,native_potentials = ComputeBackend._Run("flow",len(node_list),
+                [(position[r["src"]],position[r["dst"]],r["reverse"],
+                  r["residual_capacity"],r.get("cost",0.0)) for r in residual],
+                position[source],position[sink],flow_limit,tol,True)
+            potentials.update(zip(node_list,native_potentials))
+            for record,capacity in zip(residual,capacities):
+                record["residual_capacity"] = capacity
+        else:
+            while flow_value + tol < flow_limit:
 
-            distances = {
-                source: 0.0
-            }
+                distances = {
+                    source: 0.0
+                }
 
-            parent_arc = {}
+                parent_arc = {}
 
-            queue = []
-            push_order = 0
+                queue = []
+                push_order = 0
 
-            heapq.heappush(
-                queue,
-                (
-                    0.0,
-                    push_order,
-                    source,
-                )
-            )
-
-            # --------------------------------------------------------------
-            # Dijkstra on reduced costs.
-            #
-            # IMPORTANT:
-            # Do NOT stop when the sink is reached.
-            #
-            # We need final shortest-distance labels for every residual node
-            # reachable from the source. These labels are subsequently used to
-            # update the node potentials. Premature termination can invalidate
-            # the potentials and prevent reverse residual arcs from being used
-            # during later rerouting.
-            # --------------------------------------------------------------
-
-            while queue:
-
-                current_distance, _, current = heapq.heappop(
-                    queue
+                heapq.heappush(
+                    queue,
+                    (
+                        0.0,
+                        push_order,
+                        source,
+                    )
                 )
 
-                best_distance = distances.get(
-                    current,
-                    float("inf"),
-                )
+                # --------------------------------------------------------------
+                # Dijkstra on reduced costs.
+                #
+                # IMPORTANT:
+                # Do NOT stop when the sink is reached.
+                #
+                # We need final shortest-distance labels for every residual node
+                # reachable from the source. These labels are subsequently used to
+                # update the node potentials. Premature termination can invalidate
+                # the potentials and prevent reverse residual arcs from being used
+                # during later rerouting.
+                # --------------------------------------------------------------
 
-                if current_distance > best_distance + tol:
-                    continue
+                while queue:
 
-                for residual_index in adjacency.get(
-                    current,
-                    [],
-                ):
-
-                    record = residual[
-                        residual_index
-                    ]
-
-                    if record["residual_capacity"] <= tol:
-                        continue
-
-                    next_node = record["dst"]
-
-                    reduced_cost = (
-                        record["cost"]
-                        + potentials[current]
-                        - potentials[next_node]
+                    current_distance, _, current = heapq.heappop(
+                        queue
                     )
 
-                    # Correct potentials guarantee non-negative reduced costs.
-                    # Allow for insignificant floating-point drift.
-                    if (
-                        reduced_cost < 0.0
-                        and reduced_cost >= -tol
-                    ):
-                        reduced_cost = 0.0
-
-                    # A materially negative reduced cost would indicate a broken
-                    # potential invariant. It should not occur with non-negative
-                    # original costs and complete potential updates.
-                    if reduced_cost < -tol:
-                        continue
-
-                    candidate = (
-                        current_distance
-                        + reduced_cost
-                    )
-
-                    if candidate + tol < distances.get(
-                        next_node,
+                    best_distance = distances.get(
+                        current,
                         float("inf"),
+                    )
+
+                    if current_distance > best_distance + tol:
+                        continue
+
+                    for residual_index in adjacency.get(
+                        current,
+                        [],
                     ):
 
-                        distances[next_node] = candidate
+                        record = residual[
+                            residual_index
+                        ]
 
-                        parent_arc[next_node] = residual_index
+                        if record["residual_capacity"] <= tol:
+                            continue
 
-                        push_order += 1
+                        next_node = record["dst"]
 
-                        heapq.heappush(
-                            queue,
-                            (
-                                candidate,
-                                push_order,
-                                next_node,
-                            )
+                        reduced_cost = (
+                            record["cost"]
+                            + potentials[current]
+                            - potentials[next_node]
                         )
 
-            # No residual source-to-sink path remains.
-            if sink not in distances:
-                break
+                        # Correct potentials guarantee non-negative reduced costs.
+                        # Allow for insignificant floating-point drift.
+                        if (
+                            reduced_cost < 0.0
+                            and reduced_cost >= -tol
+                        ):
+                            reduced_cost = 0.0
 
-            # --------------------------------------------------------------
-            # Update potentials for every source-reachable residual node.
-            #
-            # Because Dijkstra has now run to completion, these are final
-            # shortest reduced-cost distances.
-            # --------------------------------------------------------------
+                        # A materially negative reduced cost would indicate a broken
+                        # potential invariant. It should not occur with non-negative
+                        # original costs and complete potential updates.
+                        if reduced_cost < -tol:
+                            continue
 
-            for node, distance in distances.items():
-                potentials[node] += distance
+                        candidate = (
+                            current_distance
+                            + reduced_cost
+                        )
 
-            # --------------------------------------------------------------
-            # Reconstruct the augmenting path.
-            # --------------------------------------------------------------
+                        if candidate + tol < distances.get(
+                            next_node,
+                            float("inf"),
+                        ):
 
-            path_arcs = []
-            current = sink
+                            distances[next_node] = candidate
 
-            while current != source:
+                            parent_arc[next_node] = residual_index
 
-                residual_index = parent_arc.get(
-                    current
-                )
+                            push_order += 1
 
-                if residual_index is None:
-                    path_arcs = []
+                            heapq.heappush(
+                                queue,
+                                (
+                                    candidate,
+                                    push_order,
+                                    next_node,
+                                )
+                            )
+
+                # No residual source-to-sink path remains.
+                if sink not in distances:
                     break
 
-                path_arcs.append(
-                    residual_index
-                )
+                # --------------------------------------------------------------
+                # Update potentials for every source-reachable residual node.
+                #
+                # Because Dijkstra has now run to completion, these are final
+                # shortest reduced-cost distances.
+                # --------------------------------------------------------------
 
-                current = residual[
-                    residual_index
-                ]["src"]
+                for node, distance in distances.items():
+                    potentials[node] += distance
 
-            if not path_arcs:
-                break
+                # --------------------------------------------------------------
+                # Reconstruct the augmenting path.
+                # --------------------------------------------------------------
 
-            path_arcs.reverse()
+                path_arcs = []
+                current = sink
 
-            # --------------------------------------------------------------
-            # Determine augmentation amount.
-            # --------------------------------------------------------------
+                while current != source:
 
-            bottleneck = min(
-                residual[residual_index][
-                    "residual_capacity"
-                ]
-                for residual_index in path_arcs
-            )
+                    residual_index = parent_arc.get(
+                        current
+                    )
 
-            if math.isfinite(flow_limit):
+                    if residual_index is None:
+                        path_arcs = []
+                        break
+
+                    path_arcs.append(
+                        residual_index
+                    )
+
+                    current = residual[
+                        residual_index
+                    ]["src"]
+
+                if not path_arcs:
+                    break
+
+                path_arcs.reverse()
+
+                # --------------------------------------------------------------
+                # Determine augmentation amount.
+                # --------------------------------------------------------------
 
                 bottleneck = min(
-                    bottleneck,
-                    flow_limit - flow_value,
+                    residual[residual_index][
+                        "residual_capacity"
+                    ]
+                    for residual_index in path_arcs
                 )
 
-            if bottleneck <= tol:
-                break
+                if math.isfinite(flow_limit):
 
-            # --------------------------------------------------------------
-            # Augment the residual network.
-            #
-            # Reverse residual arcs allow previous routing decisions to be
-            # cancelled and replaced by a cheaper global flow assignment.
-            # --------------------------------------------------------------
-
-            for residual_index in path_arcs:
-
-                reverse_index = residual[
-                    residual_index
-                ]["reverse"]
-
-                residual[
-                    residual_index
-                ]["residual_capacity"] -= bottleneck
-
-                residual[
-                    reverse_index
-                ]["residual_capacity"] += bottleneck
-
-                if (
-                    abs(
-                        residual[
-                            residual_index
-                        ]["residual_capacity"]
+                    bottleneck = min(
+                        bottleneck,
+                        flow_limit - flow_value,
                     )
-                    <= tol
-                ):
+
+                if bottleneck <= tol:
+                    break
+
+                # --------------------------------------------------------------
+                # Augment the residual network.
+                #
+                # Reverse residual arcs allow previous routing decisions to be
+                # cancelled and replaced by a cheaper global flow assignment.
+                # --------------------------------------------------------------
+
+                for residual_index in path_arcs:
+
+                    reverse_index = residual[
+                        residual_index
+                    ]["reverse"]
+
                     residual[
                         residual_index
-                    ]["residual_capacity"] = 0.0
+                    ]["residual_capacity"] -= bottleneck
 
-            flow_value += bottleneck
-            augmentations += 1
+                    residual[
+                        reverse_index
+                    ]["residual_capacity"] += bottleneck
+
+                    if (
+                        abs(
+                            residual[
+                                residual_index
+                            ]["residual_capacity"]
+                        )
+                        <= tol
+                    ):
+                        residual[
+                            residual_index
+                        ]["residual_capacity"] = 0.0
+
+                flow_value += bottleneck
+                augmentations += 1
 
         # ------------------------------------------------------------------
         # Reconstruct flow on original forward arcs.
@@ -10803,6 +10837,11 @@ class TGraph:
             return [x / divisor for x in CBv], [x / divisor for x in CBe]
 
         def _calculate_brandes():
+            if ComputeBackend.Get() == "rust":
+                cv,ce,summaries = ComputeBackend._Run("brandes",
+                    [list(adj.get(v, ())) for v in range(n_nodes)],len(edgeRecords),
+                    weightKey is not None,directed_analysis,radius)
+                return ((cv,ce),summaries)
             pair = _brandes_unweighted() if weightKey is None else _brandes_weighted()
             return (pair, distance_summaries)
         (CBv, CBe), summaries = TGraph._AnalysisMemo(graph, "brandes",
@@ -10997,7 +11036,7 @@ class TGraph:
         List[List[int]]
             The biconnected components as lists of stable vertex indices.
         """
-        if isinstance(graph, TGraph) and graph._analysis_context is not None and graph._analysis_context.enabled:
+        if isinstance(graph, TGraph) and (ComputeBackend.Get() == "rust" or (graph._analysis_context is not None and graph._analysis_context.enabled)):
             data = TGraph._StructuralAnalysis(graph)
             return data["blocks"]
         if not isinstance(graph, TGraph):
@@ -11462,6 +11501,8 @@ class TGraph:
         if not isinstance(c, dict) or source not in c["position"]:
             return []
         start = c["position"][source]
+        if ComputeBackend.Get() == "rust":
+            return [c["vertices"][v] for v in ComputeBackend._Run("traversal", [list(row) for row in adj],start,False)]
         n = c["n"]
         seen = [False] * n
         seen[start] = True
@@ -11493,7 +11534,7 @@ class TGraph:
             The resulting bridges list.
         """
 
-        if isinstance(graph, TGraph) and graph._analysis_context is not None and graph._analysis_context.enabled:
+        if isinstance(graph, TGraph) and (ComputeBackend.Get() == "rust" or (graph._analysis_context is not None and graph._analysis_context.enabled)):
             data = TGraph._StructuralAnalysis(graph)
             return [TGraph.Edge(graph, i) for i in data["bridges"]]
         if not isinstance(graph, TGraph):
@@ -22141,6 +22182,11 @@ class TGraph:
             return []
 
         active_vertices = set(vertices)
+        if ComputeBackend.Get() == "rust":
+            position = {v:i for i,v in enumerate(vertices)}
+            rows = [[position[u] for u in sorted(TGraph.AdjacentIndices(graph,v,mode=mode_l))
+                     if u in position] for v in vertices]
+            return [[vertices[i] for i in row] for row in ComputeBackend._Run("components",rows)]
 
         # Local bindings reduce attribute/dictionary lookup overhead in the hot loop.
         edges = graph._edges
@@ -22856,7 +22902,7 @@ class TGraph:
             The resulting cut vertices list.
         """
 
-        if isinstance(graph, TGraph) and graph._analysis_context is not None and graph._analysis_context.enabled:
+        if isinstance(graph, TGraph) and (ComputeBackend.Get() == "rust" or (graph._analysis_context is not None and graph._analysis_context.enabled)):
             data = TGraph._StructuralAnalysis(graph)
             return [TGraph.Vertex(graph, i) for i in data["cuts"]]
         if not isinstance(graph, TGraph):
@@ -23592,6 +23638,8 @@ class TGraph:
             return []
         adj = TGraph.CompiledAdjacency(graph, mode=mode)
         start = c["position"][source]
+        if ComputeBackend.Get() == "rust":
+            return [c["vertices"][v] for v in ComputeBackend._Run("traversal", [list(row) for row in adj],start,True)]
         visited = set()
         order = []
         stack = [start]
@@ -26814,7 +26862,46 @@ class TGraph:
 
     @staticmethod
     def _ScipyOperation(graph, operation, *args, **kwargs):
-        """Optional sparse acceleration; None requests the existing fallback."""
+        """Optional sparse acceleration; Rust handles unweighted summaries."""
+        if ComputeBackend.Get() == "rust":
+            if operation == "summaries":
+                if kwargs.get("weighted", False):
+                    rows = args[0]
+                    sources = list(kwargs.get("sources", range(len(rows))))
+                    return ComputeBackend._Run("weighted_summaries",
+                        [[(int(v), float(w)) for v,w in row.items()] for row in rows],
+                        sources, kwargs.get("radius"), kwargs.get("maximum", False))
+                return ComputeBackend._HopSummaries(args[0], sources=kwargs.get("sources"),
+                    radius=kwargs.get("radius"), maximum=kwargs.get("maximum", False))
+            if operation == "eigenvector":
+                rows, iterations, tolerance = args
+                return ComputeBackend._Run("eigenvector", [list(row) for row in rows],
+                                           max(1,int(iterations)),float(tolerance))
+            if operation == "pagerank":
+                c,damping,iterations,tolerance = args
+                if "src_expanded" not in c or "dst_expanded" not in c:
+                    rows = [list(r) for r in c["adj_out"]]
+                else:
+                    rows = [[] for _ in range(c["n"])]
+                    for u,v in zip(c["src_expanded"],c["dst_expanded"]):
+                        rows[int(u)].append(int(v))
+                # Preserve the sparse baseline's expanded-edge/count convention.
+                return ComputeBackend._Run("pagerank", rows, [len(r) for r in c["adj_out"]],
+                                           float(damping),max(1,int(iterations)),float(tolerance))
+            if operation == "accessibility":
+                rows, step = args
+                return ComputeBackend._Run("accessibility",
+                    [[(int(v),float(w)) for v,w in row.items()] for row in rows],
+                    max(0,int(step)))
+            if operation == "mst":
+                c = args[0]
+                if all(math.isfinite(e["weight"]) for e in c["edges"]):
+                    selected = ComputeBackend._Run("mst", c["n"], [
+                        (e["src"],e["dst"],float(e["weight"]),e["edge_index"]) for e in c["edges"]])
+                    positions = {e["edge_index"]:e for e in c["edges"]}
+                    return [positions[i] for i in selected]
+                ComputeBackend._Record("tgraph.mst.numeric_fallback")
+                return None
         try:
             return TGraph._ScipyCalculate(graph, operation, *args, **kwargs)
         except Exception:
@@ -26829,6 +26916,8 @@ class TGraph:
         Return None when acceleration is unavailable or fails, allowing the
         existing Python traversal to run. No all-pairs matrix is retained.
         """
+        if ComputeBackend.Get() == "rust":
+            return ComputeBackend._HopSummaries(adjacency, radius=radius)
         n = len(adjacency)
         if n < 64:
             return None
@@ -30188,6 +30277,15 @@ class TGraph:
             return []
         damping = max(0.0, min(1.0, float(damping)))
 
+        if ComputeBackend.Get() == "rust" and not useNumpy:
+            rows = [list(r) for r in c["adj_out"]]
+            raw = ComputeBackend._Run("pagerank",rows,[len(r) for r in rows],
+                                      damping,max(1,int(iterations)),float(tolerance))
+            values = [round(float(v),mantissa) for v in raw]
+            if key is not None:
+                for i,value in zip(c["vertices"],values):
+                    graph._vertices[i].setdefault("dictionary",{})[key] = value
+            return values
         if useNumpy:
             sparse_values = TGraph._ScipyOperation(graph, "pagerank", c,
                 damping, iterations, tolerance, namespace=("pagerank",))
@@ -32024,7 +32122,7 @@ class TGraph:
         # ------------------------------------------------------------------
 
         if (
-            useNumba and
+            ComputeBackend.Get() != "rust" and useNumba and
             hop_count and
             not vertexKey and
             not callable(vertexCostFunc) and
@@ -32304,6 +32402,20 @@ class TGraph:
                 return 0.0
 
             return heuristicScale * d
+
+        if ComputeBackend.Get() == "rust" and not use_turn:
+            prepared = ComputeBackend._GraphRows(active_vertices,adjacency,edge_cost,vertex_cost,allowed_vertex)
+            if prepared is not None:
+                verts,pos,rows,vc = prepared
+                heuristic = [_heuristic(v) for v in verts]
+                if all(math.isfinite(h) and h>=0 for h in heuristic):
+                    result = ComputeBackend._Run("shortest_path",rows,vc,heuristic,
+                                                 pos[source_index],pos[target_index])
+                    if result is None:
+                        return None
+                    path,edges,cost = result
+                    return _result([verts[i] for i in path],edges,cost)
+                ComputeBackend._Record("tgraph.shortest_path.numeric_fallback")
 
         # ------------------------------------------------------------------
         # Search state
@@ -33756,7 +33868,18 @@ class TGraph:
 
         used_numba = False
 
-        if useNumba and simple_hop:
+        if ComputeBackend.Get() == "rust":
+            prepared = ComputeBackend._GraphRows(active_vertices,adjacency,edge_cost,vertex_cost,allowed_vertex)
+            if prepared is not None:
+                verts,pos,rows,vc = prepared
+                ds,hs,ps,es = ComputeBackend._Run("route_tree",rows,vc,pos[source_index])
+                distance.update(zip(verts,ds))
+                hops.update(zip(verts,hs))
+                parent.update((v,None if p is None else verts[p]) for v,p in zip(verts,ps))
+                parent_edge.update(zip(verts,es))
+                used_numba = True
+
+        if not used_numba and useNumba and simple_hop:
 
             try:
                 c = TGraph.Compile(
@@ -39712,6 +39835,23 @@ class TGraph:
             base_size = size
             bounded = radius is not None and radiusType != "angular"
             tie_by_hops = any(cost == 0 for neighbors in adj for _, cost in neighbors)
+            if ComputeBackend.Get() == "rust" and not bounded:
+                values,depths,counts,masses = ComputeBackend._Run("angular_exact",
+                    [state[0] for state in states], [list(row) for row in starts],
+                    [list(row) for row in adj],weights,radius,calculate_choice,weighting=="length")
+                if not calculate_choice:
+                    for source,(total,reached,mass) in enumerate(zip(depths,counts,masses)):
+                        if integrationMethod == "nain":
+                            values[source] = mass**1.2/(total+2) if reached else -1.0
+                        elif integrationMethod == "depthmap":
+                            values[source] = mass**2/total if total>1e-9 else -1.0
+                        elif total>0:
+                            values[source] = (mass-weights[source])/total
+                            if nxCompatible:
+                                values[source] *= reached/(n-1)
+                        else:
+                            values[source] = -1.0 if reached else 0.0
+                return values,depths,counts,masses
             for source in range(n):
                 states, starts, size = base_states, base_starts, base_size
                 if bounded:
@@ -40527,6 +40667,23 @@ class TGraph:
         import time
         blocked_v, blocked_e = set(blockedVertices or []), set(blockedEdges or [])
         if source not in adjacency or source in blocked_v: return None if target is not None else {}
+        if ComputeBackend.Get() == "rust" and deadline is None:
+            vertices = sorted(adjacency)
+            position = {v:i for i,v in enumerate(vertices)}
+            if target is not None and target not in position:
+                return None
+            rows = [[(position[v],float(weight),edge) for v,edge,weight in adjacency[u]
+                     if v not in blocked_v and edge not in blocked_e] for u in vertices]
+            if all(math.isfinite(w) and w>=0 for row in rows for _,w,_ in row):
+                result,distances = ComputeBackend._Run("search_dijkstra",rows,position[source],
+                                                       None if target is None else position[target])
+                if target is None:
+                    return {vertices[i]:d for i,d in distances}
+                if result is None:
+                    return None
+                path,edges,cost = result
+                return [vertices[i] for i in path],edges,cost
+            ComputeBackend._Record("tgraph.search_dijkstra.numeric_fallback")
         distances = {source: 0.0}; parents = {}; heap = [(0.0, source)]
         while heap:
             if deadline is not None and time.perf_counter() >= deadline: raise TimeoutError("Path search time limit reached")
