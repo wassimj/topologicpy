@@ -45,7 +45,82 @@ def _shape_hash(shape: Any):
         return id(shape)
 
 
+from .attributes import DoubleAttribute, IntAttribute, ListAttribute, StringAttribute
+from .dictionary import Dictionary
+
+_ATOMIC_TYPES = frozenset((type(None), bool, int, float, complex, str, bytes))
+_STATE_TYPES = frozenset((Dictionary, IntAttribute, DoubleAttribute, StringAttribute, ListAttribute))
+
+
+class _NoFastCopy(Exception):
+    """Raised by _fast_copy for a value it does not know how to copy."""
+
+
+def _fast_copy(value: Any, memo: dict):
+    """Deep-copy the value types stored dictionaries are made of.
+
+    Gives the same result as copy.deepcopy for atomic values, lists, tuples,
+    dicts, backend Dictionary objects and the attribute classes, including
+    shared and cyclic references (through memo), without deepcopy's generic
+    reduce protocol. Every Topology.Dictionary call copies the stored
+    dictionary, so this is on the path of every dictionary read. Raises
+    _NoFastCopy for any other type; the caller then uses copy.deepcopy.
+    """
+    value_type = type(value)
+    if value_type in _ATOMIC_TYPES:
+        return value
+
+    copied = memo.get(id(value))
+    if copied is not None:
+        return copied
+
+    if value_type in _STATE_TYPES:
+        state = value.__dict__
+        copied = value_type.__new__(value_type)
+        memo[id(value)] = copied
+        copied_state = copied.__dict__
+        for key, item in state.items():
+            copied_state[key] = item if type(item) in _ATOMIC_TYPES else _fast_copy(item, memo)
+        return copied
+
+    if value_type is list:
+        copied = []
+        memo[id(value)] = copied
+        for item in value:
+            copied.append(item if type(item) in _ATOMIC_TYPES else _fast_copy(item, memo))
+        return copied
+
+    if value_type is tuple:
+        items = tuple(_fast_copy(item, memo) for item in value)
+        copied = memo.get(id(value))
+        if copied is not None:
+            return copied
+        if all(a is b for a, b in zip(items, value)):
+            copied = value
+        else:
+            copied = items
+        memo[id(value)] = copied
+        return copied
+
+    if value_type is dict:
+        copied = {}
+        memo[id(value)] = copied
+        for key, item in value.items():
+            copied[_fast_copy(key, memo)] = (
+                item if type(item) in _ATOMIC_TYPES else _fast_copy(item, memo)
+            )
+        return copied
+
+    raise _NoFastCopy(value_type)
+
+
 def _copy_value(value: Any):
+    try:
+        return _fast_copy(value, {})
+    except _NoFastCopy:
+        pass
+    except RecursionError:
+        pass
     try:
         return copy.deepcopy(value)
     except Exception:
