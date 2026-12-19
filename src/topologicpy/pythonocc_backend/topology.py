@@ -50,6 +50,7 @@ from ._provenance import (
 from ._brepgraph import (  # BRepGraph Tranche 1
     cached_index as _cached_brepgraph_index,
     shared_shapes as _brepgraph_shared_shapes,
+    _shape_signature as _brepgraph_shape_signature,
 )
 
 
@@ -6850,6 +6851,7 @@ m       key : str or list or tuple , optional
         modifier: Any,
         apply_one,
         subtopologies: bool = True,
+        congruent: bool = False,
     ) -> None:
         """Attach transformed contents to the exact images of their hosts.
 
@@ -6858,10 +6860,16 @@ m       key : str or list or tuple , optional
         applied to the host) and added to the counterpart reported by the
         modifier's ``ModifiedShape``. This must run before the result shape is
         wrapped so that the wrapper reads the transferred contents.
+
+        ``congruent`` marks a rigid transform or a copy. The image of a solid
+        is then as valid as the solid itself, so its Cell wrapper is built
+        without repeating the full validity check.
         """
         if _is_null_shape(source_shape) or _is_null_shape(result_shape) or modifier is None:
             return
         manager = AttributeManager.GetInstance()
+        if not manager.AnyContents():
+            return
         pairs = [(source_shape, result_shape)]
         if subtopologies:
             for shape_type in (TopAbs_VERTEX, TopAbs_EDGE, TopAbs_WIRE, TopAbs_FACE,
@@ -6879,7 +6887,11 @@ m       key : str or list or tuple , optional
             contents = manager.GetContents(source_host)
             if not contents:
                 continue
-            host = Topology.ByOcctShape(target_host)
+            if congruent and target_host.ShapeType() == TopAbs_SOLID:
+                from .cell import Cell
+                host = Cell(shape=topods_Solid(target_host), shells=[])
+            else:
+                host = Topology.ByOcctShape(target_host)
             if host is None:
                 continue
             for content in contents:
@@ -7135,6 +7147,7 @@ m       key : str or list or tuple , optional
                         Topology._transfer_contents_by_modifier(
                             shape, new_shape, maker,
                             lambda content: Topology._apply_rigid(content, trsf, True),
+                            congruent=True,
                         )
                         result = Topology.ByOcctShape(new_shape)
                         if result is not None:
@@ -7429,6 +7442,7 @@ m       key : str or list or tuple , optional
             shape, copied_shape, copier,
             lambda content: content.Copy(),
             subtopologies=False,
+            congruent=True,
         )
 
         # ------------------------------------------------------------------
@@ -7831,6 +7845,7 @@ m       key : str or list or tuple , optional
         Topology._transfer_contents_by_modifier(
             shape, copied_shape, copier,
             lambda content: content.DeepCopy(),
+            congruent=True,
         )
 
         # ------------------------------------------------------------------
@@ -7996,6 +8011,71 @@ m       key : str or list or tuple , optional
             return 0
         return result
 
+
+    _VERTEX_KEY_INDEX_ATTR = "_topologicpy_vertex_key_super_index"
+
+    @staticmethod
+    def _VertexKeySuperIndex(hostTopology: Any, getter_name: str):
+        """Index the candidates that SuperTopologies' compatibility fallback scans.
+
+        The fallback matches a candidate when its vertex keys include all of the
+        query's. The candidates and their vertex keys depend only on the host, so
+        they are built once per host and getter, together with a map from vertex
+        key to candidate positions, and cached on the host wrapper. Loops that ask
+        for the super-topologies of every subtopology of a host were quadratic
+        because each call rebuilt them.
+
+        Returns (candidates, key_sets, positions_by_key), or None when the host
+        cannot be indexed safely: no native shape for it or for one of its
+        members. Callers then scan the host as before.
+        """
+        if hostTopology is None or isinstance(hostTopology, dict):
+            return None
+
+        host_shape = _shape_from_topology(hostTopology)
+        if not _is_null_shape(host_shape):
+            signature = ("shape", _brepgraph_shape_signature(host_shape))
+        else:
+            members = getattr(hostTopology, "topologies", None)
+            if not members:
+                return None
+            member_signatures = []
+            for member in members:
+                member_shape = _shape_from_topology(member)
+                if _is_null_shape(member_shape):
+                    return None
+                member_signatures.append(
+                    (id(member), _brepgraph_shape_signature(member_shape))
+                )
+            signature = ("members", tuple(member_signatures))
+
+        cache = getattr(hostTopology, Topology._VERTEX_KEY_INDEX_ATTR, None)
+        if not isinstance(cache, dict):
+            cache = {}
+        entry = cache.get(getter_name)
+        if entry is not None and entry[0] == signature:
+            return entry[1]
+
+        candidates = getattr(Topology, getter_name)(hostTopology) or []
+        key_sets = []
+        positions_by_key = {}
+        for position, candidate in enumerate(candidates):
+            keys = {
+                vertex_key(vertex)
+                for vertex in (Topology.Vertices(candidate) or [])
+                if hasattr(vertex, "x")
+            }
+            key_sets.append(keys)
+            for key in keys:
+                positions_by_key.setdefault(key, []).append(position)
+
+        index = (candidates, key_sets, positions_by_key)
+        cache[getter_name] = (signature, index)
+        try:
+            setattr(hostTopology, Topology._VERTEX_KEY_INDEX_ATTR, cache)
+        except Exception:
+            pass
+        return index
 
     def SuperTopologies(self, hostTopology: Any, typeName: str, output=None):
         """
@@ -8178,10 +8258,11 @@ m       key : str or list or tuple , optional
 
         # 2. Compatibility fallback.
         #
-        # This deliberately preserves the pre-audit backend semantics.
+        # This deliberately preserves the pre-audit backend semantics: a
+        # candidate matches when its vertex keys include all of self's. When the
+        # host can be indexed (_VertexKeySuperIndex), only the candidates sharing
+        # self's rarest vertex key are checked; otherwise the host is scanned.
         try:
-            candidates = getattr(Topology, getter_name)(hostTopology) or []
-
             self_vertices = {
                 vertex_key(vertex)
                 for vertex in (Topology.Vertices(self) or [])
@@ -8189,18 +8270,37 @@ m       key : str or list or tuple , optional
             }
 
             if self_vertices:
-                for candidate in candidates:
+                index = Topology._VertexKeySuperIndex(hostTopology, getter_name)
+
+                if index is not None:
+                    candidates, key_sets, positions_by_key = index
+                    rarest = min(
+                        (positions_by_key.get(key, []) for key in self_vertices),
+                        key=len,
+                    )
+                    candidate_pairs = [
+                        (candidates[position], key_sets[position])
+                        for position in sorted(rarest)
+                    ]
+                else:
+                    candidate_pairs = [
+                        (
+                            candidate,
+                            {
+                                vertex_key(vertex)
+                                for vertex in (Topology.Vertices(candidate) or [])
+                                if hasattr(vertex, "x")
+                            },
+                        )
+                        for candidate in (getattr(Topology, getter_name)(hostTopology) or [])
+                    ]
+
+                for candidate, candidate_vertices in candidate_pairs:
                     try:
                         if Topology.IsSame(candidate, self):
                             continue
                     except Exception:
                         pass
-
-                    candidate_vertices = {
-                        vertex_key(vertex)
-                        for vertex in (Topology.Vertices(candidate) or [])
-                        if hasattr(vertex, "x")
-                    }
 
                     if self_vertices.issubset(candidate_vertices):
                         result.append(candidate)

@@ -392,6 +392,11 @@ class Ontology:
         vocab = Ontology._vocabulary()
         return isinstance(q, str) and q in (vocab["object"] | vocab["data"] | vocab["annotation"] | vocab.get("property", set()))
 
+    # CanonicalClass answers per input string; reset when the vocabulary or
+    # the namespace table is replaced or grows (see CanonicalClass).
+    _CANONICAL_CACHE = {}
+    _CANONICAL_TOKEN = None
+
     @staticmethod
     def CanonicalClass(value: Any, defaultValue: Any = None):
         """Returns a canonical class QName without inventing ``top:`` terms.
@@ -402,6 +407,23 @@ class Ontology:
         """
         if value is None:
             return defaultValue
+        if isinstance(value, str):
+            token = (id(Ontology._vocabulary()), id(Ontology.NAMESPACES), len(Ontology.NAMESPACES))
+            if Ontology._CANONICAL_TOKEN != token:
+                Ontology._CANONICAL_CACHE = {}
+                Ontology._CANONICAL_TOKEN = token
+            cache = Ontology._CANONICAL_CACHE
+            if value not in cache:
+                cache[value] = Ontology._CanonicalClassUncached(value)
+            result = cache[value]
+            return defaultValue if result is None else result
+        result = Ontology._CanonicalClassUncached(value)
+        return defaultValue if result is None else result
+
+    @staticmethod
+    def _CanonicalClassUncached(value: Any):
+        """CanonicalClass with None in place of the default value."""
+        defaultValue = None
         text = str(value).strip()
         if not text:
             return defaultValue

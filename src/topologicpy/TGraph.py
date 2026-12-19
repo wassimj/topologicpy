@@ -756,6 +756,7 @@ class TGraph:
         "_version",
         "_compiled",
         "_analysis_context",
+        "_route_base",
     )
 
     @staticmethod
@@ -816,6 +817,7 @@ class TGraph:
             if edge["active"]:
                 graph._register_edge_adjacency(edge["index"], edge["src"], edge["dst"], edge["directed"])
         graph._version, graph._compiled, graph._analysis_context = revision, None, None
+        graph._route_base = None
         return graph
 
     @staticmethod
@@ -888,6 +890,7 @@ class TGraph:
         self._version = 0
         self._compiled = None
         self._analysis_context = None
+        self._route_base = None
 
     def __repr__(self) -> str:
         """
@@ -3978,6 +3981,7 @@ class TGraph:
         """
         self._version += 1
         self._compiled = None
+        self._route_base = None
 
     @staticmethod
     def _IsomorphismEdgeValues(graph: "TGraph", u: int, v: int, edgeWeightKey: str = None) -> List[Any]:
@@ -14624,11 +14628,24 @@ class TGraph:
                 d.setdefault("x", float(v[0])); d.setdefault("y", float(v[1])); d.setdefault("z", float(v[2]))
             g.AddVertex(dictionary=d)
         edgeDictionaries = edgeDictionaries or []
+        # The records AddEdge would make for index pairs, without its per-call
+        # resolution of other edge forms: every vertex here is new and active,
+        # self-loops and parallel edges are allowed, and edges are undirected.
+        n, records, register = len(g._vertices), g._edges, g._register_edge_adjacency
         for i, pair in enumerate(edges or []):
             if not isinstance(pair, (list, tuple)) or len(pair) < 2:
                 continue
             d = edgeDictionaries[i] if i < len(edgeDictionaries) and isinstance(edgeDictionaries[i], dict) else {}
-            g.AddEdge(int(pair[0]), int(pair[1]), dictionary=d)
+            src, dst = int(pair[0]), int(pair[1])
+            if not (0 <= src < n and 0 <= dst < n):
+                continue  # AddEdge returns None for an unknown vertex index
+            index = len(records)
+            d = dict(d)
+            d.update({"index": index, "src": src, "dst": dst, "directed": False, "active": True})
+            records.append({"index": index, "src": src, "dst": dst, "directed": False,
+                            "dictionary": d, "representation": None, "active": True})
+            register(index, src, dst, False)
+            g._invalidate_cache()
         return TGraph._OntologyAnnotateGraph(
             g, graphClass="top:Graph", vertexClass="top:Node", edgeClass="top:Relationship",
             generatedBy="TGraph.ByMeshData", ontology=ontology, silent=True)
@@ -31710,6 +31727,7 @@ class TGraph:
         snapEndpoints: bool = True,
         tolerance: float = 0.0001,
         silent: bool = False,
+        edgeCosts=None,
     ):
         """
         Returns a least-cost path between two vertices of the input TGraph.
@@ -31763,6 +31781,12 @@ class TGraph:
             are always allowed. Default is None.
         edgeCostFunc : callable(edgeRecord) -> float , optional
             Custom edge cost. Overrides edgeKey. Default is None.
+        edgeCosts : list or array of float , optional
+            The cost of every edge, indexed by edge index. An infinite cost makes
+            the edge impassable. Overrides edgeKey and cannot be combined with
+            edgeCostFunc. Without filters and vertex or turn costs, the search
+            runs in SciPy when it is installed, and may then return a different
+            path of the same least cost. Default is None.
         vertexCostFunc : callable(vertexRecord) -> float , optional
             Custom vertex cost. Overrides vertexKey. Default is None.
         turnCostFunc : callable(prevVertex, currentVertex, nextVertex,
@@ -31784,8 +31808,9 @@ class TGraph:
         returnCost : bool , optional
             If True, also returns the total routing cost. Default is False.
         snapEndpoints : bool , optional
-            If True, unresolved source/target inputs are snapped to the nearest
-            active TGraph vertices. Default is True.
+            If True, source/target inputs that are not vertex indices or records,
+            such as coordinates, are snapped to the nearest active TGraph
+            vertices. The index of a removed vertex is not snapped. Default is True.
         tolerance : float , optional
             The desired tolerance. Retained for API compatibility. Default is 0.0001.
         silent : bool , optional
@@ -31824,7 +31849,10 @@ class TGraph:
             idx = TGraph._as_index(value)
             if graph._validate_vertex_index(idx):
                 return idx
-            if not snapEndpoints:
+            # A vertex index or record names one vertex: if it is removed or
+            # out of range there is no path, as in KShortestPaths. Only other
+            # inputs (coordinates, Topologic vertices) are snapped.
+            if idx is not None or not snapEndpoints:
                 return None
             try:
                 record = TGraph.NearestVertex(
@@ -31890,35 +31918,51 @@ class TGraph:
         if source_index == target_index:
             return _result([source_index], [], 0.0)
 
-        active_vertices = {
-            v.get("index")
-            for v in graph._vertices
-            if isinstance(v, dict) and v.get("active", True)
-        }
+        base = TGraph._RouteBase(graph)
+        active_vertices = base["active"]
 
         if source_index not in active_vertices or target_index not in active_vertices:
             return None
 
         # ------------------------------------------------------------------
-        # Coordinate cache
+        # Lazy values
+        # ------------------------------------------------------------------
+        # Only the graph's structure is cached (see _RouteBase). Coordinates,
+        # filters and costs are read on every call, the first time the search
+        # needs them, so callbacks run only for the vertices and edges the
+        # search reaches and a record edited in place is always seen.
         # ------------------------------------------------------------------
 
-        coords = {}
+        class _Lazy(dict):
+            __slots__ = ("calculate",)
 
-        for i in active_vertices:
-            c = TGraph.Coordinates(graph, i, default=None)
+            def __init__(self, calculate):
+                super().__init__()
+                self.calculate = calculate
+
+            def __missing__(self, key):
+                value = self[key] = self.calculate(key)
+                return value
+
+        class _NegativeCost(Exception):
+            pass
+
+        def _point(i):
+            c = TGraph._RoutePoint(graph, i)
             try:
-                coords[i] = (
+                return (
                     float(c[0]),
                     float(c[1]),
                     float(c[2]) if len(c) > 2 else 0.0
                 )
             except Exception:
-                coords[i] = None
+                return None
+
+        coords = _Lazy(_point)
 
         def _distance(a, b):
-            ca = coords.get(a)
-            cb = coords.get(b)
+            ca = coords[a]
+            cb = coords[b]
 
             if ca is None or cb is None:
                 return None
@@ -31930,9 +31974,9 @@ class TGraph:
             return math.sqrt(dx * dx + dy * dy + dz * dz)
 
         def _spread(a, b, c):
-            ca = coords.get(a)
-            cb = coords.get(b)
-            cc = coords.get(c)
+            ca = coords[a]
+            cb = coords[b]
+            cc = coords[c]
 
             if ca is None or cb is None or cc is None:
                 return 0.0
@@ -32086,199 +32130,108 @@ class TGraph:
                 pass
 
         # ------------------------------------------------------------------
-        # Vertex filters
+        # Edge cost array
         # ------------------------------------------------------------------
 
-        allowed_vertex = {
-            i: True
-            for i in active_vertices
-        }
-
-        if callable(vertexFilter):
-            for i in active_vertices:
-                if i in (source_index, target_index):
-                    continue
-
-                try:
-                    allowed_vertex[i] = bool(
-                        vertexFilter(graph._vertices[i])
-                    )
-                except Exception:
-                    allowed_vertex[i] = True
-
-        # ------------------------------------------------------------------
-        # Edge filters
-        # ------------------------------------------------------------------
-
-        active_edges = []
-        allowed_edge = {}
-
-        for edge in graph._edges:
-            if not isinstance(edge, dict):
-                continue
-
-            if not edge.get("active", True):
-                continue
-
-            ei = edge.get("index")
-            src = edge.get("src")
-            dst = edge.get("dst")
-
-            if not isinstance(ei, int):
-                continue
-
-            if src not in active_vertices or dst not in active_vertices:
-                continue
-
-            active_edges.append(edge)
-            allowed_edge[ei] = True
-
-            if callable(edgeFilter):
-                try:
-                    allowed_edge[ei] = bool(edgeFilter(edge))
-                except Exception:
-                    allowed_edge[ei] = True
-
-        # ------------------------------------------------------------------
-        # Vertex costs
-        # ------------------------------------------------------------------
-
-        vertex_cost = {
-            i: 0.0
-            for i in active_vertices
-        }
-
-        if callable(vertexCostFunc):
-            for i in active_vertices:
-                try:
-                    vertex_cost[i] = _number(
-                        vertexCostFunc(graph._vertices[i]),
-                        0.0
-                    )
-                except Exception:
-                    vertex_cost[i] = 0.0
-
-        elif vertexKey:
-            for i in active_vertices:
-                vertex_cost[i] = _number(
-                    _dict(graph._vertices[i]).get(vertexKey),
-                    0.0
-                )
-
-        # Do not charge for occupying the source vertex.
-        vertex_cost[source_index] = 0.0
-
-        if any(cost < 0.0 for cost in vertex_cost.values()):
-            if not silent:
-                print("TGraph.ShortestPath - Error: Negative vertex costs are not supported. Returning None.")
-            return None
-
-        # ------------------------------------------------------------------
-        # Edge costs
-        # ------------------------------------------------------------------
-
-        edge_cost = {}
-
-        for edge in active_edges:
-            ei = edge["index"]
-
+        costs = None
+        if edgeCosts is not None:
             if callable(edgeCostFunc):
+                if not silent:
+                    print("TGraph.ShortestPath - Error: edgeCosts and edgeCostFunc cannot be combined. Returning None.")
+                return None
+            checked = TGraph._RouteCosts(base, edgeCosts)
+            if checked is None:
+                if not silent:
+                    print("TGraph.ShortestPath - Error: edgeCosts must give every edge a non-negative number or infinity. Returning None.")
+                return None
+            array, costs = checked
+            if (array is not None and not callable(vertexFilter) and not callable(edgeFilter)
+                    and not callable(vertexCostFunc) and not vertexKey and not use_turn):
+                routed = TGraph._RouteSciPy(base, mode, array, costs, source_index, target_index)
+                if routed is not False:
+                    return None if routed is None else _result(*routed)
+
+        # ------------------------------------------------------------------
+        # Filters and costs
+        # ------------------------------------------------------------------
+        # A negative cost is reported when the search meets it.
+        # ------------------------------------------------------------------
+
+        def _vertex_allowed(i):
+            if i in (source_index, target_index):
+                return True
+            try:
+                return bool(vertexFilter(graph._vertices[i]))
+            except Exception:
+                return True
+
+        def _edge_allowed(ei):
+            try:
+                return bool(edgeFilter(graph._edges[ei]))
+            except Exception:
+                return True
+
+        allowed_vertex = _Lazy(_vertex_allowed) if callable(vertexFilter) else None
+        allowed_edge = _Lazy(_edge_allowed) if callable(edgeFilter) else None
+
+        def _vertex_cost(i):
+            # Do not charge for occupying the source vertex.
+            if i == source_index:
+                return 0.0
+            if callable(vertexCostFunc):
                 try:
-                    cost = _number(
-                        edgeCostFunc(edge),
-                        0.0
-                    )
+                    cost = _number(vertexCostFunc(graph._vertices[i]), 0.0)
                 except Exception:
                     cost = 0.0
+            elif vertexKey:
+                cost = _number(_dict(graph._vertices[i]).get(vertexKey), 0.0)
+            else:
+                return 0.0
+            if cost < 0.0:
+                raise _NegativeCost("Negative vertex costs are not supported.")
+            return cost
 
+        def _edge_cost(ei):
+            if costs is not None:
+                return costs[ei]
+            edge = graph._edges[ei]
+            if callable(edgeCostFunc):
+                try:
+                    cost = _number(edgeCostFunc(edge), 0.0)
+                except Exception:
+                    cost = 0.0
             elif geometric:
-                cost = _distance(
-                    edge["src"],
-                    edge["dst"]
-                )
-
+                cost = _distance(edge["src"], edge["dst"])
                 if cost is None:
                     cost = 1.0
-
             elif hop_count:
                 cost = 1.0
-
             else:
-                cost = _number(
-                    _dict(edge).get(edgeKey),
-                    0.0
-                )
-
+                cost = _number(_dict(edge).get(edgeKey), 0.0)
             if cost < 0.0:
-                if not silent:
-                    print("TGraph.ShortestPath - Error: Negative edge costs are not supported. Returning None.")
-                return None
+                raise _NegativeCost("Negative edge costs are not supported.")
+            return cost
 
-            edge_cost[ei] = cost
+        def _turn_multiplier(i):
+            value = _number(_dict(graph._vertices[i]).get(turnKey), 1.0)
+            if value < 0.0:
+                raise _NegativeCost("Negative turn multipliers are not supported.")
+            return value
 
-        # ------------------------------------------------------------------
-        # Local turn multipliers
-        # ------------------------------------------------------------------
-
-        turn_multiplier = {
-            i: 1.0
-            for i in active_vertices
-        }
-
-        if turnKey:
-            for i in active_vertices:
-                turn_multiplier[i] = _number(
-                    _dict(graph._vertices[i]).get(turnKey),
-                    1.0
-                )
-
-            if any(value < 0.0 for value in turn_multiplier.values()):
-                if not silent:
-                    print("TGraph.ShortestPath - Error: Negative turn multipliers are not supported. Returning None.")
-                return None
+        vertex_cost = _Lazy(_vertex_cost)
+        edge_cost = _Lazy(_edge_cost)
+        turn_multiplier = _Lazy(_turn_multiplier) if turnKey else None
 
         # ------------------------------------------------------------------
-        # Build edge-aware adjacency
+        # Edge-aware adjacency
         # ------------------------------------------------------------------
-        # This deliberately stores edge indices as well as neighbour indices.
-        # TGraph may contain parallel edges with different dictionaries/costs,
-        # and each edge can carry its own directed flag.
+        # Neighbour and edge indices, sorted for deterministic tie-breaking.
+        # Edge indices are kept because TGraph may contain parallel edges with
+        # different dictionaries/costs, and each edge can carry its own
+        # directed flag.
         # ------------------------------------------------------------------
 
-        adjacency = {
-            i: []
-            for i in active_vertices
-        }
-
-        for edge in active_edges:
-            ei = edge["index"]
-            src = edge["src"]
-            dst = edge["dst"]
-
-            if not allowed_edge[ei]:
-                continue
-
-            edge_directed = bool(
-                edge.get("directed", graph._directed)
-            )
-
-            if mode == "all" or not edge_directed:
-                adjacency[src].append((dst, ei))
-
-                if src != dst:
-                    adjacency[dst].append((src, ei))
-
-            elif mode == "out":
-                adjacency[src].append((dst, ei))
-
-            else:  # mode == "in"
-                adjacency[dst].append((src, ei))
-
-        # Deterministic tie-breaking.
-        for i in adjacency:
-            adjacency[i].sort(
-                key=lambda item: (item[0], item[1])
-            )
+        adjacency = TGraph._RouteRows(base, mode)
 
         # ------------------------------------------------------------------
         # A* heuristic
@@ -32291,7 +32244,8 @@ class TGraph:
         astar = bool(
             useAStar and
             geometric and
-            not callable(edgeCostFunc)
+            not callable(edgeCostFunc) and
+            costs is None
         )
 
         def _heuristic(i):
@@ -32346,116 +32300,125 @@ class TGraph:
         # Dijkstra / A*
         # ------------------------------------------------------------------
 
-        while queue:
-            _, current_cost, state = heapq.heappop(queue)
+        try:
+            while queue:
+                _, current_cost, state = heapq.heappop(queue)
 
-            if current_cost != distances.get(state):
-                continue
-
-            current_index = _current(state)
-
-            if current_index == target_index:
-                goal_state = state
-                break
-
-            prev_index = (
-                state[0]
-                if use_turn
-                else -1
-            )
-
-            incoming_edge = (
-                state[2]
-                if use_turn
-                else -1
-            )
-
-            for next_index, outgoing_edge in adjacency.get(current_index, []):
-
-                if not allowed_vertex.get(next_index, False):
+                if current_cost != distances.get(state):
                     continue
 
-                new_cost = (
-                    current_cost +
-                    edge_cost[outgoing_edge] +
-                    vertex_cost[next_index]
-                )
+                current_index = _current(state)
 
-                # ----------------------------------------------------------
-                # Turn cost
-                # ----------------------------------------------------------
+                if current_index == target_index:
+                    goal_state = state
+                    break
 
-                if use_turn and incoming_edge >= 0:
-
-                    spread = _spread(
-                        prev_index,
-                        current_index,
-                        next_index
-                    )
-
-                    if callable(turnCostFunc):
-                        try:
-                            turn_cost = _number(
-                                turnCostFunc(
-                                    graph._vertices[prev_index],
-                                    graph._vertices[current_index],
-                                    graph._vertices[next_index],
-                                    graph._edges[incoming_edge],
-                                    graph._edges[outgoing_edge],
-                                    spread,
-                                ),
-                                0.0
-                            )
-                        except Exception:
-                            turn_cost = 0.0
-
-                    else:
-                        turn_cost = (
-                            turnWeight *
-                            turn_multiplier[current_index] *
-                            (spread ** turnPower)
-                        )
-
-                    if turn_cost < 0.0:
-                        if not silent:
-                            print("TGraph.ShortestPath - Error: Negative turn costs are not supported. Returning None.")
-                        return None
-
-                    new_cost += turn_cost
-
-                # ----------------------------------------------------------
-                # New state
-                # ----------------------------------------------------------
-
-                next_state = (
-                    (
-                        current_index,
-                        next_index,
-                        outgoing_edge
-                    )
+                prev_index = (
+                    state[0]
                     if use_turn
-                    else next_index
+                    else -1
                 )
 
-                if new_cost < distances.get(
-                    next_state,
-                    float("inf")
-                ):
-                    distances[next_state] = new_cost
+                incoming_edge = (
+                    state[2]
+                    if use_turn
+                    else -1
+                )
 
-                    parent[next_state] = (
-                        state,
-                        outgoing_edge
+                for next_index, outgoing_edge in adjacency.get(current_index, ()):
+
+                    if allowed_edge is not None and not allowed_edge[outgoing_edge]:
+                        continue
+
+                    if allowed_vertex is not None and not allowed_vertex[next_index]:
+                        continue
+
+                    new_cost = (
+                        current_cost +
+                        edge_cost[outgoing_edge] +
+                        vertex_cost[next_index]
                     )
 
-                    heapq.heappush(
-                        queue,
-                        (
-                            new_cost + _heuristic(next_index),
-                            new_cost,
-                            next_state
+                    # ----------------------------------------------------------
+                    # Turn cost
+                    # ----------------------------------------------------------
+
+                    if use_turn and incoming_edge >= 0:
+
+                        spread = _spread(
+                            prev_index,
+                            current_index,
+                            next_index
                         )
+
+                        if callable(turnCostFunc):
+                            try:
+                                turn_cost = _number(
+                                    turnCostFunc(
+                                        graph._vertices[prev_index],
+                                        graph._vertices[current_index],
+                                        graph._vertices[next_index],
+                                        graph._edges[incoming_edge],
+                                        graph._edges[outgoing_edge],
+                                        spread,
+                                    ),
+                                    0.0
+                                )
+                            except Exception:
+                                turn_cost = 0.0
+
+                        else:
+                            turn_cost = (
+                                turnWeight *
+                                (turn_multiplier[current_index] if turn_multiplier is not None else 1.0) *
+                                (spread ** turnPower)
+                            )
+
+                        if turn_cost < 0.0:
+                            if not silent:
+                                print("TGraph.ShortestPath - Error: Negative turn costs are not supported. Returning None.")
+                            return None
+
+                        new_cost += turn_cost
+
+                    # ----------------------------------------------------------
+                    # New state
+                    # ----------------------------------------------------------
+
+                    next_state = (
+                        (
+                            current_index,
+                            next_index,
+                            outgoing_edge
+                        )
+                        if use_turn
+                        else next_index
                     )
+
+                    if new_cost < distances.get(
+                        next_state,
+                        float("inf")
+                    ):
+                        distances[next_state] = new_cost
+
+                        parent[next_state] = (
+                            state,
+                            outgoing_edge
+                        )
+
+                        heapq.heappush(
+                            queue,
+                            (
+                                new_cost + _heuristic(next_index),
+                                new_cost,
+                                next_state
+                            )
+                        )
+
+        except _NegativeCost as exc:
+            if not silent:
+                print("TGraph.ShortestPath - Error: " + str(exc) + " Returning None.")
+            return None
 
         if goal_state is None:
             return None
@@ -40478,12 +40441,252 @@ class TGraph:
         return index if graph._validate_vertex_index(index) else None
 
     @staticmethod
+    def _RouteBase(graph):
+        """Return the graph's routing structure, cached until the graph changes.
+
+        Holds the structure only: the active vertices, every usable edge (active,
+        with both ends active) as (index, src, dst, directed), and adjacency per
+        traversal mode, built on demand. Coordinates, dictionaries and costs are
+        not cached. It is rebuilt when graph._version changes, which every TGraph
+        method that changes the graph does, as for TGraph.Compile; activating or
+        reconnecting a record in place, without a TGraph method, is not seen
+        until graph._invalidate_cache() is called.
+        """
+        base = getattr(graph, "_route_base", None)
+        if (base is not None and base["version"] == graph._version
+                and base["vertex_records"] is graph._vertices
+                and base["edge_records"] is graph._edges
+                and base["counts"] == (len(graph._vertices), len(graph._edges))):
+            return base
+        active_list = [v.get("index") for v in graph._vertices
+                       if isinstance(v, dict) and v.get("active", True)]
+        active = set(active_list)
+        edge_list = []
+        for e in graph._edges:
+            if not isinstance(e, dict) or not e.get("active", True):
+                continue
+            ei, a, b = e.get("index"), e.get("src"), e.get("dst")
+            if not isinstance(ei, int) or a not in active or b not in active:
+                continue
+            edge_list.append((ei, a, b, bool(e.get("directed", graph._directed))))
+        base = {"version": graph._version, "vertex_records": graph._vertices,
+                "edge_records": graph._edges,
+                "counts": (len(graph._vertices), len(graph._edges)),
+                "active_list": active_list, "active": active,
+                "edge_list": edge_list, "rows": {}}
+        try:
+            graph._route_base = base
+        except AttributeError:
+            pass
+        return base
+
+    @staticmethod
+    def _RouteRows(base, mode):
+        """Neighbour and edge index pairs per active vertex for a traversal mode,
+        sorted by neighbour then edge, as ShortestPath searches them."""
+        rows = base["rows"].get(mode)
+        if rows is None:
+            rows = {i: [] for i in base["active_list"]}
+            for ei, a, b, directed in base["edge_list"]:
+                if mode == "all" or not directed:
+                    rows[a].append((b, ei))
+                    if a != b:
+                        rows[b].append((a, ei))
+                elif mode == "out":
+                    rows[a].append((b, ei))
+                else:
+                    rows[b].append((a, ei))
+            for row in rows.values():
+                row.sort()
+            base["rows"][mode] = rows
+        return rows
+
+    class _RouteAdjacency(dict):
+        """_SearchNetwork rows, (neighbour, edge, cost) sorted, built on first read.
+
+        Behaves as the full adjacency dictionary: membership, iteration and
+        items() cover every active vertex.
+        """
+        __slots__ = ("rows", "costs", "active", "order")
+
+        def __init__(self, rows, costs, active, order):
+            super().__init__()
+            self.rows, self.costs, self.active, self.order = rows, costs, active, order
+
+        def __missing__(self, u):
+            if u not in self.active:
+                raise KeyError(u)
+            c, inf = self.costs, math.inf
+            row = self[u] = [(v, e, c[e]) for v, e in self.rows[u] if v != u and c[e] < inf]
+            return row
+
+        def __contains__(self, u):
+            return u in self.active
+
+        def __iter__(self):
+            return iter(self.order)
+
+        def __len__(self):
+            return len(self.order)
+
+        def get(self, u, default=None):
+            return self[u] if u in self.active else default
+
+        def keys(self):
+            return list(self.order)
+
+        def values(self):
+            return [self[u] for u in self.order]
+
+        def items(self):
+            return [(u, self[u]) for u in self.order]
+
+    @staticmethod
+    def _RouteCosts(base, edgeCosts):
+        """Check an edge cost array against the usable edges.
+
+        Returns (array, values): a float NumPy array (None without NumPy) and a
+        sequence of the same costs for Python searches, a list made on first
+        use; or None if an edge has no cost, or a cost that is NaN or negative.
+        Infinity is allowed.
+        """
+        if "ids" not in base:
+            base["ids"] = [ei for ei, _, _, _ in base["edge_list"]]
+            base["max_id"] = max(base["ids"], default=-1)
+        ids, max_id = base["ids"], base["max_id"]
+        try:
+            import numpy as np
+            array = np.asarray(edgeCosts, dtype=float)
+            if array.ndim != 1 or array.shape[0] <= max_id:
+                return None
+            if "id_array" not in base:
+                base["id_array"] = np.asarray(ids, dtype=np.int64)
+            used = array[base["id_array"]]
+            if np.isnan(used).any() or (used < 0).any():
+                return None
+            return array, TGraph._RouteCostList(array)
+        except ImportError:
+            pass
+        except (TypeError, ValueError):
+            return None
+        try:
+            values = [float(c) for c in edgeCosts]
+        except (TypeError, ValueError):
+            return None
+        if len(values) <= max_id:
+            return None
+        if any(math.isnan(values[ei]) or values[ei] < 0 for ei in ids):
+            return None
+        return None, values
+
+    class _RouteCostList:
+        """Indexable costs that turn the array into a list on first use, since
+        a SciPy search never needs it and a Python search reads it often."""
+        __slots__ = ("array", "values")
+
+        def __init__(self, array):
+            self.array, self.values = array, None
+
+        def __getitem__(self, index):
+            if self.values is None:
+                self.values = self.array.tolist()
+            return self.values[index]
+
+        def __len__(self):
+            return len(self.array)
+
+    @staticmethod
+    def _RouteArrays(base, mode):
+        """CSR arrays of the adjacency for a traversal mode, parallel edges grouped.
+
+        Cached with the graph's structure. Each (vertex, neighbour) pair is one
+        matrix entry; 'starts' marks where its group of edge ids begins.
+        """
+        arrays = base.setdefault("arrays", {})
+        if mode not in arrays:
+            import numpy as np
+            rows = TGraph._RouteRows(base, mode)
+            order = base["active_list"]
+            position = {v: k for k, v in enumerate(order)}
+            starts, columns, ids, indptr = [], [], [], [0]
+            for u in order:
+                previous = None
+                for v, e in rows[u]:
+                    if v != previous:
+                        starts.append(len(ids))
+                        columns.append(position[v])
+                        previous = v
+                    ids.append(e)
+                indptr.append(len(columns))
+            arrays[mode] = {"order": order, "position": position,
+                            "indptr": np.asarray(indptr, dtype=np.int32),
+                            "columns": np.asarray(columns, dtype=np.int32),
+                            "ids": np.asarray(ids, dtype=np.int64),
+                            "starts": np.asarray(starts, dtype=np.int64)}
+        return arrays[mode]
+
+    @staticmethod
+    def _RouteDistances(base, mode, array, source):
+        """Least costs from source with SciPy, as (distances, predecessors, arrays),
+        or False if SciPy is not available."""
+        try:
+            import numpy as np
+            from scipy.sparse import csr_matrix
+            from scipy.sparse.csgraph import dijkstra
+        except ImportError:
+            return False
+        a = TGraph._RouteArrays(base, mode)
+        n = len(a["order"])
+        data = array[a["ids"]]
+        if len(a["starts"]) != len(a["ids"]):  # parallel edges: keep the cheapest
+            data = np.minimum.reduceat(data, a["starts"])
+        matrix = csr_matrix((data, a["columns"], a["indptr"]), shape=(n, n))
+        distances, predecessors = dijkstra(matrix, directed=True, indices=a["position"][source],
+                                           return_predecessors=True)
+        return distances, predecessors, a
+
+    @staticmethod
+    def _RouteSciPy(base, mode, array, costs, source, target):
+        """A least-cost path with SciPy: (vertices, edges, cost), None if there is
+        no path, or False if SciPy is not available."""
+        found = TGraph._RouteDistances(base, mode, array, source)
+        if found is False:
+            return False
+        distances, predecessors, a = found
+        t = a["position"][target]
+        if not math.isfinite(distances[t]):
+            return None
+        order, rows = a["order"], TGraph._RouteRows(base, mode)
+        path = [t]
+        while path[-1] != a["position"][source]:
+            path.append(int(predecessors[path[-1]]))
+        path = [order[k] for k in reversed(path)]
+        edges, cost = [], 0.0
+        for u, v in zip(path, path[1:]):
+            best = min((array.item(e), e) for w, e in rows[u] if w == v)
+            edges.append(best[1])
+            cost += best[0]
+        return path, edges, cost
+
+    @staticmethod
+    def _RoutePoint(graph, i):
+        """TGraph.Coordinates for an active vertex, reading x, y, z directly
+        when the dictionary holds them (Coordinates' own first case)."""
+        d = graph._vertices[i].get("dictionary", {})
+        x, y, z = d.get("x"), d.get("y"), d.get("z")
+        if isinstance(x, (int, float)) and isinstance(y, (int, float)) and isinstance(z, (int, float)):
+            return [float(x), float(y), float(z)]
+        return TGraph.Coordinates(graph, i, default=None)
+
+    @staticmethod
     def _SearchNetwork(graph, mode="out", edgeKey="Length", vertexKey=None,
-                       edgeFilter=None, vertexFilter=None, edgeCostFunc=None, vertexCostFunc=None):
+                       edgeFilter=None, vertexFilter=None, edgeCostFunc=None, vertexCostFunc=None,
+                       edgeCosts=None):
         """Build finite, non-negative traversal costs for path searches.
 
         Vertex cost is charged on arrival; the source has no entry charge.
         Self-loops are excluded from simple paths. Parallel edges retain IDs.
+        An infinite cost makes the edge impassable, as in ShortestPath.
         """
         if not isinstance(graph, TGraph):
             raise TypeError("graph must be a TGraph")
@@ -40491,47 +40694,92 @@ class TGraph:
             raise ValueError("mode must be 'out', 'in', or 'all'")
         def number(value):
             value = float(value)
-            if not math.isfinite(value) or value < 0:
-                raise ValueError("Path costs must be finite and non-negative")
+            if math.isnan(value) or value < 0:
+                raise ValueError("Path costs must be non-negative numbers")
             return value
-        vertices = [i for i in TGraph.ActiveVertexIndices(graph)
+        route = TGraph._RouteBase(graph)
+        if (edgeCosts is not None and edgeFilter is None and vertexFilter is None
+                and edgeCostFunc is None and vertexCostFunc is None and not vertexKey):
+            # edgeCosts has been checked (_RouteCosts). Rows are built when a
+            # search first reaches their vertex.
+            if isinstance(edgeCosts, TGraph._RouteCostList):
+                if edgeCosts.values is None:
+                    edgeCosts.values = edgeCosts.array.tolist()
+                edgeCosts = edgeCosts.values
+            return TGraph._RouteAdjacency(TGraph._RouteRows(route, mode), edgeCosts,
+                                          route["active"], route["active_list"])
+        vertices = [i for i in route["active_list"]
                     if vertexFilter is None or vertexFilter(graph._vertices[i])]
-        adjacency = {i: [] for i in vertices}
-        for e in graph._edges:
-            u, v = e.get("src"), e.get("dst")
-            if not e.get("active", True) or u not in adjacency or v not in adjacency or u == v: continue
+        allowed = set(vertices)
+        coordinates = {}
+        def point(i):
+            if i not in coordinates:
+                coordinates[i] = TGraph._RoutePoint(graph, i)
+            return coordinates[i]
+        # Each edge's filter and cost are evaluated once, then the cached rows,
+        # already sorted by neighbour and edge, give both traversal directions.
+        records = graph._edges
+        edge_cost = {}
+        length = str(edgeKey).lower() == "length"
+        for ei, u, v, _ in route["edge_list"]:
+            if u not in allowed or v not in allowed or u == v: continue
+            e = records[ei]
             if edgeFilter is not None and not edgeFilter(e): continue
             if edgeCostFunc is not None:
                 base = number(edgeCostFunc(e))
-            elif str(edgeKey).lower() == "length":
-                ca, cb = TGraph.Coordinates(graph, u, default=None), TGraph.Coordinates(graph, v, default=None)
+            elif edgeCosts is not None:
+                base = edgeCosts[ei]
+            elif length:
+                ca, cb = point(u), point(v)
                 base = number(e.get("dictionary", {}).get("Length", e.get("dictionary", {}).get("length",
                     math.dist(ca, cb) if ca is not None and cb is not None else 1.0)))
             else:
                 base = number(e.get("dictionary", {}).get(edgeKey, 1.0) if edgeKey else 1.0)
-            def add(a, b):
+            edge_cost[ei] = base
+        vertex_cost = {}
+        def arrival(b):
+            # Charged on arrival at b, evaluated once per vertex.
+            if b not in vertex_cost:
                 rec = graph._vertices[b]
-                vc = vertexCostFunc(rec) if vertexCostFunc else rec.get("dictionary", {}).get(vertexKey, 0) if vertexKey else 0
-                adjacency[a].append((b, e["index"], base + number(vc)))
-            directed = bool(e.get("directed", graph._directed))
-            if not directed or mode == "all": add(u, v); add(v, u)
-            elif mode == "out": add(u, v)
-            else: add(v, u)
-        for row in adjacency.values(): row.sort(key=lambda item: (item[0], item[1]))
+                vc = vertexCostFunc(rec) if vertexCostFunc else rec.get("dictionary", {}).get(vertexKey, 0)
+                vertex_cost[b] = number(vc)
+            return vertex_cost[b]
+        charged = vertexCostFunc is not None or bool(vertexKey)
+        rows, isfinite, adjacency = TGraph._RouteRows(route, mode), math.isfinite, {}
+        for u in vertices:
+            row = adjacency[u] = []
+            for v, ei in rows[u]:
+                base = edge_cost.get(ei)
+                if base is None: continue
+                cost = base + arrival(v) if charged else base
+                if isfinite(cost):
+                    row.append((v, ei, cost))
         return adjacency
 
     @staticmethod
-    def _SearchDijkstra(adjacency, source, target=None, blockedVertices=None, blockedEdges=None, deadline=None):
-        """Return a path/cost or a full distance map, with optional exclusions."""
+    def _SearchDijkstra(adjacency, source, target=None, blockedVertices=None, blockedEdges=None, deadline=None,
+                        remaining=None, bound=None):
+        """Return a path/cost or a full distance map, with optional exclusions.
+
+        With bound, a vertex v is not entered when its cost plus remaining[v], a
+        consistent lower bound on its cost to target (a list by vertex index,
+        infinite where the target cannot be reached), exceeds bound. Vertices of
+        every path within bound are searched exactly as without it, so the same
+        path is returned; a target beyond bound returns None.
+        """
         import heapq
         import time
+        heappop, heappush, inf = heapq.heappop, heapq.heappush, float("inf")
         blocked_v, blocked_e = set(blockedVertices or []), set(blockedEdges or [])
         if source not in adjacency or source in blocked_v: return None if target is not None else {}
         distances = {source: 0.0}; parents = {}; heap = [(0.0, source)]
+        get = distances.get
+        lower = remaining.__getitem__ if bound is not None else None
+        clock = time.perf_counter if deadline is not None else None
         while heap:
-            if deadline is not None and time.perf_counter() >= deadline: raise TimeoutError("Path search time limit reached")
-            cost, u = heapq.heappop(heap)
-            if cost != distances.get(u): continue
+            if clock is not None and clock() >= deadline: raise TimeoutError("Path search time limit reached")
+            cost, u = heappop(heap)
+            if cost != get(u): continue
             if u == target:
                 path, edges = [u], []
                 while u != source:
@@ -40540,16 +40788,60 @@ class TGraph:
             for v, edge, weight in adjacency[u]:
                 if v in blocked_v or edge in blocked_e: continue
                 value = cost + weight
-                if value < distances.get(v, float("inf")):
-                    distances[v] = value; parents[v] = (u, edge); heapq.heappush(heap, (value, v))
+                if value < get(v, inf):
+                    if lower is not None and value + lower(v) > bound: continue
+                    distances[v] = value; parents[v] = (u, edge); heappush(heap, (value, v))
         return None if target is not None else distances
+
+    @staticmethod
+    def _SearchLeastCost(adjacency, source, target, blockedVertices=None, blockedEdges=None, deadline=None,
+                         remaining=None, bound=None, returnPath=False):
+        """Return the least cost from source to target, or None, by A* guided by
+        remaining, a consistent lower bound on each vertex's cost to target (a
+        list by vertex index, infinite where the target cannot be reached).
+
+        With bound, a cost beyond it returns None. Exclusions only raise true
+        costs, so remaining stays a consistent lower bound under them. With
+        returnPath, returns (vertices, edges, cost) for a least-cost path, which
+        among paths of equal cost need not be the one _SearchDijkstra returns.
+        """
+        import heapq
+        import time
+        heappop, heappush, inf = heapq.heappop, heapq.heappush, float("inf")
+        blocked_v, blocked_e = set(blockedVertices or []), set(blockedEdges or [])
+        lower = remaining.__getitem__
+        if source not in adjacency or source in blocked_v or lower(source) == inf: return None
+        # Among equal estimates the vertex with the larger cost so far goes first,
+        # so ties between equal-cost paths are followed one at a time.
+        costs = {source: 0.0}; get = costs.get; heap = [(lower(source), -0.0, source)]; parents = {}
+        clock = time.perf_counter if deadline is not None else None
+        while heap:
+            if clock is not None and clock() >= deadline: raise TimeoutError("Path search time limit reached")
+            _, cost, u = heappop(heap)
+            cost = -cost
+            if cost != get(u): continue
+            if u == target:
+                if not returnPath: return cost
+                path, edges = [u], []
+                while u != source:
+                    u, edge = parents[u]; path.append(u); edges.append(edge)
+                return list(reversed(path)), list(reversed(edges)), cost
+            for v, edge, weight in adjacency[u]:
+                if v in blocked_v or edge in blocked_e: continue
+                h = lower(v)
+                if h == inf: continue  # the target cannot be reached from v
+                value = cost + weight
+                if value < get(v, inf):
+                    if bound is not None and value + h > bound: continue
+                    costs[v] = value; parents[v] = (u, edge); heappush(heap, (value + h, -value, v))
+        return None
 
     @staticmethod
     def KShortestPaths(graph, source, target, k=10, mode="out", edgeKey="Length",
                        vertexKey=None, edgeFilter=None, vertexFilter=None,
                        edgeCostFunc=None, vertexCostFunc=None, timeLimit=None,
                        returnVertices=False, returnEdges=False, returnCost=False,
-                       returnInfo=False, silent=False):
+                       returnInfo=False, silent=False, edgeCosts=None):
         """Return up to k distinct simple paths in increasing cost order (Yen).
 
         Non-negative edge costs and optional arrival vertex costs are supported.
@@ -40558,35 +40850,109 @@ class TGraph:
         append vertex records, edge records and cost to each index path, matching
         ShortestPath's result convention. returnInfo returns paths, completed and
         timedOut. A time-limited result is a sorted prefix, never an unranked list.
+        edgeCosts gives every edge's cost by edge index, as for ShortestPath; an
+        infinite cost makes the edge impassable. It overrides edgeKey and cannot
+        be combined with edgeCostFunc. With edgeCosts, where several paths have
+        the same cost, a different one of them may be returned.
         """
+        import bisect
         import heapq
         import time
         import itertools
         if isinstance(k, bool) or not isinstance(k, int) or k < 0: raise ValueError("k must be a non-negative integer")
         if timeLimit is not None and (not math.isfinite(timeLimit) or timeLimit < 0): raise ValueError("timeLimit must be finite and non-negative")
-        adjacency = TGraph._SearchNetwork(graph, mode, edgeKey, vertexKey, edgeFilter, vertexFilter, edgeCostFunc, vertexCostFunc)
+        if edgeKey is None or str(edgeKey).strip().lower() in ("", "length", "distance", "metric"):
+            edgeKey = "Length"  # Geometric length, as documented for ShortestPath.
+        array = costs = None
+        if edgeCosts is not None:
+            if not isinstance(graph, TGraph): raise TypeError("graph must be a TGraph")
+            if edgeCostFunc is not None: raise ValueError("edgeCosts and edgeCostFunc cannot be combined")
+            checked = TGraph._RouteCosts(TGraph._RouteBase(graph), edgeCosts)
+            if checked is None: raise ValueError("edgeCosts must give every edge a non-negative number or infinity")
+            array, costs = checked
+        adjacency = TGraph._SearchNetwork(graph, mode, edgeKey, vertexKey, edgeFilter, vertexFilter, edgeCostFunc, vertexCostFunc, costs)
         source, target = TGraph._SearchVertex(graph, source), TGraph._SearchVertex(graph, target)
         deadline = None if timeLimit is None else time.perf_counter() + timeLimit
         paths = []; candidates = []; seen = set(); counter = itertools.count(); timed_out = False
-        weights = {(u, v, e): w for u, row in adjacency.items() for v, e, w in row}
+        def weight(u, v, e):
+            return next(w for x, y, w in adjacency[u] if x == v and y == e)
         try:
-            first = TGraph._SearchDijkstra(adjacency, source, target, deadline=deadline) if k and target is not None else None
-            if first is not None:
-                paths.append(first); seen.add(tuple(first[1]))
+            # Only the k - len(paths) cheapest candidates can still be returned, so
+            # the cost of the last of them bounds every later spur search. Exact
+            # costs to the target (reverse search) make that bound prune the search
+            # without changing the path it finds; a candidate beyond the bound could
+            # never be popped and is not kept (its signature is, as before). The
+            # least cost itself bounds the first search in the same way.
+            remaining = None; cheapest = []
+            if k > 1 and target is not None and source in adjacency and target in adjacency:
+                reverse_mode = {"out": "in", "in": "out", "all": "all"}[mode]
+                found = False
+                if (array is not None and edgeFilter is None and vertexFilter is None
+                        and vertexCostFunc is None and not vertexKey):
+                    found = TGraph._RouteDistances(TGraph._RouteBase(graph), reverse_mode, array, target)
+                remaining = [math.inf] * len(graph._vertices)
+                if found is not False:
+                    distances, _, a = found
+                    for v, d in zip(a["order"], distances.tolist()):
+                        remaining[v] = d
+                else:
+                    reverse = {i: [] for i in adjacency}
+                    for u, row in adjacency.items():
+                        for v, e, w in row: reverse[v].append((u, e, w))
+                    for v, d in TGraph._SearchDijkstra(reverse, target, deadline=deadline).items():
+                        remaining[v] = d
+            if k and target is not None:
+                if remaining is None:
+                    first = TGraph._SearchDijkstra(adjacency, source, target, deadline=deadline)
+                elif remaining[source] < math.inf and costs is not None:
+                    first = TGraph._SearchLeastCost(adjacency, source, target, deadline=deadline,
+                                                    remaining=remaining, returnPath=True)
+                elif remaining[source] < math.inf:
+                    least = remaining[source]
+                    first = TGraph._SearchDijkstra(adjacency, source, target, deadline=deadline, remaining=remaining,
+                                                   bound=least + 1e-9 * max(1.0, abs(least)))
+                else:
+                    first = None
+                if first is not None:
+                    paths.append(first); seen.add(tuple(first[1]))
             while len(paths) < k and paths:
                 nodes, edges, _ = paths[-1]; root_cost = 0.0
+                needed = k - len(paths)
                 for i in range(len(nodes)-1):
+                    limit = cheapest[needed-1] if len(cheapest) >= needed else None
+                    slack = None if limit is None else 1e-9 * max(1.0, abs(limit))
+                    if limit is not None and root_cost > limit + slack: break  # later roots cost more
                     blocked = {p[1][i] for p in paths if len(p[1]) > i and p[0][:i+1] == nodes[:i+1] and p[1][:i] == edges[:i]}
-                    spur = TGraph._SearchDijkstra(adjacency, nodes[i], target, nodes[:i], blocked, deadline)
+                    bound = None if limit is None else limit - root_cost + slack
+                    # A cheap A* finds the spur's least cost; bounded by it, the
+                    # search below returns the path it would return unbounded,
+                    # having searched only vertices on least-cost spur paths.
+                    if costs is not None:
+                        # With edgeCosts any least-cost spur path will do (Yen
+                        # needs no particular one), so A* returns it directly.
+                        spur = TGraph._SearchLeastCost(adjacency, nodes[i], target, nodes[:i], blocked, deadline,
+                                                       remaining, bound, returnPath=True)
+                        least = None
+                    else:
+                        least = TGraph._SearchLeastCost(adjacency, nodes[i], target, nodes[:i], blocked, deadline,
+                                                        remaining, bound)
+                        spur = None
+                    if least is not None:
+                        spur = TGraph._SearchDijkstra(adjacency, nodes[i], target, nodes[:i], blocked, deadline,
+                                                      remaining, least + 1e-9 * max(1.0, abs(least)))
                     if spur:
                         pnodes = nodes[:i] + spur[0]; pedges = edges[:i] + spur[1]
                         signature = tuple(pedges)
                         if signature not in seen:
                             seen.add(signature)
-                            heapq.heappush(candidates, (root_cost + spur[2], next(counter), pnodes, pedges))
-                    root_cost += weights[(nodes[i], nodes[i+1], edges[i])]
+                            cost = root_cost + spur[2]
+                            if limit is None or cost <= limit:
+                                heapq.heappush(candidates, (cost, next(counter), pnodes, pedges))
+                                bisect.insort(cheapest, cost); del cheapest[needed:]
+                    root_cost += weight(nodes[i], nodes[i+1], edges[i])
                 if not candidates: break
                 cost, _, nodes, edges = heapq.heappop(candidates); paths.append((nodes, edges, cost))
+                if cheapest: cheapest.pop(0)
         except TimeoutError:
             timed_out = True
         output = []

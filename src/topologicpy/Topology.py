@@ -7341,13 +7341,11 @@ class Topology():
         from topologicpy.Cluster import Cluster
         from topologicpy.Dictionary import Dictionary
 
-        if not isinstance(jsonDictionary, list):
+        if isinstance(jsonDictionary, list):
+            records = jsonDictionary
+        else:
             records = [jsonDictionary]
-            # if not silent:
-            #     print("Topology.ByJSONDictionary - Error: The input JSON dictionary is not a valid list. Returning [].")
-            # return []
-
-        records = jsonDictionary
+        records = [record for record in records if isinstance(record, dict)]
         records_by_uuid = {}
         top_level_uuids = set()
         cluster_key_by_uuid = {}
@@ -16096,17 +16094,16 @@ class Topology():
             json_data[-1]['dictionary']['toplevel'] = topLevel #assign top level to the last topology
             return json_data
         
-        def addClusterKey(cluster):
-            c_uuid = Topology.UUID(cluster)
-            c_topologies = Cluster.Topologies(cluster)
-            for c_topology in c_topologies:
+        def clusterMembers(cluster):
+            # Flatten nested clusters into their non-cluster members, once
+            # each, without touching the input clusters or their members.
+            members = []
+            for c_topology in Cluster.Topologies(cluster) or []:
                 if Topology.IsInstance(c_topology, "Cluster"):
-                    c_topologies += addClusterKey(c_topology)
+                    members += clusterMembers(c_topology)
                 else:
-                    d = Topology.Dictionary(c_topology)
-                    d = Dictionary.SetValueAtKey(d, "__cluster__", c_uuid)
-                    c_topology = Topology.SetDictionary(c_topology, d)
-            return c_topologies
+                    members.append(c_topology)
+            return members
             
         json_data = []
         if not isinstance(topologies, list):
@@ -16115,18 +16112,22 @@ class Topology():
         for topology in topologies:
             if Topology.IsInstance(topology, "Topology"):
                 if Topology.IsInstance(topology, "Cluster"):
-                    c_topologies = addClusterKey(topology)
-                    clean_topologies += c_topologies
+                    c_uuid = Topology.UUID(topology)
+                    clean_topologies += [(m, c_uuid) for m in clusterMembers(topology)]
                 else:
-                    clean_topologies.append(topology)
+                    clean_topologies.append((topology, None))
         
         if len(clean_topologies) == 0:
             if not silent:
                 print("Topology.JSONString - Error: The input topologies parameter does not contain any valid topologies. Returning None.")
             return None
 
-        for topology in clean_topologies:
-            json_data += getJSONData(topology, topLevel=True, uuidKey="uuid")
+        for topology, c_uuid in clean_topologies:
+            topology_data = getJSONData(topology, topLevel=True, uuidKey="uuid")
+            if c_uuid is not None:
+                # The cluster key goes on the exported record only.
+                topology_data[-1]['dictionary']['__cluster__'] = c_uuid
+            json_data += topology_data
         json_string = json.dumps(json_data, indent=4, sort_keys=False)
         return json_string
 

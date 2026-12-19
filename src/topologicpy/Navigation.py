@@ -250,7 +250,7 @@ class Navigation:
                 descriptor=Navigation.Lift(doors,cabins,served,source=lift['source'])
                 descriptor['footprint']=Navigation._Face(Navigation._Surface(shaft,[0,0,0],served[0]))
                 connectors.append(descriptor)
-        result = NavigationModel([f for s in data['_walkable_faces'] for f in convert(s)], [f for s in data['obstacles'] for f in convert(s)], connectors, data['storeys'], {'unit': 'm', 'reader': 'TopologicPy.IFC', 'eyeHeight': eyeHeight, 'omittedSurfaces': omitted}, {k: data[k] for k in ('_obstacle_meshes', '_void_meshes')})
+        result = NavigationModel([f for s in data['_walkable_faces'] for f in convert(s)], [f for s in data['obstacles'] for f in convert(s)], connectors, data['storeys'], {'unit': 'm', 'reader': 'TopologicPy.IFC', 'eyeHeight': eyeHeight, 'omittedSurfaces': omitted, 'failedProducts': data.get('failedProducts', [])}, {k: data[k] for k in ('_obstacle_meshes', '_void_meshes')})
         result._ifc['_obstacle_faces'] = tuple((id(f) for f in result.obstacles))
         return result
 
@@ -1203,6 +1203,12 @@ class Navigation:
                 raise ValueError('Visibility edge limit exceeded. Increase maxVisibilityEdges or use a coarser/local navigation graph.')
             seen.add(k)
             edges.append({'src': a, 'dst': b, 'length': d, 'kind': kind})
+        # Grid cells lying wholly inside their surface (no clearance): node
+        # index -> (surface, column, row). Two such cells of one surface are
+        # joined exactly when they share a side, which spares the geometric
+        # adjacency test below for the interior of every floor.
+        whole_cells = {}
+        from shapely import prepare
         for surface_index,s in enumerate(floors):
             poly = Navigation._Shape(s)
             from shapely.affinity import affine_transform
@@ -1212,9 +1218,16 @@ class Navigation:
             x0, y0, x1, y1 = local.bounds
             if (x1 - x0) * (y1 - y0) / spacing ** 2 > 200000:
                 raise ValueError('Grid is too dense. Increase spacing.')
-            for x in np.arange(math.floor(x0 / spacing) * spacing, x1, spacing):
-                for y in np.arange(math.floor(y0 / spacing) * spacing, y1, spacing):
-                    for local_tile in Navigation._Polygons(local.intersection(box(x, y, x + spacing, y + spacing))):
+            prepare(local)
+            for column, x in enumerate(np.arange(math.floor(x0 / spacing) * spacing, x1, spacing)):
+                for row, y in enumerate(np.arange(math.floor(y0 / spacing) * spacing, y1, spacing)):
+                    cell = box(x, y, x + spacing, y + spacing)
+                    if not local.intersects(cell):
+                        continue
+                    whole = local.contains(cell)
+                    if whole and allowed is None:
+                        whole_cells[len(nodes)] = (surface_index, column, row)
+                    for local_tile in ([cell] if whole else Navigation._Polygons(local.intersection(cell))):
                         tile = affine_transform(local_tile, [ux, -uy, uy, ux, ox, oy])
                         usable = [tile] if allowed is None else Navigation._Polygons(tile.intersection(allowed[surface_index]))
                         for safe_tile in usable:
@@ -1236,9 +1249,17 @@ class Navigation:
             clear_floor_union = floor_union
         tree = STRtree(footprints)
         for i, p in enumerate(footprints[:floor_count]):
-            for j in tree.query(p.buffer(EPS)):
+            # The tree compares envelopes, so the EPS-grown envelope selects the
+            # same candidates as a buffered footprint without building one.
+            bx0, by0, bx1, by1 = p.bounds
+            for j in tree.query(box(bx0 - EPS, by0 - EPS, bx1 + EPS, by1 + EPS)):
                 j = int(j)
                 if j <= i or nodes[i]['storey'] != nodes[j]['storey']:
+                    continue
+                if i in whole_cells and j in whole_cells and whole_cells[i][0] == whole_cells[j][0]:
+                    ci, cj = whole_cells[i], whole_cells[j]
+                    if abs(ci[1] - cj[1]) + abs(ci[2] - cj[2]) == 1:
+                        edge(i, j)
                     continue
                 q = footprints[j]
                 common = p.boundary.intersection(q.boundary.buffer(EPS * 0.1))
@@ -1272,8 +1293,8 @@ class Navigation:
         connector_ids = []
         levels = sorted(m['storeys'], key=lambda s: s['elevation'])
 
-        def level_for(p, preferred):
-            near = [s for s in levels if s['elevation'] <= p[2] + MAX_RISE]
+        def level_for(p, preferred, rise=MAX_RISE):
+            near = [s for s in levels if s['elevation'] <= p[2] + rise]
             return max(near, key=lambda s: s['elevation'])['id'] if near else preferred
         for c in m.get('connectors', []):
             if c['type'] == 'stair':
@@ -1282,7 +1303,9 @@ class Navigation:
                 if not poly.covers(pt):
                     pt = poly.representative_point()
                 p = [pt.x, pt.y, Navigation._Height(c, pt.x, pt.y)]
-                sid = level_for(p, c['storey'])
+                # A flight's first and last risers are stair risers: a top
+                # tread one riser below a slab belongs to that slab's storey.
+                sid = level_for(p, c['storey'], maxStairRiser)
                 if storey is not None and sid != storey:
                     continue
                 i = node(p, sid, c['kind'], [c], poly, c['plane'], c.get('source'), c['group'])
@@ -1323,7 +1346,9 @@ class Navigation:
             p = nodes[i]['point']
             sid = nodes[i]['storey']
             support = unary_union([floor_union.get(sid, Polygon()), footprints[i] if footprints[i] is not None else Polygon(), extra if extra is not None else Polygon()])
-            candidates = sorted((j for j in range(floor_count) if nodes[j]['storey'] == sid and abs(nodes[j]['point'][2] - p[2]) <= MAX_RISE + EPS), key=lambda j: math.dist(nodes[j]['point'], p))
+            # Stair treads and landings reach a floor by one stair riser.
+            rise = maxStairRiser if nodes[i]['kind'] in ('tread', 'landing') else MAX_RISE
+            candidates = sorted((j for j in range(floor_count) if nodes[j]['storey'] == sid and abs(nodes[j]['point'][2] - p[2]) <= rise + EPS), key=lambda j: math.dist(nodes[j]['point'], p))
             if clearance and (nodes[i]['kind']!='ramp' or footprints[i] is not None):
                 attached=Navigation._ClearanceAttachmentPath(m,nodes,i,candidates,footprints[i],extra,obstacle(sid,p[2]),clearance,EPS,MAX_RISE)
                 if attached:
@@ -1333,9 +1358,12 @@ class Navigation:
                         edge(previous,current,'attachment');previous=current
                     edge(previous,j,'attachment')
                 return
+            grown = support.buffer(EPS) if candidates else None
+            if grown is not None:
+                prepare(grown)
             for j in candidates:
                 line = LineString([p[:2], nodes[j]['point'][:2]])
-                if not support.buffer(EPS).covers(line):
+                if not grown.covers(line):
                     continue
                 blocked = obstacle(sid, p[2])
                 if not blocked.is_empty and line.intersection(blocked).length > EPS:

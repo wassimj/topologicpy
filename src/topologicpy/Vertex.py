@@ -507,6 +507,9 @@ class Vertex():
         vertex = None
         try:
             vertex = Core.Vertex.ByCoordinates(x, y, z)
+        except ImportError:
+            # A missing geometry kernel is an installation error, not a bad vertex.
+            raise
         except:
             vertex = None
             print("Vertex.ByCoordinates - Error: Could not create a topologic vertex. Returning None.")
