@@ -8,13 +8,17 @@ def _is_null_shape(shape: Any) -> bool:
     if shape is None:
         return True
 
-    if hasattr(shape, "IsNull"):
-        try:
-            return bool(shape.IsNull())
-        except Exception:
-            pass
+    # One attribute lookup instead of hasattr and a second lookup; the same
+    # answers (hasattr only swallows AttributeError).
+    try:
+        is_null = shape.IsNull
+    except AttributeError:
+        return False
 
-    return False
+    try:
+        return bool(is_null())
+    except Exception:
+        return False
 
 
 def _same_shape(shape_a: Any, shape_b: Any) -> bool:
@@ -36,8 +40,21 @@ def _same_shape(shape_a: Any, shape_b: Any) -> bool:
 
 
 def _shape_hash(shape: Any):
-    if _is_null_shape(shape):
+    # _is_null_shape inlined: this runs for every dictionary and contents lookup.
+    if shape is None:
         return None
+
+    try:
+        is_null = shape.IsNull
+    except AttributeError:
+        is_null = None
+
+    if is_null is not None:
+        try:
+            if is_null():
+                return None
+        except Exception:
+            pass
 
     try:
         return hash(shape)
