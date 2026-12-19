@@ -15170,6 +15170,15 @@ class Topology():
             returnProvenance=returnProvenance,
         )
 
+    # Lower-case type names IsInstance answers with isinstance on a backend class.
+    _ISINSTANCE_NAMES = {
+        "vertex": "Vertex", "edge": "Edge", "wire": "Wire", "face": "Face",
+        "shell": "Shell", "cell": "Cell", "cellcomplex": "CellComplex",
+        "cluster": "Cluster", "topology": "Topology", "dictionary": "Dictionary",
+        "context": "Context",
+    }
+    _ISINSTANCE_CLASSES = (None, {})
+
     @staticmethod
     def IsInstance(topology, type: str, silent: bool = True):
         """
@@ -15199,6 +15208,20 @@ class Topology():
             return None
 
         t = type.lower()
+
+        # Fast path for the backend classes: the same isinstance test as below,
+        # with the class looked up once per backend instead of on every call.
+        name = Topology._ISINSTANCE_NAMES.get(t)
+        if name is not None:
+            backend = Core.Backend()
+            cached_backend, classes = Topology._ISINSTANCE_CLASSES
+            if cached_backend is not backend:
+                classes = {}
+                Topology._ISINSTANCE_CLASSES = (backend, classes)
+            cls = classes.get(name)
+            if cls is None:
+                cls = classes[name] = Core.Namespace(name)
+            return isinstance(topology, cls)
 
         if not t in ["vertex", "edge", "wire", "face", "shell", "cell", "cellcomplex", "cluster", "topology", "context", "aperture", "dictionary", "graph", "tgraph"]:
             if not silent:
