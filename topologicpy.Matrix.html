@@ -196,7 +196,7 @@
 <td><p>Inverts the input matrix.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Matrix.Matrix.Multiply" title="topologicpy.Matrix.Matrix.Multiply"><code class="xref py py-obj docutils literal notranslate"><span class="pre">Multiply</span></code></a>(matA, matB)</p></td>
-<td><p>Multiplies two matrices (matA and matB).</p></td>
+<td><p>Multiplies two matrices (matA and matB) and returns the matrix product matA x matB.</p></td>
 </tr>
 <tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Matrix.Matrix.Subtract" title="topologicpy.Matrix.Matrix.Subtract"><code class="xref py py-obj docutils literal notranslate"><span class="pre">Subtract</span></code></a>(matA, matB)</p></td>
 <td><p>Subtracts the two input matrices.</p></td>
@@ -414,8 +414,9 @@ source = [
 <dl class="py method">
 <dt class="sig sig-object py" id="topologicpy.Matrix.Matrix.Multiply">
 <em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">Multiply</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">matA</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">matB</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.Matrix.Matrix.Multiply" title="Permalink to this definition"></a></dt>
-<dd><p>Multiplies two matrices (matA and matB). The first matrix (matA) is applied first in the transformation,
-followed by the second matrix (matB).</p>
+<dd><p>Multiplies two matrices (matA and matB) and returns the matrix product matA x matB.
+When the result is used as a transformation matrix acting on column vectors (as in Topology.Transform),
+the second matrix (matB) is applied first, followed by the first matrix (matA).</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters</dt>
 <dd class="field-odd"><dl class="simple">

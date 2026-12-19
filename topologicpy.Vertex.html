@@ -660,7 +660,7 @@ using the 2D left-hand normal direction of the input edge.</p>
 </dd>
 <dt><strong>topology</strong><span class="classifier">Topology</span></dt><dd><p>The input topology.</p>
 </dd>
-<dt><strong>includeCentroid</strong><span class="classifier">bool</span></dt><dd><p>If set to True, the centroid of the input topology will be considered in finding the nearest subTopology to the input vertex. Default is True.</p>
+<dt><strong>includeCentroid</strong><span class="classifier">bool</span></dt><dd><p>If set to True, the centroid of the input topology will be considered in finding the nearest subTopology to the input vertex. The centroid is only considered if it lies on the input topology. Default is True.</p>
 </dd>
 <dt><strong>mantissa</strong><span class="classifier">int , optional</span></dt><dd><p>The number of decimal places to round the result to. Default is 6.</p>
 </dd>
@@ -1305,7 +1305,8 @@ to the closest sub-topology in the input topology, optionally including its cent
 <dt><strong>topology</strong><span class="classifier">Topology</span></dt><dd><p>The input topology.</p>
 </dd>
 <dt><strong>includeCentroid</strong><span class="classifier">bool</span></dt><dd><p>If set to True, the centroid of the input topology will be considered in finding
-the nearest subTopology to the input vertex. Default is True.</p>
+the nearest subTopology to the input vertex. The centroid is only considered if
+it lies on the input topology. Default is True.</p>
 </dd>
 <dt><strong>mantissa</strong><span class="classifier">int , optional</span></dt><dd><p>The number of decimal places to round the result to. Default is 6.</p>
 </dd>
