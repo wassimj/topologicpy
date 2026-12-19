@@ -6850,6 +6850,7 @@ m       key : str or list or tuple , optional
         modifier: Any,
         apply_one,
         subtopologies: bool = True,
+        congruent: bool = False,
     ) -> None:
         """Attach transformed contents to the exact images of their hosts.
 
@@ -6858,10 +6859,16 @@ m       key : str or list or tuple , optional
         applied to the host) and added to the counterpart reported by the
         modifier's ``ModifiedShape``. This must run before the result shape is
         wrapped so that the wrapper reads the transferred contents.
+
+        ``congruent`` marks a rigid transform or a copy. The image of a solid
+        is then as valid as the solid itself, so its Cell wrapper is built
+        without repeating the full validity check.
         """
         if _is_null_shape(source_shape) or _is_null_shape(result_shape) or modifier is None:
             return
         manager = AttributeManager.GetInstance()
+        if not manager.AnyContents():
+            return
         pairs = [(source_shape, result_shape)]
         if subtopologies:
             for shape_type in (TopAbs_VERTEX, TopAbs_EDGE, TopAbs_WIRE, TopAbs_FACE,
@@ -6879,7 +6886,11 @@ m       key : str or list or tuple , optional
             contents = manager.GetContents(source_host)
             if not contents:
                 continue
-            host = Topology.ByOcctShape(target_host)
+            if congruent and target_host.ShapeType() == TopAbs_SOLID:
+                from .cell import Cell
+                host = Cell(shape=topods_Solid(target_host), shells=[])
+            else:
+                host = Topology.ByOcctShape(target_host)
             if host is None:
                 continue
             for content in contents:
@@ -7135,6 +7146,7 @@ m       key : str or list or tuple , optional
                         Topology._transfer_contents_by_modifier(
                             shape, new_shape, maker,
                             lambda content: Topology._apply_rigid(content, trsf, True),
+                            congruent=True,
                         )
                         result = Topology.ByOcctShape(new_shape)
                         if result is not None:
@@ -7429,6 +7441,7 @@ m       key : str or list or tuple , optional
             shape, copied_shape, copier,
             lambda content: content.Copy(),
             subtopologies=False,
+            congruent=True,
         )
 
         # ------------------------------------------------------------------
@@ -7831,6 +7844,7 @@ m       key : str or list or tuple , optional
         Topology._transfer_contents_by_modifier(
             shape, copied_shape, copier,
             lambda content: content.DeepCopy(),
+            congruent=True,
         )
 
         # ------------------------------------------------------------------

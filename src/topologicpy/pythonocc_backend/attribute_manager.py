@@ -270,6 +270,10 @@ class AttributeManager:
     def HasContents(self, shape: Any) -> bool:
         return self._has_value(self._contents, shape)
 
+    def AnyContents(self) -> bool:
+        """Return True if any shape has stored contents."""
+        return bool(self._contents)
+
     # ------------------------------------------------------------------
     # Contexts
     # ------------------------------------------------------------------

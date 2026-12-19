@@ -150,3 +150,35 @@ def test_copy_keeps_root_contents_and_deep_copy_keeps_apertures():
     result = Topology.Copy(host)
     assert len(Topology.Contents(result)) == 1
     assert len(Topology.Apertures(Topology.Copy(host, deep=True), subTopologyType="all")) == 1
+
+
+CELL_OPERATIONS = {
+    "Translate": lambda t: Topology.Translate(t, 10, 0, 0),
+    "Rotate": lambda t: Topology.Rotate(t, origin=Vertex.Origin(), axis=[0, 0, 1], angle=90),
+    "Scale": lambda t: Topology.Scale(t, origin=Vertex.Origin(), x=2, y=2, z=2),
+    "DeepCopy": lambda t: Topology.Copy(t, deep=True),
+}
+
+
+@pytest.mark.parametrize("name", list(CELL_OPERATIONS))
+def test_cell_contents_of_a_cellcomplex_follow_their_cells(name):
+    from topologicpy.CellComplex import CellComplex
+
+    complex_ = CellComplex.Prism(width=2, length=2, height=1, uSides=2, vSides=2, wSides=1)
+    cells = Topology.Cells(complex_)
+    markers = [Topology.Centroid(cell) for cell in cells]
+    complex_ = Topology.AddContent(complex_, markers, subTopologyType="cell", silent=True)
+
+    result = CELL_OPERATIONS[name](complex_)
+
+    result_cells = Topology.Cells(result)
+    assert len(result_cells) == 4
+    for cell in result_cells:
+        assert Topology.IsInstance(cell, "Cell")
+        contents = Topology.Contents(cell)
+        assert len(contents) == 1
+        # The marker sits at its transformed cell's centroid, and its context
+        # is that cell.
+        assert _coords(contents[0]) == pytest.approx(_coords(cell), abs=1e-6)
+        hosts = [context.Topology() for context in Topology.Contexts(contents[0])]
+        assert any(Topology.IsSame(host, cell) for host in hosts)
