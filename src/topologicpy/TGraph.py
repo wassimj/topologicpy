@@ -40550,10 +40550,12 @@ class TGraph:
         use; or None if an edge has no cost, or a cost that is NaN or negative.
         Infinity is allowed.
         """
-        if "ids" not in base:
-            base["ids"] = [ei for ei, _, _, _ in base["edge_list"]]
-            base["max_id"] = max(base["ids"], default=-1)
-        ids, max_id = base["ids"], base["max_id"]
+        known = base.get("ids")
+        if known is None:
+            # One assignment, so a thread reading the cache sees both or neither.
+            listed = [ei for ei, _, _, _ in base["edge_list"]]
+            known = base["ids"] = (listed, max(listed, default=-1))
+        ids, max_id = known
         try:
             import numpy as np
             array = np.asarray(edgeCosts, dtype=float)

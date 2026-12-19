@@ -12291,14 +12291,20 @@ TopologyUtility = Topology
 
 
 def _topology_uuid_get(self):
-    value = self.__dict__.get("_uuid_value")
+    state = self.__dict__
+    value = state.get("_uuid_value")
     if value is None:
-        value = self.__dict__["_uuid_value"] = _new_uuid()
+        # setdefault is atomic: threads reading a new wrapper's identifier at
+        # the same time all get the one stored first.
+        value = state.setdefault("_uuid_value", _new_uuid())
     return value
 
 
 def _topology_uuid_set(self, value):
-    self.__dict__["_uuid_value"] = value
+    if value is None:
+        self.__dict__.pop("_uuid_value", None)  # made on first read
+    else:
+        self.__dict__["_uuid_value"] = value
 
 
 # Replaces the dataclass default: passing or setting _uuid still works, and an
