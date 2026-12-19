@@ -7341,13 +7341,11 @@ class Topology():
         from topologicpy.Cluster import Cluster
         from topologicpy.Dictionary import Dictionary
 
-        if not isinstance(jsonDictionary, list):
+        if isinstance(jsonDictionary, list):
+            records = jsonDictionary
+        else:
             records = [jsonDictionary]
-            # if not silent:
-            #     print("Topology.ByJSONDictionary - Error: The input JSON dictionary is not a valid list. Returning [].")
-            # return []
-
-        records = jsonDictionary
+        records = [record for record in records if isinstance(record, dict)]
         records_by_uuid = {}
         top_level_uuids = set()
         cluster_key_by_uuid = {}

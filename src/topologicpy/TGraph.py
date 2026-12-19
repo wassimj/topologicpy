@@ -40484,6 +40484,7 @@ class TGraph:
 
         Vertex cost is charged on arrival; the source has no entry charge.
         Self-loops are excluded from simple paths. Parallel edges retain IDs.
+        An infinite cost makes the edge impassable, as in ShortestPath.
         """
         if not isinstance(graph, TGraph):
             raise TypeError("graph must be a TGraph")
@@ -40491,8 +40492,8 @@ class TGraph:
             raise ValueError("mode must be 'out', 'in', or 'all'")
         def number(value):
             value = float(value)
-            if not math.isfinite(value) or value < 0:
-                raise ValueError("Path costs must be finite and non-negative")
+            if math.isnan(value) or value < 0:
+                raise ValueError("Path costs must be non-negative numbers")
             return value
         vertices = [i for i in TGraph.ActiveVertexIndices(graph)
                     if vertexFilter is None or vertexFilter(graph._vertices[i])]
@@ -40512,7 +40513,9 @@ class TGraph:
             def add(a, b):
                 rec = graph._vertices[b]
                 vc = vertexCostFunc(rec) if vertexCostFunc else rec.get("dictionary", {}).get(vertexKey, 0) if vertexKey else 0
-                adjacency[a].append((b, e["index"], base + number(vc)))
+                cost = base + number(vc)
+                if math.isfinite(cost):
+                    adjacency[a].append((b, e["index"], cost))
             directed = bool(e.get("directed", graph._directed))
             if not directed or mode == "all": add(u, v); add(v, u)
             elif mode == "out": add(u, v)
@@ -40564,6 +40567,8 @@ class TGraph:
         import itertools
         if isinstance(k, bool) or not isinstance(k, int) or k < 0: raise ValueError("k must be a non-negative integer")
         if timeLimit is not None and (not math.isfinite(timeLimit) or timeLimit < 0): raise ValueError("timeLimit must be finite and non-negative")
+        if edgeKey is None or str(edgeKey).strip().lower() in ("", "length", "distance", "metric"):
+            edgeKey = "Length"  # Geometric length, as documented for ShortestPath.
         adjacency = TGraph._SearchNetwork(graph, mode, edgeKey, vertexKey, edgeFilter, vertexFilter, edgeCostFunc, vertexCostFunc)
         source, target = TGraph._SearchVertex(graph, source), TGraph._SearchVertex(graph, target)
         deadline = None if timeLimit is None else time.perf_counter() + timeLimit
