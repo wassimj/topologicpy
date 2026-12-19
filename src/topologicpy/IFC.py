@@ -17637,7 +17637,7 @@ class IFC:
             p = Navigation._Shape(s).representative_point()
             z = Navigation._Height(s, p.x, p.y)
             raw_faces.extend((Navigation._Surface(part, s['plane'], s['storey'], source=s['source']) for part in Navigation._Polygons(Navigation._Shape(s).difference(opening_cut(int(s['source']), z)))))
-        return {'_walkable_faces': raw_faces, '_obstacle_meshes': obstacles, '_void_meshes': {k: [meshes[i] for i in ids if i in meshes] for k, ids in parsed['voids'].items()}, 'storeys': sorted(storeys, key=lambda s: s['elevation']), 'connectors': connectors, 'lifts': lifts, 'doors': doors, 'obstacles': walking_cuts}
+        return {'_walkable_faces': raw_faces, '_obstacle_meshes': obstacles, '_void_meshes': {k: [meshes[i] for i in ids if i in meshes] for k, ids in parsed['voids'].items()}, 'storeys': sorted(storeys, key=lambda s: s['elevation']), 'connectors': connectors, 'lifts': lifts, 'doors': doors, 'obstacles': walking_cuts, 'failedProducts': parsed.get('failed', [])}
 
     @staticmethod
     def _NavigationBoxMesh(bounds):
@@ -17742,6 +17742,35 @@ class IFC:
         @property
         def PredefinedType(self):
             return self.entity.args[8] if len(self.entity.args) > 8 and self.type in {'IFCSLAB', 'IFCSLABSTANDARDCASE', 'IFCSLABELEMENTEDCASE', 'IFCROOF', 'IFCTRANSPORTELEMENT'} else None
+
+    @staticmethod
+    def _NavigationMeshData(model, includeTypes, excludeTypes):
+        """IFC.MeshData for navigation, keeping going past a failed product.
+
+        One element whose geometry cannot be built (for example an opening
+        Boolean on an open shell) must not discard a whole building's walkable
+        surfaces. Failed products are skipped and listed in ``failed``.
+        """
+        if not isinstance(model, IFCModel):
+            return None
+        scale = IFC._import_geometry_scale(model, None, silent=True)
+        if scale is None:
+            return None
+        data = {'vertices': [], 'edges': [], 'faces': [], 'product_ranges': [], 'failed': []}
+        for product in IFCFastTopology.ProductsByEntities(model.entities, includeTypes, excludeTypes):
+            try:
+                mesh = IFC._model_mesh_data(model, product, scale=scale)
+            except (ValueError, TypeError, ArithmeticError) as error:
+                data['failed'].append({'id': product.id, 'type': product.type, 'error': str(error)})
+                continue
+            if not mesh or not mesh.get('vertices'):
+                continue
+            v0, f0 = len(data['vertices']), len(data['faces'])
+            data['vertices'].extend(mesh.get('vertices') or [])
+            data['edges'].extend([[a + v0, b + v0] for a, b in (mesh.get('edges') or [])])
+            data['faces'].extend([[index + v0 for index in face] for face in (mesh.get('faces') or [])])
+            data['product_ranges'].append({'id': product.id, 'type': product.type, 'start': v0, 'end': len(data['vertices']), 'face_start': f0, 'face_end': len(data['faces'])})
+        return data
 
     @staticmethod
     def _NavigationRead(model):
@@ -17879,7 +17908,7 @@ class IFC:
                 z = placement(e.args[5])[2, 3] * scale if ref(e.args[5]) else float(e.args[9] or 0) * scale
                 storeys.append({'id': str(e.id), 'name': e.args[2] or f'Storey {len(storeys) + 1}', 'elevation': float(z)})
         represented_types = sorted({e.type for e in entities.values() if len(e.args) > 6 and (definition := ref(e.args[6])) is not None and (definition.type == 'IFCPRODUCTDEFINITIONSHAPE')})
-        data = IFC.MeshData(model, includeTypes=represented_types, excludeTypes=['IfcSpace', 'IfcAnnotation'], dictionaryMode='none', ontology=False, silent=True)
+        data = IFC._NavigationMeshData(model, represented_types, ['IfcSpace', 'IfcAnnotation'])
         if not data:
             raise ValueError('TopologicPy could not extract IFC geometry.')
 
@@ -18037,7 +18066,7 @@ class IFC:
         for ident, mesh in list(meshes.items()):
             if objects[ident].is_a('IfcFurnishingElement') or objects[ident].is_a('IfcOpeningElement'):
                 meshes[ident] = IFC._NavigationBoxMesh(mesh['bounds'])
-        return {'model': model, 'entities': entities, 'meshes': meshes, 'objects': objects, 'storeys': storeys, 'parents': parents, 'children': children, 'voids': voids, 'container': container, 'ancestor': ancestor, 'scale': scale, 'ref': ref, 'placement': placement, 'original_vertices': original_vertices, 'original_triangles': original_triangles}
+        return {'model': model, 'entities': entities, 'meshes': meshes, 'objects': objects, 'storeys': storeys, 'parents': parents, 'children': children, 'voids': voids, 'container': container, 'ancestor': ancestor, 'scale': scale, 'ref': ref, 'placement': placement, 'original_vertices': original_vertices, 'original_triangles': original_triangles, 'failed': data.get('failed', [])}
 
 # Analytical IFC exchange implementation
 def _analytical_export_elements(topology):
