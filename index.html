@@ -4,7 +4,7 @@
   <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TopologicPy BIM2BEM: Honeybee alignment for OpenStudio 3.11.0 seeds &mdash; topologicpy 0.9.97 documentation</title>
+  <title>BIM2BEM compatibility regression fix &mdash; topologicpy 0.9.97 documentation</title>
       <link rel="stylesheet" href="_static/pygments.css" type="text/css" />
       <link rel="stylesheet" href="_static/css/theme.css" type="text/css" />
   <!--[if lt IE 9]>
@@ -63,7 +63,7 @@
           <div role="navigation" aria-label="Page navigation">
   <ul class="wy-breadcrumbs">
       <li><a href="#" class="icon icon-home"></a> &raquo;</li>
-      <li>TopologicPy BIM2BEM: Honeybee alignment for OpenStudio 3.11.0 seeds</li>
+      <li>BIM2BEM compatibility regression fix</li>
       <li class="wy-breadcrumbs-aside">
             <a href="_sources/index.rst.txt" rel="nofollow"> View page source</a>
       </li>
@@ -97,142 +97,43 @@
     text-align: unset;
 }
 </style>
-<section id="topologicpy-bim2bem-honeybee-alignment-for-openstudio-3-11-0-seeds">
-<h1>TopologicPy BIM2BEM: Honeybee alignment for OpenStudio 3.11.0 seeds<a class="headerlink" href="#topologicpy-bim2bem-honeybee-alignment-for-openstudio-3-11-0-seeds" title="Permalink to this heading"></a></h1>
-<section id="install">
-<h2>Install<a class="headerlink" href="#install" title="Permalink to this heading"></a></h2>
-<p>This is an overlay for the previously delivered TopologicPy BIM2BEM 3.11.0 update.
-Extract the ZIP into the root of your TopologicPy checkout, preserving paths,
-and allow replacement of the two Python modules. It adds one packaged data
-asset and one optional development utility:</p>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">src/topologicpy/Honeybee.py</span></code>: replacement module retaining the existing public
-methods and their positional parameter order.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">src/topologicpy/SpaceClassification.py</span></code>: the shared classifier with a small
-change to decode JSON-serialized conditioning mappings from topology
-dictionaries, including an HBJSON round-trip into EnergyModel.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">src/topologicpy/assets/EnergyModel/TPY_HoneybeePrograms-3.11.0.json</span></code>:
-portable load and schedule data derived from all nine audited OpenStudio seeds.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">tools/build_honeybee_program_catalog.py</span></code>: reproducible offline generator.</p></li>
-</ul>
-<p>The previously revised IFC.py and EnergyModel.py, the nine OSM seeds and their
-space-type sidecars remain unchanged. The existing package-data rule
-<code class="docutils literal notranslate"><span class="pre">assets/EnergyModel/*.json</span></code> includes the new asset. Reinstall your editable
-checkout if necessary and restart your Jupyter kernel.</p>
-<p>From your checkout in the intended environment:</p>
-<div class="highlight-powershell notranslate"><div class="highlight"><pre><span></span><span class="n">python</span> <span class="n">-m</span> <span class="n">pip</span> <span class="n">install</span> <span class="n">-e</span> <span class="s2">".[honeybee]"</span>
+<section id="bim2bem-compatibility-regression-fix">
+<h1>BIM2BEM compatibility regression fix<a class="headerlink" href="#bim2bem-compatibility-regression-fix" title="Permalink to this heading"></a></h1>
+<p>Extract into the TopologicPy repository root after installing the earlier
+BIM2BEM and Honeybee updates. Overwrite the three files at the corresponding
+paths. No changes to IFC.py, EnergyModel.py, SpaceClassification.py or the
+seed catalogue are needed.</p>
+<section id="changes">
+<h2>Changes<a class="headerlink" href="#changes" title="Permalink to this heading"></a></h2>
+<ol class="arabic simple">
+<li><p>Honeybee’s three HBJSON import entry points retain their original eleven
+dictionary keys by default. Pass includeUserData=True to return the
+model-level user_data as a twelfth key. Per-topology semantic metadata is
+still attached in both modes.</p></li>
+<li><p>The existing Honeybee unit tests use lightweight fake geometry classes.
+Their Dictionary fake now implements ByPythonDictionary and the
+SetDictionary fake accepts the current silent parameter. This mirrors the
+real APIs. All previous assertions are retained, with additional assertions
+for the model metadata opt-in, forwarding, and room semantic metadata.</p></li>
+<li><p>The IFC signature test explicitly checks the three added optional
+classification arguments, with None defaults. The earlier six parameters
+retain their order and existing defaults. The production IFC implementation
+is unchanged.</p></li>
+</ol>
+</section>
+<section id="validation">
+<h2>Validation<a class="headerlink" href="#validation" title="Permalink to this heading"></a></h2>
+<p>Compared against the current GitHub test files and production Honeybee.py.
+Reproduced the four reported failures with the original versions (4 failed,
+4 passed across the targeted selection). Ran the same selection with the
+patch: 8 passed, 7 warnings. The warnings are for the existing output file
+test and the pytest marker configuration absent from the isolated test
+environment.</p>
+<p>Run in your existing checkout:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">python</span> <span class="o">-</span><span class="n">m</span> <span class="n">pytest</span> <span class="o">-</span><span class="n">q</span> <span class="n">tests</span><span class="o">/</span><span class="n">test_Honeybee</span><span class="o">.</span><span class="n">py</span> <span class="n">tests</span><span class="o">/</span><span class="n">test_IFCAnalyticalModel</span><span class="o">.</span><span class="n">py</span><span class="p">::</span><span class="n">test_public_signature</span>
 </pre></div>
 </div>
-<p>The legacy direct gbXML validation routines also use lxml; ensure it is installed
-if you are exporting or validating gbXML. OpenStudio is unnecessary at runtime
-for the Honeybee export using the packaged catalogue.</p>
-</section>
-<section id="workflow">
-<h2>Workflow<a class="headerlink" href="#workflow" title="Permalink to this heading"></a></h2>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">topologicpy.Honeybee</span><span class="w"> </span><span class="kn">import</span> <span class="n">Honeybee</span>
-
-<span class="c1"># cc is the analytical CellComplex returned by your existing IFC pipeline.</span>
-<span class="n">preview</span> <span class="o">=</span> <span class="n">Honeybee</span><span class="o">.</span><span class="n">ResolveSpaceTypes</span><span class="p">(</span>
-    <span class="n">cc</span><span class="p">,</span> <span class="n">programArchetype</span><span class="o">=</span><span class="s2">"MixedUse"</span><span class="p">,</span> <span class="n">programSource</span><span class="o">=</span><span class="s2">"seed"</span><span class="p">,</span>
-    <span class="n">unclassifiedPolicy</span><span class="o">=</span><span class="s2">"warn"</span>
-<span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">preview</span><span class="p">[</span><span class="s2">"by_space_type"</span><span class="p">],</span> <span class="n">preview</span><span class="p">[</span><span class="s2">"by_status"</span><span class="p">])</span>
-
-<span class="n">model</span><span class="p">,</span> <span class="n">report</span> <span class="o">=</span> <span class="n">Honeybee</span><span class="o">.</span><span class="n">ModelByTopology</span><span class="p">(</span>
-    <span class="n">cc</span><span class="p">,</span> <span class="n">programArchetype</span><span class="o">=</span><span class="s2">"MixedUse"</span><span class="p">,</span> <span class="n">programSource</span><span class="o">=</span><span class="s2">"seed"</span><span class="p">,</span>
-    <span class="n">unclassifiedPolicy</span><span class="o">=</span><span class="s2">"error"</span><span class="p">,</span> <span class="n">returnReport</span><span class="o">=</span><span class="kc">True</span>
-<span class="p">)</span>
-<span class="n">Honeybee</span><span class="o">.</span><span class="n">ExportToHBJSON</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="s2">"building.hbjson"</span><span class="p">,</span> <span class="n">overwrite</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-</pre></div>
-</div>
-<p>For mixed buildings, the MixedUse seed is the recommended starting point.
-The other archetypes are OfficeBuilding, Residential, Educational, Healthcare,
-Retail, Hotel, Restaurant and IndustrialWarehouse. Use the matching archetype
-in EnergyModel’s OSM template selection when comparing results.</p>
-<p>The same English/German/French/Spanish/Italian shared vocabulary, explicit IFC
-classification evidence, override maps, and category-dependent conditioning are
-used for both export paths. For example:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">model</span><span class="p">,</span> <span class="n">report</span> <span class="o">=</span> <span class="n">Honeybee</span><span class="o">.</span><span class="n">ModelByTopology</span><span class="p">(</span>
-    <span class="n">cc</span><span class="p">,</span> <span class="n">programArchetype</span><span class="o">=</span><span class="s2">"Residential"</span><span class="p">,</span> <span class="n">programSource</span><span class="o">=</span><span class="s2">"seed"</span><span class="p">,</span>
-    <span class="n">spaceTypeOverrides</span><span class="o">=</span><span class="p">{</span><span class="s2">"&lt;source IFC GlobalId or exact space name&gt;"</span><span class="p">:</span> <span class="s2">"Bedroom"</span><span class="p">},</span>
-    <span class="n">conditioningMap</span><span class="o">=</span><span class="p">{</span><span class="s2">"Bedroom"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"mode"</span><span class="p">:</span> <span class="s2">"conditioned"</span><span class="p">,</span>
-                                  <span class="s2">"heating"</span><span class="p">:</span> <span class="mi">19</span><span class="p">,</span> <span class="s2">"cooling"</span><span class="p">:</span> <span class="mi">26</span><span class="p">}},</span>
-    <span class="n">unclassifiedPolicy</span><span class="o">=</span><span class="s2">"error"</span><span class="p">,</span> <span class="n">returnReport</span><span class="o">=</span><span class="kc">True</span>
-<span class="p">)</span>
-</pre></div>
-</div>
-<p>An override can select a canonical category, exact space-type name from the
-selected OSM seed, or installed Honeybee program identifier. A category-to-type
-mapping can also be supplied with spaceTypeMap. Use the exact name if the seed
-contains multiple choices for a broad category. Project-specific language aliases
-and formal classification codes are supported through the shared maps.
-Explicit native-standard identifiers may be selected in seed mode; the requested
-program is then a deliberate exception to the shared seed loads.</p>
-<section id="program-source">
-<h3>Program source<a class="headerlink" href="#program-source" title="Permalink to this heading"></a></h3>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">seed</span></code>: require the portable catalogue, recommended for consistent operational
-assumptions across Honeybee and EnergyModel.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">auto</span></code> (default): prefer that catalogue. If absent, issue a warning and use the
-native standards library. If an installed source seed adjacent to the
-catalogue has changed, fail with instructions to regenerate the data.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">standards</span></code>: use installed Honeybee standards, by default 2019. Approximate
-proxies, for example native whole-apartment programs for residential rooms,
-are reported as fallbacks. Other editions can be requested, but missing
-identifiers are not silently substituted from a different edition.</p></li>
-</ul>
-<p>The default fallback comes from the chosen archetype. An explicit
-defaultProgramIdentifier may be supplied. Use unclassifiedPolicy=”error” to
-reject unresolved assignments and proxies, “warn” to warn while retaining a
-declared fallback, or “fallback” to accept fallback assignments with a report.
-Always inspect the counts and area coverage. Exact manual overrides that fail
-resolution are errors.</p>
-<p>The report is available both as the optional second return value and under
-model.user_data[“TPY_spaceClassificationReport”]. Each room records category,
-evidence, source IDs, confidence, assigned program, and conditioning policy.
-The original geometry/provenance key conventions remain readable and new
-classification metadata uses <a href="#id1"><span class="problematic" id="id2">TPY_</span></a>. Older <a href="#id3"><span class="problematic" id="id4">TOPOLOGIC_</span></a> labels are accepted as input.</p>
-</section>
-</section>
-<section id="scope-and-assumptions">
-<h2>Scope and assumptions<a class="headerlink" href="#scope-and-assumptions" title="Permalink to this heading"></a></h2>
-<p>The catalogue contains 234 program definitions, including separately named
-mixed-use definitions, and 107 deduplicated schedule definitions. Program loads
-come from the actual previously delivered audited seed assets. The portable
-format preserves applicable people density and activity, lighting, electric
-equipment, ventilation, infiltration, load fractions, and annual daily profile
-rules including holiday and design-day schedules. The original seeds contain
-no gas or service hot-water demands. Source SHA-256 values are recorded in the
-catalogue and the selected source is recorded in the assignment report. This
-is a preliminary energy-load modelling dataset; its assumptions require
-project-specific review.</p>
-<p>Conditioned rooms have ideal-air systems and shared constant setpoint policies
-(default 20/25 C); reduced-conditioning categories receive their shared
-category defaults and unconditioned zones have neither HVAC nor thermostats.
-Humidity control is now opt-in via explicit setpoints. Service hot-water demand
-is disabled by default; native standards SHW can be retained explicitly with
-includeServiceHotWater=True. No service-water system or fabricated uniform
-demand is added. Outdoor volumes must be excluded from thermal export.
-Void, shaft, plenum, lift and attic categories are excluded from floor area.</p>
-<p>Honeybee retains its existing construction-set selection (default generic).
-The catalogue intentionally does not translate the OSM seed constructions,
-HVAC/plant, weather, site, or simulation controls. Honeybee and EnergyModel can
-therefore share occupancy and load assumptions and classification without
-guaranteeing identical simulation results. Ventilation implementation and
-calendar conventions can also differ between simulation workflows. Select
-project-specific construction, climate, systems and schedules as appropriate.
-No complete annual EnergyPlus comparison has been performed.</p>
-</section>
-<section id="regenerate-the-portable-catalogue">
-<h2>Regenerate the portable catalogue<a class="headerlink" href="#regenerate-the-portable-catalogue" title="Permalink to this heading"></a></h2>
-<p>After editing the seeds or their space-type sidecars, regenerate the asset with
-OpenStudio SDK 3.11.0 installed:</p>
-<div class="highlight-powershell notranslate"><div class="highlight"><pre><span></span><span class="n">python</span> <span class="n">tools</span><span class="p">/</span><span class="n">build_honeybee_program_catalog</span><span class="p">.</span><span class="n">py</span> <span class="n">src</span><span class="p">/</span><span class="n">topologicpy</span><span class="p">/</span><span class="n">assets</span><span class="p">/</span><span class="n">EnergyModel</span> <span class="n">src</span><span class="p">/</span><span class="n">topologicpy</span><span class="p">/</span><span class="n">assets</span><span class="p">/</span><span class="n">EnergyModel</span><span class="p">/</span><span class="n">TPY_HoneybeePrograms</span><span class="p">-</span><span class="n">3</span><span class="p">.</span><span class="n">11</span><span class="p">.</span><span class="n">0</span><span class="p">.</span><span class="n">json</span>
-</pre></div>
-</div>
-<p>The generator targets the audited seeds’ load structures and annual schedule
-rules. It is not a general translator for arbitrary OSM models. Review and
-extend its validation before adopting other OSM load or schedule structures.</p>
+<p>The complete 4,000+ test suite was not rerun in the isolated environment.</p>
 <div class="toctree-wrapper compound">
 <p class="caption" role="heading"><span class="caption-text">Contents:</span></p>
 <ul>
