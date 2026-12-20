@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import warnings
 import json
+from functools import lru_cache
 
 class Honeybee:
     @staticmethod
@@ -81,7 +82,8 @@ class Honeybee:
             - 'orphanedShades': list of Faces (context/top-level shade faces that failed to have a parent cell)
             - 'orphanedApertures': list of Faces (apertures that failed to have a parent face)
             - 'orphanedDoors': list of Faces (doors that failed to have a parent face)
-            - 'properties': hierarchical dict copied verbatim from HBJSON['properties']
+            - 'properties': hierarchical energy and radiance dictionaries
+            - 'user_data': model metadata, including a TPY classification report when supplied
         """
 
         from topologicpy.Vertex import Vertex
@@ -148,14 +150,51 @@ class Honeybee:
             return None
 
         def _attach_all(top: Topology, full_py_dict: Dict[str, Any]) -> Topology:
-            # Attach the entire available dict (no filtering)
+            if top is None:
+                return None
+            from topologicpy.SpaceClassification import canonicalize, get_key
+            data = dict(full_py_dict)
+            user = full_py_dict.get("user_data") or {}
+            if isinstance(user, dict):
+                user = canonicalize(user)
+                for key, value in user.items():
+                    if str(key).startswith(("TPY_", "tpy_", "bim2bem_", "ifc_source_")) or key in (
+                            "kind", "surface_role", "opening_id", "host_boundary_id", "physical_or_virtual",
+                            "glazing_geometry", "shading_id", "building_id"):
+                        if value is not None:
+                            data[key] = value
+            data = canonicalize(data)
+            if not get_key(data, "TPY_name"):
+                data["TPY_name"] = full_py_dict.get("display_name") or full_py_dict.get("identifier")
+            if full_py_dict.get("type") == "Room":
+                energy = (full_py_dict.get("properties") or {}).get("energy") or {}
+                program = energy.get("program_type")
+                program = program.get("identifier") if isinstance(program, dict) else program
+                if isinstance(program, str) and program:
+                    data.setdefault("TPY_honeybeeProgramIdentifier", program)
+                    if not get_key(data, "TPY_type"):
+                        data["TPY_type"] = program
+                        data["TPY_typeSource"] = "hbjson_program"
+                        data["TPY_typeConfidence"] = "explicit"
+                if "hvac" not in energy and energy and not get_key(data, "TPY_conditioning"):
+                    data["TPY_conditioning"] = "unconditioned"
+                assignment = get_key(data, "TPY_spaceAssignment")
+                if isinstance(assignment, dict) and isinstance(assignment.get("conditioning"), dict):
+                    policy = dict(assignment["conditioning"])
+                    # Preserve explicit temperatures in the import, but omit None
+                    # values so shared conditioning() can use finite base settings.
+                    data["TPY_conditioning"] = {k:v for k,v in policy.items() if v is not None}
             try:
-                keys = list(full_py_dict.keys())
-                values = [full_py_dict[k] for k in keys]
-                d = Dictionary.ByKeysValues(keys, values)
-                return Topology.SetDictionary(top, d)
-            except Exception:
-                return top  # be robust to non-serializable values
+                d = Dictionary.ByPythonDictionary(data, silent=True)
+                updated = Topology.SetDictionary(top, d, silent=True)
+                if updated is not None:
+                    return updated
+                raise ValueError("Topology rejected the imported dictionary.")
+            except (ValueError, TypeError, RuntimeError, AttributeError) as exc:
+                if not silent:
+                    warnings.warn("Honeybee.ByHBJSONDictionary - metadata attachment failed: "+str(exc),
+                                  RuntimeWarning, stacklevel=2)
+                return top
 
         def _build_host_face_cut_holes(fobj: Dict[str, Any]) -> Optional[Face]:
             """
@@ -170,8 +209,11 @@ class Honeybee:
                 return None
 
             hosts = _face_from_boundary(boundary)
+            if hosts is None:
+                return []
             if Topology.IsInstance(hosts, "face") or Topology.IsInstance(hosts, "wire"):
                 hosts = [hosts]
+            result = []
 
             for host in hosts:
                 # Subtract explicit hole loops (if any)
@@ -188,8 +230,9 @@ class Honeybee:
                         if not silent:
                             name = fobj.get("identifier") or fobj.get("name") or "unnamed"
                             print(f"HBJSON Import: Hole cutting failed on face '{name}'. Keeping uncut. Error: {e}")
-                _attach_all(host, fobj)
-            return hosts
+                if host is not None:
+                    result.append(_attach_all(host, fobj))
+            return result
 
         def _aperture_faces_from(fobj: Dict[str, Any], kind: str) -> List[Face]:
             """
@@ -225,7 +268,10 @@ class Honeybee:
             """
             hb_faces = room.get("faces") or room.get("Faces") or []
             rm_faces: List[Face] = []
-            sh_faces = room.get("shades") or room.get("Shades") or []
+            shade_objects = list(room.get("shades") or room.get("Shades") or [])
+            shade_objects.extend(room.get("indoor_shades") or [])
+            shade_objects.extend(room.get("outdoor_shades") or [])
+            sh_faces: List[Face] = []
             ap_faces: List[Face] = []
             dr_faces: List[Face] = []
 
@@ -238,10 +284,10 @@ class Honeybee:
                 dr_faces.extend(_aperture_faces_from(fobj, "doors"))
             
             # Room Shades
-            for sh in sh_faces:
-                shades = _build_host_face_cut_holes(sh)
-                if shades:
-                    sh_faces.extend(shades)
+            for sh in shade_objects:
+                shade_faces = _build_host_face_cut_holes(sh)
+                if shade_faces:
+                    sh_faces.extend(shade_faces)
             # Try to make a Cell. If it fails, we DO NOT return a Shell/Cluster in rooms;
             # instead we will salvage host faces into the 'faces' bucket.
             if rm_faces:
@@ -283,8 +329,9 @@ class Honeybee:
         for room in (dictionary.get("rooms") or dictionary.get("Rooms") or []):
             cell, host_faces, sh_faces, ap_faces, dr_faces = _room_to_cell_and_apertures(room)
 
-            if includeRooms and Topology.IsInstance(cell, "cell"):
-                rooms.append(cell)
+            if Topology.IsInstance(cell, "cell"):
+                if includeRooms:
+                    rooms.append(cell)
             elif includeOrphanedRooms and Topology.IsInstance(cell, "topology"):
                 orphaned_rooms.append(cell)
             if cell:
@@ -364,7 +411,8 @@ class Honeybee:
             "orphanedShades": orphaned_shades,
             "orphanedApertures": orphaned_apertures,
             "orphanedDoors": orphaned_doors,
-            "properties": properties
+            "properties": properties,
+            "user_data": dictionary.get("user_data") or {}
         }
     
     @staticmethod
@@ -653,31 +701,28 @@ class Honeybee:
             Returns True if the operation is successful. Returns False otherwise.
 
         """
-        from os.path import exists
-
-        # Make sure the file extension is .hbjson
-        ext = path[len(path)-7:len(path)]
-        if ext.lower() != ".hbjson":
-            path = path+".hbjson"
-        
-        if not overwrite and exists(path):
-            print("Honeybee.ExportToHBJSON - Error: a file already exists at the specified path and overwrite is set to False. Returning None.")
+        import tempfile
+        from pathlib import Path
+        target = Path(path).expanduser().absolute()
+        if target.suffix.lower() != ".hbjson":
+            target = Path(str(target)+".hbjson")
+        if target.is_symlink() or (target.exists() and not overwrite):
+            warnings.warn("Honeybee.ExportToHBJSON - output exists or is a symbolic link.", RuntimeWarning)
             return None
-        f = None
         try:
-            if overwrite == True:
-                f = open(path, "w")
-            else:
-                f = open(path, "x") # Try to create a new File
-        except:
-            print("Honeybee.ExportToHBJSON - Error: Could not create a new file at the following location: "+path+". Returning None.")
-            return None
-        if (f):
-            json.dump(model.to_dict(), f, indent=4)
-            f.close()    
+            with tempfile.TemporaryDirectory(prefix="hbjson-", dir=target.parent) as folder:
+                staged = Path(folder)/target.name
+                with staged.open("w", encoding="utf-8") as stream:
+                    json.dump(model.to_dict(), stream, indent=4, ensure_ascii=False, allow_nan=False)
+                if overwrite:
+                    os.replace(staged, target)
+                else:
+                    os.link(staged, target)
             return True
-        return False
-    
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            warnings.warn("Honeybee.ExportToHBJSON - could not write file: "+str(exc), RuntimeWarning)
+            return None
+
     @staticmethod
     def _FitSubFaceGeometry(geometry, host, tolerance):
         """Fit boundary-touching sub-faces with recorded, bounded corrections."""
@@ -737,23 +782,539 @@ class Honeybee:
         raise ValueError('Honeybee.ModelByTopology - Opening cannot fit its host within the bounded export correction budget.')
 
     @staticmethod
+    def _SeedCatalog(path=None):
+        """Read the portable catalogue generated from the audited OSM seeds."""
+        from pathlib import Path
+        module = Path(__file__).resolve()
+        filename = "TPY_HoneybeePrograms-3.11.0.json"
+        candidates = ([Path(path).expanduser()] if path is not None else
+                      [module.parent/"assets"/"EnergyModel"/filename,
+                       module.parents[2]/"assets"/"EnergyModel"/filename])
+        selected = next((p for p in candidates if p.is_file()), None)
+        if selected is None:
+            if path is not None:
+                raise FileNotFoundError(str(path))
+            return None
+        # Cache key includes path and file attributes so replacing a catalogue
+        # during notebook development does not leave stale program definitions.
+        stat = selected.stat()
+        return Honeybee._ReadSeedCatalog(str(selected.resolve()), stat.st_mtime_ns, stat.st_size)
+
+    @staticmethod
+    @lru_cache(maxsize=4)
+    def _ReadSeedCatalog(path, mtime_ns, size):
+        from pathlib import Path
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if data.get("schema_version") != 1 or not all(isinstance(data.get(k),dict)
+                for k in ("programs","schedules","archetypes")):
+            raise ValueError("Invalid TPY Honeybee seed program catalogue: "+path)
+        data["catalog_path"] = path
+        return data
+
+    @staticmethod
+    def _SeedProgram(identifier, catalog, schedule_cache=None):
+        """Create a native ProgramType from the shared seed load/schedule data.
+
+        Geometry, construction layers, plant and HVAC are intentionally excluded.
+        All densities are SI. This does not require OpenStudio at run time.
+        """
+        from honeybee_energy.programtype import ProgramType
+        from honeybee_energy.load.people import People
+        from honeybee_energy.load.lighting import Lighting
+        from honeybee_energy.load.equipment import ElectricEquipment
+        from honeybee_energy.load.infiltration import Infiltration
+        from honeybee_energy.load.ventilation import Ventilation
+        from honeybee_energy.schedule.day import ScheduleDay
+        from honeybee_energy.schedule.ruleset import ScheduleRuleset
+        from honeybee_energy.schedule.rule import ScheduleRule
+        import honeybee_energy.lib.scheduletypelimits as limits
+        from ladybug.dt import Time
+        cache = {} if schedule_cache is None else schedule_cache
+        def schedule(key):
+            if key is None:
+                return None
+            if key not in cache:
+                data = catalog["schedules"][key]
+                def day(suffix, record):
+                    minutes, values = record
+                    return ScheduleDay(key+"_"+suffix, values,
+                                       [Time(m//60, m%60) for m in minutes])
+                rules = []
+                for i, rule in enumerate(data["rules"]):
+                    rules.append(ScheduleRule(day("Rule"+str(i),rule["day"]), *rule["days"]))
+                cache[key] = ScheduleRuleset(
+                    key, day("Default",data["default"]), rules,
+                    getattr(limits,data["kind"]), day("Holiday",data["holiday"]),
+                    day("Summer",data["summer"]), day("Winter",data["winter"]))
+            return cache[key]
+        data = catalog["programs"][identifier]
+        p = data.get("people")
+        people = None
+        if p:
+            people = People(identifier+"_People", p["density"], schedule(p["occupancy"]),
+                            schedule(p["activity"]), radiant_fraction=p["radiant"])
+            if p["latent"] is not None:
+                people.latent_fraction = p["latent"]
+        p = data.get("lighting")
+        light = None if not p else Lighting(identifier+"_Lights", p["watts"], schedule(p["schedule"]),
+                                            p["return_air"], p["radiant"], p["visible"])
+        p = data.get("equipment")
+        equip = None if not p else ElectricEquipment(identifier+"_Equipment", p["watts"], schedule(p["schedule"]),
+                                                     p["radiant"], p["latent"], p["lost"])
+        p = data.get("infiltration")
+        infiltration = None
+        if p:
+            c = p["coefficients"]
+            if c[3] != 0:
+                raise ValueError("Honeybee cannot reproduce a wind-squared infiltration coefficient.")
+            infiltration = Infiltration(identifier+"_Infiltration", p["flow"],schedule(p["schedule"]),*c[:3])
+        p = data.get("ventilation")
+        ventilation = None if not p else Ventilation(identifier+"_Ventilation",p["per_person"],
+            p["per_area"],p["per_zone"],p["ach"],schedule(p["schedule"]),p["method"])
+        program = ProgramType(identifier, people=people, lighting=light, electric_equipment=equip,
+                              infiltration=infiltration, ventilation=ventilation)
+        program.display_name = data["source_type"]
+        program.user_data = {"TPY_sourceArchetype":data["archetype"],
+                             "TPY_sourceSpaceType":data["source_type"],
+                             "TPY_sourceOSMVersion":catalog["source_sdk"]}
+        return program
+
+    @staticmethod
+    def _ProgramMappings(programArchetype="MixedUse", programStandard="2019"):
+        """Return curated, exact native Honeybee standards identifiers.
+
+        The second item is a quality label: 'native', 'proxy' (review required),
+        or 'no_loads'. No fuzzy matching or cross-edition substitution is done.
+        """
+        # The installed Honeybee standards library uses archetype-specific
+        # identifiers, e.g. 2019::LargeOffice::ClosedOffice.
+        def n(group, space, quality="native"):
+            return (f"{programStandard}::{group}::{space}", quality)
+
+        # Cross-archetype selection for a mixed building. Broad Office maps to
+        # the native generic office program; specific offices are differentiated.
+        base = {
+            "Office": ("Generic Office Program", "native"),
+            "OpenOffice": n("LargeOffice", "OpenOffice"),
+            "ClosedOffice": n("LargeOffice", "ClosedOffice"),
+            "MeetingRoom": n("LargeOffice", "Conference"),
+            "Bedroom": n("MidriseApartment", "Apartment", "proxy"),
+            "LivingRoom": n("MidriseApartment", "Apartment", "proxy"),
+            "Kitchen": n("MidriseApartment", "Apartment", "proxy"),
+            "DiningRoom": n("FullServiceRestaurant", "Dining", "proxy"),
+            "Bathroom": n("MidriseApartment", "Apartment", "proxy"),
+            "Corridor": n("LargeOffice", "Corridor"),
+            "Stair": n("LargeOffice", "Stair"),
+            "Lobby": n("LargeOffice", "Lobby"),
+            "Lift": n("LargeOffice", "Elevator Shaft"),
+            "Atrium": n("LargeOffice", "Lobby", "proxy"),
+            "Restroom": n("LargeOffice", "Restroom"),
+            "BreakRoom": n("LargeOffice", "BreakRoom"),
+            "Storage": n("LargeOffice", "Storage"),
+            "MechanicalRoom": n("LargeOffice", "Main Mechanical"),
+            "ElectricalRoom": n("LargeOffice", "Main Electrical"),
+            "ITRoom": n("LargeOffice", "IT_Room"),
+            "Classroom": n("College", "Classroom"),
+            "LectureTheatre": n("College", "Lecture Hall"),
+            "Studio": n("College", "Art Classroom", "proxy"),
+            "Library": n("SecondarySchool", "Library"),
+            "Laboratory": n("College", "Laboratory"),
+            "Gymnasium": n("SecondarySchool", "Gym"),
+            "PatientRoom": n("Hospital", "PatRoom"),
+            "OperatingTheatre": n("Hospital", "OR"),
+            "ConsultationRoom": n("Outpatient", "Exam"),
+            "WaitingRoom": n("Outpatient", "Reception", "proxy"),
+            "NursesStation": n("Hospital", "NurseStn"),
+            "Retail": n("Retail", "Retail"),
+            "Restaurant": n("FullServiceRestaurant", "Dining"),
+            "CommercialKitchen": n("FullServiceRestaurant", "Kitchen"),
+            "HotelGuestRoom": n("LargeHotel", "GuestRoom"),
+            "Laundry": n("LargeHotel", "Laundry"),
+            "Warehouse": n("Warehouse", "Bulk"),
+            "Workshop": n("Warehouse", "Fine", "proxy"),
+            "Parking": n("Courthouse", "Parking"),
+            "Garage": ("Plenum", "no_loads"),
+            "Attic": n("LargeOffice", "Attic"),
+            "Void": ("Plenum", "no_loads"),
+            "Shaft": ("Plenum", "no_loads"),
+            "Plenum": ("Plenum", "no_loads"),
+            "Unconditioned": ("Plenum", "no_loads"),
+        }
+        groups = {
+            "MixedUse": {},
+            "OfficeBuilding": {},
+            "Residential": {
+                "Corridor": n("MidriseApartment", "Corridor"),
+                "Office": n("MidriseApartment", "Office"),
+                "DiningRoom": n("MidriseApartment", "Apartment", "proxy"),
+                "Attic": ("Plenum", "no_loads"),
+            },
+            "Educational": {
+                "Office": n("College", "Office"), "MeetingRoom": n("College", "Conference"),
+                "Corridor": n("College", "Corridor"), "Stair": n("College", "Stairs"),
+                "Lobby": n("College", "Entrance Lobby"), "Restroom": n("College", "Restroom"),
+                "BreakRoom": n("College", "Lounge"), "Storage": n("College", "Storage"),
+                "MechanicalRoom": n("SecondarySchool", "Mechanical"),
+                "Restaurant": n("SecondarySchool", "Cafeteria"),
+                "DiningRoom": n("SecondarySchool", "Cafeteria"),
+                "CommercialKitchen": n("SecondarySchool", "Kitchen"),
+            },
+            "Healthcare": {
+                "Office": n("Hospital", "HospitalOffice"), "Corridor": n("Hospital", "Corridor"),
+                "Lobby": n("Hospital", "Lobby"), "MechanicalRoom": n("Outpatient", "Elec/MechRoom"),
+                "ElectricalRoom": n("Outpatient", "Elec/MechRoom"),
+                "Restroom": n("Outpatient", "Toilet"), "BreakRoom": n("Outpatient", "Lounge"),
+                "Restaurant": n("Hospital", "Dining"), "DiningRoom": n("Hospital", "Dining"),
+                "CommercialKitchen": n("Hospital", "Kitchen"), "Laboratory": n("Hospital", "Lab"),
+                "ITRoom": n("Outpatient", "IT_Room"), "Stair": n("Outpatient", "Stair"),
+            },
+            "Retail": {
+                "Lobby": n("Retail", "Entry"), "Storage": n("Retail", "Back_Space"),
+                "Office": n("SuperMarket", "Office"), "Restroom": n("SuperMarket", "Restroom"),
+                "Corridor": n("SuperMarket", "Corridor"),
+            },
+            "Hotel": {
+                "Bedroom": n("LargeHotel", "GuestRoom", "proxy"),
+                "Corridor": n("LargeHotel", "Corridor"), "Lobby": n("LargeHotel", "Lobby"),
+                "DiningRoom": n("LargeHotel", "Cafe"), "Restaurant": n("LargeHotel", "Cafe"),
+                "CommercialKitchen": n("LargeHotel", "Kitchen"),
+                "MechanicalRoom": n("LargeHotel", "Mechanical"), "Storage": n("LargeHotel", "Storage"),
+                "MeetingRoom": n("SmallHotel", "Meeting"), "Office": n("SmallHotel", "Office"),
+                "Restroom": n("SmallHotel", "PublicRestroom"), "Stair": n("SmallHotel", "Stair"),
+                "Gymnasium": n("SmallHotel", "Exercise"), "BreakRoom": n("SmallHotel", "StaffLounge"),
+            },
+            "Restaurant": {
+                "DiningRoom": n("FullServiceRestaurant", "Dining"),
+                "Kitchen": n("FullServiceRestaurant", "Kitchen"),
+                "Attic": n("FullServiceRestaurant", "Attic"),
+            },
+            "IndustrialWarehouse": {
+                "Office": n("Warehouse", "Office"),
+                "Storage": n("Warehouse", "Fine"),
+            },
+        }
+        defaults = {
+            "MixedUse": "Generic Office Program", "OfficeBuilding": "Generic Office Program",
+            "Residential": n("MidriseApartment", "Apartment")[0],
+            "Educational": n("College", "Classroom")[0],
+            "Healthcare": n("Hospital", "PatRoom")[0],
+            "Retail": n("Retail", "Retail")[0],
+            "Hotel": n("LargeHotel", "GuestRoom")[0],
+            "Restaurant": n("FullServiceRestaurant", "Dining")[0],
+            "IndustrialWarehouse": n("Warehouse", "Bulk")[0],
+        }
+        if programArchetype not in groups:
+            raise ValueError("Unknown programArchetype. Choose one of " + ", ".join(groups))
+        return {**base, **groups[programArchetype]}, defaults[programArchetype]
+
+    @staticmethod
+    def ResolveSpaceTypes(tpBuilding,
+                          defaultProgramIdentifier: str = None,
+                          spaceTypeMap: dict = None,
+                          spaceTypeOverrides: dict = None,
+                          roomNameKey: str = "TPY_name",
+                          roomTypeKey: str = "TPY_type",
+                          autoClassify: bool = True,
+                          conditioningMap: dict = None,
+                          unclassifiedPolicy: str = "warn",
+                          heatingSetpoint: float = 20.0,
+                          coolingSetpoint: float = 25.0,
+                          spaceTypeAliases: dict = None,
+                          spaceClassificationMap: dict = None,
+                          programArchetype: str = "MixedUse",
+                          programStandard: str = "2019",
+                          idKey: str = "tpy_id",
+                          programSource: str = "auto",
+                          programCatalogPath: str = None,
+                          _cells=None):
+        """
+        Preview the functional assignments against installed Honeybee ProgramTypes.
+
+        Parameters
+        ----------
+        tpBuilding : Cell, CellComplex, or Cluster
+            Analytical spatial model. The topology is not modified.
+        defaultProgramIdentifier : str, optional
+            Explicit fallback program. None chooses the declared archetype default.
+        spaceTypeMap : dict, optional
+            Canonical functional category to an exact installed ProgramType identifier.
+        spaceTypeOverrides : dict, optional
+            Space ID, IFC GlobalId, tpy_id or exact name to a canonical category or
+            an exact installed ProgramType identifier.
+        roomNameKey, roomTypeKey : str, optional
+            TPY_ dictionary keys. Historic TOPOLOGIC_ keys remain readable.
+        autoClassify : bool, optional
+            Enable inference and category-based reduced/unconditioned policies.
+        conditioningMap : dict, optional
+            Canonical category to mode or dict(mode, heating, cooling).
+        unclassifiedPolicy : str, optional
+            "warn", "error" or "fallback". Approximate proxy programs and missing
+            types are always reported; "error" rejects them before export.
+        heatingSetpoint, coolingSetpoint : float, optional
+            Base constant setpoints in degrees Celsius (20 and 25 by default).
+        spaceTypeAliases, spaceClassificationMap : dict, optional
+            Site vocabulary and classification code mappings.
+        programArchetype : str, optional
+            MixedUse (default), OfficeBuilding, Residential, Educational,
+            Healthcare, Retail, Hotel, Restaurant or IndustrialWarehouse.
+            Selects the OSM-derived load catalogue or a native standards mapping,
+            depending on programSource.
+        programStandard : str, optional
+            Native standards edition, default "2019". Missing identifiers in
+            other editions are reported; no silent substitution of another edition.
+        idKey : str, optional
+            Stable source topology ID key, default "tpy_id".
+        programSource : str, optional
+            "auto" uses the shared OSM-derived catalogue when installed,
+            otherwise native Honeybee standards with a warning. "seed" requires
+            the shared catalogue; "standards" selects native standards only.
+        programCatalogPath : str, optional
+            Override path to the portable catalogue JSON.
+
+        Returns
+        -------
+        dict
+            JSON-serializable assignment report. Counts, area coverage, category,
+            source evidence, confidence, native program, fallback reason and
+            conditioning match the EnergyModel classification report contract.
+            The export updates areas with actual Honeybee room floor areas.
+        """
+        from topologicpy.Topology import Topology
+        from topologicpy.Face import Face
+        from topologicpy.EnergyModel import EnergyModel
+        from topologicpy.SpaceClassification import (
+            classify, conditioning, get_key, summarize, canonicalize, CANONICAL_TYPES)
+        if unclassifiedPolicy not in ("warn", "error", "fallback"):
+            raise ValueError("unclassifiedPolicy must be warn, error or fallback.")
+        try:
+            import honeybee_energy.lib.programtypes as library
+        except ImportError as exc:
+            raise ImportError('Install Honeybee standards with: python -m pip install "topologicpy[honeybee]"') from exc
+        if programSource not in ("auto", "seed", "standards"):
+            raise ValueError("programSource must be auto, seed or standards.")
+        catalog = Honeybee._SeedCatalog(programCatalogPath) if programSource != "standards" else None
+        if programSource == "seed" and catalog is None:
+            raise FileNotFoundError("Install TPY_HoneybeePrograms-3.11.0.json or set programCatalogPath.")
+        if programSource == "auto" and catalog is None:
+            warnings.warn("TPY seed program catalogue is absent; using native Honeybee standards. "
+                          "Install the catalogue to share OSM seed load assumptions.", RuntimeWarning, stacklevel=2)
+        source = "seed" if catalog is not None else "standards"
+        available = set(library.PROGRAM_TYPES)
+        reverse = {}
+        source_names = {}
+        names_by_identifier = {}
+        if catalog is not None:
+            group = catalog["archetypes"].get(programArchetype)
+            if group is None:
+                raise ValueError("Unknown programArchetype: "+str(programArchetype))
+            # Detect an edited source seed when it is installed next to the catalogue.
+            from pathlib import Path
+            import hashlib
+            seed_path = Path(catalog["catalog_path"]).parent / group["template"]
+            if seed_path.is_file() and hashlib.sha256(seed_path.read_bytes()).hexdigest() != group["source_sha256"]:
+                raise ValueError("The installed OSM seed differs from the Honeybee catalogue: "
+                                 + str(seed_path) + ". Regenerate the catalogue with "
+                                 "tools/build_honeybee_program_catalog.py, or explicitly use programSource='standards'.")
+            source_names = group["space_types"]
+            available.update(catalog["programs"])
+            names_by_identifier = {pid: record["source_type"] for pid, record in catalog["programs"].items()}
+            mapping = {cat: (source_names[name], "seed") for cat,name in group["mapping"].items()}
+            fallback = source_names[group["default"]]
+            for cat, (target, _) in mapping.items():
+                reverse.setdefault(target, set()).add(cat)
+        else:
+            mapping, fallback = Honeybee._ProgramMappings(programArchetype, str(programStandard))
+            for archetype in ("MixedUse", "OfficeBuilding", "Residential", "Educational",
+                              "Healthcare", "Retail", "Hotel", "Restaurant", "IndustrialWarehouse"):
+                candidates, _ = Honeybee._ProgramMappings(archetype, str(programStandard))
+                for cat, (target, quality) in candidates.items():
+                    if quality == "native":
+                        reverse.setdefault(target, set()).add(cat)
+
+        if catalog is not None:
+            for archetype in catalog["archetypes"].values():
+                for cat, name in archetype["mapping"].items():
+                    reverse.setdefault(archetype["space_types"][name], set()).add(cat)
+            for archetype in ("MixedUse", "OfficeBuilding", "Residential", "Educational",
+                              "Healthcare", "Retail", "Hotel", "Restaurant", "IndustrialWarehouse"):
+                candidates, _ = Honeybee._ProgramMappings(archetype, str(programStandard))
+                for cat, (target, quality) in candidates.items():
+                    if quality == "native":
+                        reverse.setdefault(target, set()).add(cat)
+
+        def resolve_identifier(value):
+            return source_names.get(value, value) if isinstance(value, str) else None
+
+        def display_type(identifier):
+            return names_by_identifier.get(identifier, identifier)
+
+        custom = spaceTypeMap or {}
+        if not isinstance(custom, dict):
+            raise TypeError("spaceTypeMap must be a dictionary.")
+        for category, value in custom.items():
+            target = resolve_identifier(value)
+            if category not in CANONICAL_TYPES or target not in available:
+                raise ValueError(f"Invalid Honeybee space-type mapping: {category!r} -> {value!r}")
+            mapping[category] = (target, "explicit")
+            reverse.setdefault(target, set()).add(category)
+        if defaultProgramIdentifier is not None:
+            fallback = resolve_identifier(defaultProgramIdentifier)
+            if fallback not in available:
+                raise ValueError("Unknown default Honeybee ProgramType: " + str(defaultProgramIdentifier))
+        elif fallback not in available:
+            fallback = "Generic Office Program"
+        if fallback not in available or "Plenum" not in available:
+            raise ValueError("Required Honeybee fallback/no-load program is unavailable.")
+        cells = _cells if _cells is not None else (
+            [tpBuilding] if Topology.IsInstance(tpBuilding, "Cell") else
+            Topology.SubTopologies(tpBuilding, "Cell") or [])
+        if not cells:
+            raise ValueError("Honeybee.ResolveSpaceTypes - no analytical cells.")
+        records = []
+        for index, cell in enumerate(cells):
+            data = canonicalize(EnergyModel._ExportDictionary(cell))
+            dec = classify(data, spaceTypeAliases, spaceClassificationMap,
+                           spaceTypeOverrides, roomTypeKey, roomNameKey, autoClassify)
+            category, raw = dec["category"], dec.get("raw_type")
+            target = None
+            quality = "unresolved"
+            status = "fallback"
+            reason = None
+            # Exact native program names remain supported by the old roomTypeKey API.
+            exact = resolve_identifier(raw)
+            if exact in available:
+                target, quality, status = exact, "explicit", "resolved"
+                # Infer only a defensible category; preserve independent authored
+                # evidence if an exact program name alone has several room uses.
+                cats = reverse.get(exact, set())
+                if not cats and catalog is not None and exact in catalog["programs"]:
+                    label = catalog["programs"][exact]["source_type"].split(" | ")[-1]
+                    native = classify({"TPY_type":label}, spaceTypeAliases, infer=False)["category"]
+                    if native != "Unclassified":
+                        cats = {native}
+                if len(cats) == 1:
+                    category = next(iter(cats))
+                elif category == "Unclassified":
+                    other = dict(data)
+                    for key in list(other):
+                        if str(key).casefold() in {str(roomTypeKey or "type").casefold(), "tpy_type", "topologic_type"}:
+                            other.pop(key)
+                    category = classify(other, spaceTypeAliases, spaceClassificationMap,
+                                        infer=autoClassify, spaceNameKey=roomNameKey)["category"]
+                if dec["source"] in ("explicit_type", "user_override"):
+                    dec["confidence"] = "explicit"
+            elif category in mapping:
+                candidate, quality = mapping[category]
+                if candidate in available:
+                    target = candidate
+                    if quality == "proxy":
+                        reason = "Native library has no exact room-level program; review this proxy."
+                    else:
+                        status = "resolved"
+                else:
+                    reason = "Native ProgramType not installed: " + candidate
+
+            source_conditioning = get_key(data, "TPY_conditioning")
+            if isinstance(source_conditioning, str) and source_conditioning.lstrip().startswith("{"):
+                source_conditioning = json.loads(source_conditioning)
+            policy = conditioning(category, heatingSetpoint, coolingSetpoint,
+                                  conditioningMap, source_conditioning, autoClassify)
+            if category == "Outdoor":
+                status, target, quality = "outdoor", "Plenum", "no_loads"
+                reason = "Outdoor volumes are excluded from thermal export."
+            elif target is None and policy["mode"] == "unconditioned" and category != "Unclassified":
+                target, status, quality = "Plenum", "resolved", "no_loads"
+                reason = "No native type; explicit unconditioned no-load surrogate."
+            elif target is None:
+                target, quality = fallback, "fallback"
+                reason = reason or "No unambiguous category or matching native program."
+            if dec["source"] == "user_override" and status == "fallback" and not (
+                    category in mapping and mapping[category][1] == "proxy" and target == mapping[category][0]):
+                raise ValueError("Unresolved explicit Honeybee space type override: " + str(raw))
+
+            # Use the same downward-face projected area preview as EnergyModel.
+            area = None
+            try:
+                area = 0.0
+                faces = Topology.SubTopologies(cell, "Face") or []
+                for face, normal in zip(faces, EnergyModel._ExportFaceNormals(faces)):
+                    if float(normal[2]) < -0.5:
+                        area += float(Face.Area(face)) * abs(float(normal[2]))
+            except (ValueError, RuntimeError, TypeError, AttributeError):
+                area = None
+
+            def evidence(key, default):
+                value = get_key(data, key, default)
+                if isinstance(value, str):
+                    try:
+                        return json.loads(value)
+                    except (ValueError, TypeError):
+                        return default
+                return value
+            records.append({
+                **dec, "category": category, "space_index": index,
+                "space_id": str(data.get("bim2bem_space_id") or get_key(data, idKey) or index),
+                "tpy_id": get_key(data, idKey),
+                "ifc_global_id": data.get("ifc_source_global_id") or data.get("source_space_id"),
+                "space_name": str(get_key(data, roomNameKey or "name") or f"SPACE_{index:04d}"),
+                "ifc_use_evidence": evidence("TPY_spaceEvidence", {}),
+                "contributing_space_evidence": evidence("TPY_contributingSpaceEvidence", []),
+                "assigned_space_type": display_type(target), "assigned_program_identifier": target,
+                "status": status, "mapping_quality": quality, "reason": reason,
+                "conditioning": policy, "floor_area_m2": area,
+            })
+        unresolved = [r for r in records if r["status"] == "fallback"]
+        if unresolved:
+            message = (f"Honeybee: {len(unresolved)} of {len(records)} rooms require fallback or proxy "
+                       "programs. Review TPY_spaceClassificationReport.")
+            if unclassifiedPolicy == "error":
+                raise ValueError(message + " " + str([
+                    (r["space_name"], r["category"], r["assigned_space_type"]) for r in unresolved[:20]]))
+            if unclassifiedPolicy == "warn":
+                warnings.warn(message, RuntimeWarning, stacklevel=2)
+        report = summarize(records)
+        report.update(default_space_type=display_type(fallback), default_program_identifier=fallback,
+                      program_archetype=programArchetype,
+                      program_standard=None if catalog is not None else str(programStandard),
+                      source_osm_sdk=catalog.get("source_sdk") if catalog is not None else None,
+                      program_source=source,
+                      program_library="TPY audited OSM seed catalogue" if catalog is not None else "honeybee-energy-standards",
+                      source_osm_template=group["template"] if catalog is not None else None,
+                      source_osm_sha256=group["source_sha256"] if catalog is not None else None)
+        return report
+
+
+    @staticmethod
     def ModelByTopology(tpBuilding,
                 tpShadingFacesCluster = None,
                 buildingName: str = "Generic_Building",
-                defaultProgramIdentifier: str = "Generic Office Program",
+                defaultProgramIdentifier: str = None,
                 defaultConstructionSetIdentifier: str = "Default Generic Construction Set",
                 coolingSetpoint: float = 25.0,
                 heatingSetpoint: float = 20.0,
-                humidifyingSetpoint: float = 30.0,
-                dehumidifyingSetpoint: float = 55.0,
-                roomNameKey: str = "TOPOLOGIC_name",
-                roomTypeKey: str = "TOPOLOGIC_type",
-                apertureTypeKey: str = "TOPOLOGIC_type",
+                humidifyingSetpoint: float = None,
+                dehumidifyingSetpoint: float = None,
+                roomNameKey: str = "TPY_name",
+                roomTypeKey: str = "TPY_type",
+                apertureTypeKey: str = "TPY_type",
                 addSensorGrid: bool = False,
                 mantissa: int = 6,
                 tolerance: float = 0.00001,
                 idKey: str = "tpy_id",
-                nameKey: str = "TOPOLOGIC_name"):
+                nameKey: str = "TPY_name",
+                spaceTypeMap: dict = None,
+                spaceTypeOverrides: dict = None,
+                autoClassify: bool = True,
+                conditioningMap: dict = None,
+                unclassifiedPolicy: str = "warn",
+                returnReport: bool = False,
+                spaceTypeAliases: dict = None,
+                spaceClassificationMap: dict = None,
+                programArchetype: str = "MixedUse",
+                programStandard: str = "2019",
+                includeServiceHotWater: bool = False,
+                programSource: str = "auto",
+                programCatalogPath: str = None):
         """
         Creates an HB Model from the input Topology.
 
@@ -766,7 +1327,7 @@ class Honeybee:
         buildingName : str , optional
             The desired name of the building. Default is "Generic_Building".
         defaultProgramIdentifier: str , optional
-            The desired default program identifier. Default is "Generic Office Program".
+            Explicit fallback program. None selects the declared programArchetype default.
         defaultConstructionSetIdentifier: str , optional
             The desired default construction set identifier. Default is "Default Generic Construction Set".
         coolingSetpoint : float , optional
@@ -774,13 +1335,15 @@ class Honeybee:
         heatingSetpoint : float , optional
             The desired HVAC heating set point in degrees Celsius. Default is 20.
         humidifyingSetpoint : float , optional
-            The desired HVAC humidifying set point in percentage. Default is 55.
+            Optional humidification setpoint in percent. Default None (no humidity control).
+        dehumidifyingSetpoint : float , optional
+            Optional dehumidification setpoint in percent. Default None.
         roomNameKey : str , optional
-            The dictionary key under which the room name is stored. Default is "TOPOLOGIC_name".
+            The dictionary key under which the room name is stored. Default is "TPY_name"; legacy aliases accepted.
         roomTypeKey : str , optional
-            The dictionary key under which the room type is stored. Default is "TOPOLOGIC_type".
+            The dictionary key under which the room type is stored. Default is "TPY_type"; legacy aliases accepted.
         apertureTypeKey : str , optional
-            The dictionary key under which the aperture type is stored. Default is "TOPOLOGIC_type".
+            The dictionary key under which the aperture type is stored. Default is "TPY_type"; legacy aliases accepted.
         addSensorGrid : bool , optional
             If set to True a sensor grid is add to horizontal surfaces. Default is False.
         mantissa : int , optional
@@ -788,11 +1351,40 @@ class Honeybee:
         tolerance : float , optional
             Geometry and adjacency tolerance in metres. Default is 0.00001.
             It must resolve the smallest retained analytical features.
-        
+        idKey, nameKey : str, optional
+            Source identity and name keys.
+        spaceTypeMap, spaceTypeOverrides : dict, optional
+            Category or space ID/GlobalId/name to an exact native ProgramType
+            identifier (overrides also accept canonical categories).
+        autoClassify : bool, optional
+            Enable inferred categories and automatic conditioning policies.
+        conditioningMap : dict, optional
+            Category to mode or dict(mode, heating, cooling).
+        unclassifiedPolicy : str, optional
+            "warn" (default), "error" or "fallback". Proxy programs are reported.
+        returnReport : bool, optional
+            Return (model, report) when True; otherwise return only model.
+        spaceTypeAliases, spaceClassificationMap : dict, optional
+            Project vocabulary and formal classification mapping.
+        programArchetype, programStandard : str, optional
+            Native Honeybee archetype and standards edition. See ResolveSpaceTypes.
+            These mappings share categories and conditioning with EnergyModel.
+            The optional seed catalogue also shares SI load densities and schedules.
+            Native Honeybee constructions and system modelling are separate.
+        includeServiceHotWater : bool, optional
+            If True retain the selected program's native hot-water demand. Default
+            False (consistent with preliminary load-only OSM seed studies). No
+            invented service water system or uniform office demand is supplied.
+        programSource, programCatalogPath : str, optional
+            See ResolveSpaceTypes. With the catalogue installed, reuse the exact
+            selected OSM seed's load densities and schedules as native Honeybee
+            resources, without a runtime OpenStudio dependency. Honeybee uses
+            its own constructions, simulation controls and ventilation system.
+
         Returns
         -------
-        HBModel
-            The created HB Model
+        HBModel or tuple
+            The model, or (model, report) when returnReport is True.
 
         """
         try:
@@ -807,11 +1399,8 @@ class Honeybee:
             import honeybee_energy.lib.programtypes as prog_type_lib
             import honeybee_energy.lib.scheduletypelimits as schedule_types
             from honeybee_energy.schedule.ruleset import ScheduleRuleset
-            from honeybee_energy.schedule.day import ScheduleDay
             from honeybee_energy.load.setpoint import Setpoint
-            from honeybee_energy.load.hotwater import ServiceHotWater
             from honeybee_radiance.sensorgrid import SensorGrid
-            from ladybug.dt import Time
             from ladybug_geometry.geometry3d.face import Face3D
             from ladybug_geometry.geometry3d.pointvector import Point3D, Vector3D
         except ImportError as exc:
@@ -824,6 +1413,8 @@ class Honeybee:
         from topologicpy.Topology import Topology
         from topologicpy.Dictionary import Dictionary
         from topologicpy.EnergyModel import EnergyModel
+        from topologicpy.SpaceClassification import get_key, summarize
+        import hashlib
         import math
         if not math.isfinite(tolerance) or tolerance <= 0:
             raise ValueError('Honeybee.ModelByTopology - tolerance must be positive and finite.')
@@ -846,16 +1437,6 @@ class Honeybee:
                     break
             return returnList
 
-        def getKeyName(d, keyName):
-            if not d == None:
-                keys = Dictionary.Keys(d)
-            else:
-                keys = []
-            for key in keys:
-                if key.lower() == keyName.lower():
-                    return key
-            return None
-
         def createUniqueName(name, nameList, number):
             if not (name in nameList):
                 return name
@@ -866,60 +1447,105 @@ class Honeybee:
         
         if not Topology.IsInstance(tpBuilding, "Topology"):
             return None
-        if roomNameKey == "TOPOLOGIC_name": roomNameKey = nameKey
+        if roomNameKey in ("TPY_name", "TOPOLOGIC_name"):
+            roomNameKey = nameKey
+        if not isinstance(includeServiceHotWater, bool):
+            raise TypeError("includeServiceHotWater must be boolean.")
+        for value in (humidifyingSetpoint, dehumidifyingSetpoint):
+            if value is not None and (not math.isfinite(float(value)) or not 0 <= float(value) <= 100):
+                raise ValueError("Humidity setpoints must be between 0 and 100 percent.")
+        if humidifyingSetpoint is not None and dehumidifyingSetpoint is not None and float(humidifyingSetpoint) > float(dehumidifyingSetpoint):
+            raise ValueError("Humidifying setpoint cannot exceed dehumidifying setpoint.")
+
         # Keep native topology intact while generating valid Honeybee identifiers.
         from honeybee.typing import clean_string
         rooms = []
-        tpCells = [tpBuilding] if Topology.IsInstance(tpBuilding, "Cell") else Topology.Cells(tpBuilding)
+        tpCells = [tpBuilding] if Topology.IsInstance(tpBuilding, "Cell") else (Topology.Cells(tpBuilding) or [])
+        if not tpCells:
+            raise ValueError("Honeybee.ModelByTopology - no analytical cells.")
         lowest_level = min(Vertex.Z(v, mantissa=mantissa) for v in Topology.Vertices(tpBuilding))
-        # Sort cells by Z Levels
-        tpCells.sort(key=lambda c: cellFloor(c), reverse=False)
+        tpCells = sorted(tpCells, key=cellFloor)
+        assignment_report = Honeybee.ResolveSpaceTypes(
+            tpBuilding, defaultProgramIdentifier=defaultProgramIdentifier,
+            spaceTypeMap=spaceTypeMap, spaceTypeOverrides=spaceTypeOverrides,
+            roomNameKey=roomNameKey, roomTypeKey=roomTypeKey,
+            autoClassify=autoClassify, conditioningMap=conditioningMap,
+            unclassifiedPolicy=unclassifiedPolicy, heatingSetpoint=heatingSetpoint,
+            coolingSetpoint=coolingSetpoint, spaceTypeAliases=spaceTypeAliases,
+            spaceClassificationMap=spaceClassificationMap, programArchetype=programArchetype,
+            programStandard=programStandard, idKey=idKey, programSource=programSource,
+            programCatalogPath=programCatalogPath, _cells=tpCells)
+        assignments = assignment_report["assignments"]
+        if any(a["status"] == "outdoor" for a in assignments):
+            raise ValueError("Honeybee.ModelByTopology - Outdoor/roof-only cells cannot be thermal volumes. Remove them from the analytical model first.")
+
+        # Explicit construction choices must exist. Different native programs
+        # may use the shared envelope, as in EnergyModel's primary OSM seed.
+        construction_ids = set(constr_set_lib.CONSTRUCTION_SETS)
+        default_construction = defaultConstructionSetIdentifier or "Default Generic Construction Set"
+        if default_construction not in construction_ids:
+            raise ValueError("Unknown Honeybee ConstructionSet: " + str(default_construction))
+        program_cache, construction_cache, setpoint_cache = {}, {}, {}
+        catalog = Honeybee._SeedCatalog(programCatalogPath) if assignment_report["program_source"] == "seed" else None
+        schedule_cache = {}
+
+        def program_for(a):
+            identifier = a["assigned_program_identifier"]
+            conditioned = a["conditioning"]["mode"] != "unconditioned"
+            key = (identifier, conditioned, includeServiceHotWater)
+            if key not in program_cache:
+                program = (Honeybee._SeedProgram(identifier,catalog,schedule_cache)
+                           if catalog is not None and identifier in catalog["programs"]
+                           else prog_type_lib.program_type_by_identifier(identifier))
+                strip_setpoint = not conditioned and program.setpoint is not None
+                strip_shw = not includeServiceHotWater and program.service_hot_water is not None
+                if strip_setpoint or strip_shw:
+                    # Never modify shared standards library resources. Distinct
+                    # identifiers prevent duplicate-resource ambiguity in HBJSON.
+                    program = program.duplicate()
+                    if strip_setpoint:
+                        program.setpoint = None
+                    if strip_shw:
+                        program.service_hot_water = None
+                    token = hashlib.sha256(repr(key).encode("utf-8")).hexdigest()[:16]
+                    program.identifier = "TPY_Program_" + token
+                    program.display_name = identifier
+                    program.user_data = {**(program.user_data or {}),
+                                         "TPY_sourceProgramIdentifier": identifier,
+                                         "TPY_removedThermostat": strip_setpoint,
+                                         "TPY_removedServiceHotWater": strip_shw}
+                program_cache[key] = program
+            return program_cache[key]
+
+        def setpoint_for(policy):
+            key = (float(policy["heating"]), float(policy["cooling"]),
+                   None if humidifyingSetpoint is None else float(humidifyingSetpoint),
+                   None if dehumidifyingSetpoint is None else float(dehumidifyingSetpoint))
+            if key not in setpoint_cache:
+                token = hashlib.sha256(repr(key).encode("utf-8")).hexdigest()[:16]
+                h, c, humid, dehumid = key
+                heat = ScheduleRuleset.from_constant_value("TPY_Heating_"+token, h, schedule_types.temperature)
+                cool = ScheduleRuleset.from_constant_value("TPY_Cooling_"+token, c, schedule_types.temperature)
+                hu = None if humid is None else ScheduleRuleset.from_constant_value("TPY_Humidifying_"+token, humid, schedule_types.humidity)
+                de = None if dehumid is None else ScheduleRuleset.from_constant_value("TPY_Dehumidifying_"+token, dehumid, schedule_types.humidity)
+                setpoint_cache[key] = Setpoint("TPY_Setpoint_"+token, heat, cool, hu, de)
+            return setpoint_cache[key]
+
         fl = floorLevels(tpCells, 2)
         spaceNames = []
         sensorGrids = []
         for spaceNumber, tpCell in enumerate(tpCells):
-            tpDictionary = Topology.Dictionary(tpCell)
-            tpCellName = "Untitled Space"
-            tpCellStory = fl[0]
-            tpCellProgramIdentifier = None
-            tpCellConstructionSetIdentifier = None
-            tpCellConditioned = True
-            if tpDictionary:
-                keyName = getKeyName(tpDictionary, 'Story')
-                tpCellStory = Dictionary.ValueAtKey(tpDictionary, keyName, silent=True) or fl[spaceNumber]
-                if tpCellStory:
-                    tpCellStory = tpCellStory.replace(" ","_")
-                else:
-                    tpCellStory = "Untitled_Floor"
-                if roomNameKey:
-                    keyName = getKeyName(tpDictionary, roomNameKey)
-                else:
-                    keyName = getKeyName(tpDictionary, 'Name')
-                tpCellName = Dictionary.ValueAtKey(tpDictionary,keyName, silent=True) or createUniqueName(tpCellStory+"_SPACE_"+(str(spaceNumber+1)), spaceNames, 1)
-                if roomTypeKey:
-                    keyName = getKeyName(tpDictionary, roomTypeKey)
-                try:
-                    tpCellProgramIdentifier = Dictionary.ValueAtKey(tpDictionary, keyName, silent=True)
-                    if tpCellProgramIdentifier:
-                        program = prog_type_lib.program_type_by_identifier(tpCellProgramIdentifier)
-                    elif defaultProgramIdentifier:
-                        program = prog_type_lib.program_type_by_identifier(defaultProgramIdentifier)
-                except:
-                    program = prog_type_lib.office_program #Default Office Program as a last resort
-                keyName = getKeyName(tpDictionary, 'construction_set')
-                try:
-                    tpCellConstructionSetIdentifier = Dictionary.ValueAtKey(tpDictionary, keyName, silent=True)
-                    if tpCellConstructionSetIdentifier:
-                        constr_set = constr_set_lib.construction_set_by_identifier(tpCellConstructionSetIdentifier)
-                    elif defaultConstructionSetIdentifier:
-                        constr_set = constr_set_lib.construction_set_by_identifier(defaultConstructionSetIdentifier)
-                except:
-                    constr_set = constr_set_lib.construction_set_by_identifier("Default Generic Construction Set")
-            else:
-                tpCellStory = fl[spaceNumber]
-                tpCellName = str(tpCellStory)+"_SPACE_"+(str(spaceNumber+1))
-                program = prog_type_lib.office_program
-                constr_set = constr_set_lib.construction_set_by_identifier("Default Generic Construction Set")
+            tpDictionary = EnergyModel._ExportDictionary(tpCell)
+            assignment = assignments[spaceNumber]
+            tpCellStory = str(get_key(tpDictionary, "Story") or fl[spaceNumber]).replace(" ", "_")
+            tpCellName = str(get_key(tpDictionary, roomNameKey or "Name") or tpCellStory+"_SPACE_"+str(spaceNumber+1))
+            program = program_for(assignment)
+            construction_identifier = get_key(tpDictionary, "construction_set") or default_construction
+            if construction_identifier not in construction_ids:
+                raise ValueError("Unknown Honeybee ConstructionSet for "+tpCellName+": "+str(construction_identifier))
+            if construction_identifier not in construction_cache:
+                construction_cache[construction_identifier] = constr_set_lib.construction_set_by_identifier(construction_identifier)
+            constr_set = construction_cache[construction_identifier]
             displayName = str(tpCellName)
             try:
                 identifier = clean_string(displayName[:60])
@@ -953,10 +1579,9 @@ class Honeybee:
                         hbRoomFace.boundary_condition = boundary_conditions.outdoors
                         for tpFaceApertureNumber, apertureTopology in enumerate(tpFaceApertures):
                             tpFaceApertureType = None
-                            tpFaceApertureDictionary = Topology.Dictionary(apertureTopology)
+                            tpFaceApertureDictionary = EnergyModel._ExportDictionary(apertureTopology)
                             if tpFaceApertureDictionary:
-                                apertureKeyName = getKeyName(tpFaceApertureDictionary, apertureTypeKey)
-                                tpFaceApertureType = Dictionary.ValueAtKey(tpFaceApertureDictionary,apertureKeyName, silent=True) or Dictionary.ValueAtKey(tpFaceApertureDictionary, 'kind', silent=True)
+                                tpFaceApertureType = get_key(tpFaceApertureDictionary, apertureTypeKey) or get_key(tpFaceApertureDictionary, "kind")
                             hbFaceAperturePoints = []
                             tpFaceApertureVertices = []
                             tpFaceApertureVertices = Wire.Vertices(Face.ExternalBoundary(apertureTopology))
@@ -980,7 +1605,7 @@ class Honeybee:
                                 correction = ({**correction, 'host_plane_projection': projection}
                                               if correction else projection)
                             if(tpFaceApertureType):
-                                if ("door" in tpFaceApertureType.lower()):
+                                if ("door" in str(tpFaceApertureType).lower()):
                                     hbFaceAperture = HBDoor(tpCellName+'_Face_'+str(tpFaceNumber+1)+'_Door_'+str(tpFaceApertureNumber), aperture_geometry)
                                 else:
                                     hbFaceAperture = HBAperture(tpCellName+'_Face_'+str(tpFaceNumber+1)+'_Window_'+str(tpFaceApertureNumber), aperture_geometry)
@@ -1073,27 +1698,57 @@ class Honeybee:
                     hb_face.user_data = {**source_data, **existing_data, 'topologicpy_boundary_id': d.get('bim2bem_boundary_id'),
                         'source_exposure': exposure,
                         'boundary_condition_basis': 'explicit_exposure' if exposure in {'ground', 'external_earth', 'earth', 'outdoors', 'external', 'air'} else 'basal_floor_assumption' if condition == 'Ground' else 'outdoor_assumption'}
-                room.user_data={**EnergyModel._ExportMetadata(EnergyModel._ExportDictionary(tpCell), idKey, nameKey), 'bim2bem_space_id':Dictionary.ValueAtKey(tpDictionary,'bim2bem_space_id',silent=True)}
-                room.display_name = room.user_data.get('tpy_name') or displayName
+                # Apply the native program, actual setpoints, and report before
+                # serialization. Accomplish no-conditioning via no HVAC AND no setpoint.
+                policy = assignment["conditioning"]
+                conditioned = policy["mode"] != "unconditioned"
+                energy = room.properties.energy
+                energy.program_type = program
+                energy.construction_set = constr_set
+                if conditioned:
+                    energy.setpoint = setpoint_for(policy)
+                    energy.add_default_ideal_air()
+                else:
+                    energy.hvac = None
+                    energy.setpoint = None
+                if assignment["category"] in {"Void", "Shaft", "Plenum", "Lift", "Attic"}:
+                    room.exclude_floor_area = True
+                assignment.update(
+                    hb_room_identifier=room.identifier,
+                    actual_program_identifier=program.identifier,
+                    construction_set_identifier=constr_set.identifier,
+                    floor_area_m2=float(room.floor_area),
+                    service_hot_water_included=bool(energy.service_hot_water is not None),
+                    humidity_setpoints={"humidifying": humidifyingSetpoint, "dehumidifying": dehumidifyingSetpoint}
+                    if conditioned else {"humidifying": None, "dehumidifying": None})
+                room.user_data = {
+                    **EnergyModel._ExportMetadata(tpDictionary, idKey, nameKey),
+                    "TPY_name": displayName,
+                    "TPY_type": assignment["category"],
+                    "TPY_typeSource": assignment["source"],
+                    "TPY_typeConfidence": assignment["confidence"],
+                    "TPY_typeCandidates": assignment["candidates"],
+                    "TPY_typeEvidence": assignment["evidence"],
+                    "TPY_spaceEvidence": assignment["ifc_use_evidence"],
+                    "TPY_contributingSpaceEvidence": assignment["contributing_space_evidence"],
+                    "TPY_resolvedSpaceType": assignment["assigned_space_type"],
+                    "TPY_honeybeeProgramIdentifier": assignment["assigned_program_identifier"],
+                    "TPY_conditioning": policy["mode"],
+                    "TPY_assignmentStatus": assignment["status"],
+                    "TPY_spaceAssignment": assignment,
+                }
+                if assignment["ifc_global_id"]:
+                    room.user_data["ifc_source_global_id"] = assignment["ifc_global_id"]
+                room.display_name = room.user_data.get("tpy_name") or displayName
                 if addSensorGrid:
                     floor_mesh = room.generate_grid(0.5, 0.5, 1)
-                    sensorGrids.append(SensorGrid.from_mesh3d(tpCellName+"_SG", floor_mesh))
-                heat_setpt = ScheduleRuleset.from_constant_value('Room_Heating', heatingSetpoint, schedule_types.temperature)
-                cool_setpt = ScheduleRuleset.from_constant_value('Room_Cooling', coolingSetpoint, schedule_types.temperature)
-                humidify_setpt = ScheduleRuleset.from_constant_value('Room_Humidifying', humidifyingSetpoint, schedule_types.humidity)
-                dehumidify_setpt = ScheduleRuleset.from_constant_value('Room_Dehumidifying', dehumidifyingSetpoint, schedule_types.humidity)
-                setpoint = Setpoint('Room_Setpoint', heat_setpt, cool_setpt, humidify_setpt, dehumidify_setpt)
-                simple_office = ScheduleDay('Simple_Weekday', [0, 1, 0], [Time(0, 0), Time(9, 0), Time(17, 0)]) #Todo: Remove hardwired scheduleday
-                schedule = ScheduleRuleset('Office_Water_Use', simple_office, None, schedule_types.fractional) #Todo: Remove hardwired schedule
-                shw = ServiceHotWater('Office_Hot_Water', 0.1, schedule) #Todo: Remove hardwired schedule hot water
-                room.properties.energy.program_type = program
-                room.properties.energy.construction_set = constr_set
-                room.properties.energy.add_default_ideal_air() #Ideal Air Exchange
-                room.properties.energy.setpoint = setpoint #Heating/Cooling/Humidifying/Dehumidifying
-                room.properties.energy.service_hot_water = shw #Service Hot Water
+                    if floor_mesh is not None:
+                        sensorGrids.append(SensorGrid.from_mesh3d(tpCellName+"_SG", floor_mesh))
                 if tpCellStory:
                     room.story = tpCellStory
                 rooms.append(room)
+            else:
+                raise ValueError("Honeybee.ModelByTopology - analytical cell has no faces: "+tpCellName)
         HBRoom.solve_adjacency(rooms, tolerance)
         air_faces = {face.identifier:face for room in rooms for face in room.faces
                      if (face.user_data or {}).get('topologicpy_opening_kind') == 'void'}
@@ -1152,7 +1807,19 @@ class Honeybee:
         if addSensorGrid:
             model.properties.radiance.sensor_grids = []
             model.properties.radiance.add_sensor_grids(sensorGrids)
-        return model
+        report = summarize(assignments)
+        report.update(default_space_type=assignment_report["default_space_type"],
+                      default_program_identifier=assignment_report["default_program_identifier"],
+                      program_archetype=programArchetype,
+                      program_standard=assignment_report["program_standard"],
+                      source_osm_sdk=assignment_report["source_osm_sdk"],
+                      program_library=assignment_report["program_library"],
+                      program_source=assignment_report["program_source"],
+                      source_osm_template=assignment_report["source_osm_template"],
+                      source_osm_sha256=assignment_report["source_osm_sha256"],
+                      include_service_hot_water=includeServiceHotWater)
+        model.user_data["TPY_spaceClassificationReport"] = report
+        return (model, report) if returnReport else model
     
     @staticmethod
     def ProgramTypeByIdentifier(id):
@@ -1174,6 +1841,9 @@ class Honeybee:
             import honeybee_energy.lib.programtypes as prog_type_lib
         except ImportError as exc:
             raise ImportError('Honeybee requires Honeybee/Ladybug packages. Install it in this environment with: python -m pip install "topologicpy[honeybee]"') from exc
+        catalog = Honeybee._SeedCatalog()
+        if catalog is not None and id in catalog["programs"]:
+            return Honeybee._SeedProgram(id, catalog)
         return prog_type_lib.program_type_by_identifier(id)
     
     @staticmethod
@@ -1195,6 +1865,12 @@ class Honeybee:
         progIdentifiers = list(prog_type_lib.PROGRAM_TYPES)
         for progIdentifier in progIdentifiers: 
             progTypes.append(prog_type_lib.program_type_by_identifier(progIdentifier))
+        catalog = Honeybee._SeedCatalog()
+        if catalog is not None:
+            cache = {}
+            for identifier in sorted(catalog["programs"]):
+                progTypes.append(Honeybee._SeedProgram(identifier,catalog,cache))
+                progIdentifiers.append(identifier)
         return [progTypes, progIdentifiers]
     
     @staticmethod

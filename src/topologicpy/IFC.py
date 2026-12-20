@@ -4188,9 +4188,111 @@ class IFC:
 
 
     @staticmethod
+    def _SpaceSemanticEvidence(entities):
+        """Collect only functional-use fields for IfcSpace occurrences.
+
+        Supports IFC2x3/IFC4 STEP relationships, type property sets and
+        classification associations. Occurrence use overrides inherited use.
+        Does not require a geometry backend or build a full property cache.
+        """
+        from collections import defaultdict
+        from topologicpy.SpaceClassification import normalize
+        ref=IFC._Analytical_evidence_ref
+        def arg(e,i):
+            return e.args[i] if e is not None and len(e.args)>i else None
+        def label(value):
+            value=IFC._Analytical_semantics_value(value)
+            return str(value).strip() if isinstance(value,(str,int,float)) and str(value).strip() else ''
+        def references(value):
+            if isinstance(value,list):
+                return [ref(v) for v in value if ref(v) is not None]
+            return [ref(value)] if ref(value) is not None else []
+        psets,instance_sets,type_ids,classes={},defaultdict(list),defaultdict(list),defaultdict(list)
+        ids={i for i,e in entities.items() if e.type in {'IFCSPACE','IFCSPACETYPE'}}
+        allowed={'occupancytype','spacetype','category','roomtype','roomusage','spaceuse','function','usage','use'}
+        for i,e in entities.items():
+            if e.type=='IFCPROPERTYSET':
+                values=[]
+                for p in references(arg(e,4)):
+                    prop=entities.get(p)
+                    if prop is not None and normalize(label(arg(prop,0))).replace(' ','') in allowed:
+                        if prop.type=='IFCPROPERTYSINGLEVALUE':
+                            value=label(arg(prop,2))
+                            if value:values.append(value)
+                        elif prop.type=='IFCPROPERTYENUMERATEDVALUE' and isinstance(arg(prop,2),list):
+                            values.extend(v for v in (label(x) for x in arg(prop,2)) if v)
+                if values:psets[i]=values
+            elif e.type=='IFCRELDEFINESBYPROPERTIES':
+                for product in references(arg(e,4)):
+                    if product in ids:instance_sets[product].extend(references(arg(e,5)))
+            elif e.type=='IFCRELDEFINESBYTYPE':
+                for product in references(arg(e,4)):
+                    if product in ids:type_ids[product].extend(references(arg(e,5)))
+            elif e.type=='IFCRELASSOCIATESCLASSIFICATION':
+                cl=entities.get(ref(arg(e,5)))
+                # IfcClassificationReference: Location, Identification/ItemReference, Name.
+                # Do not interpret numeric code without an explicit mapping.
+                if cl is not None and cl.type=='IFCCLASSIFICATIONREFERENCE':
+                    values=[label(arg(cl,j)) for j in (1,2)]
+                    for product in references(arg(e,4)):
+                        if product in ids:classes[product].extend(v for v in values if v)
+        def use(identifiers):
+            return sorted({v for i in identifiers for v in psets.get(i,[])})
+        result={}
+        for i in sorted(ids):
+            e=entities[i]
+            if e.type!='IFCSPACE':continue
+            types=[entities[t] for t in type_ids.get(i,[]) if t in entities and entities[t].type=='IFCSPACETYPE']
+            type_sets=[p for t in types for p in references(arg(t,5))+instance_sets[t.id]]
+            result[i]={'name':label(arg(e,2)),'description':label(arg(e,3)),
+                       'long_name':label(arg(e,7)),'global_id':label(arg(e,0)),'object_type':label(arg(e,4)),
+                       'space_type':sorted({label(arg(t,2)) for t in types if label(arg(t,2))}),
+                       'occurrence_use':use(instance_sets[i]),'type_use':use(type_sets),
+                       'classifications':sorted(set(classes[i]+[v for t in types for v in classes[t.id]]))}
+        return result
+
+    @staticmethod
+    def ClassifySpaces(file, overrides: dict = None, aliasMap: dict = None,
+                       classificationMap: dict = None):
+        """
+        Classifies authored IfcSpace occurrences without reconstructing geometry.
+
+        Parameters
+        ----------
+        file : IFCModel, str, or pathlib.Path
+            The source model or IFC path.
+        overrides : dict, optional
+            Exact GlobalId or room name to canonical category or requested
+            energy template type.
+        aliasMap : dict, optional
+            Additional label to canonical category aliases.
+        classificationMap : dict, optional
+            Explicit classification code/label to canonical category mapping.
+
+        Returns
+        -------
+        dict
+            Mapping keyed by document-scoped STEP key (#id). Each entry retains
+            selected source evidence, IFC GlobalId, candidates and decision.
+        """
+        from topologicpy.SpaceClassification import classify
+        model=IFC._model_from_input(file)
+        if not isinstance(model,IFCModel):
+            raise ValueError('IFC.ClassifySpaces - Could not resolve IFC model.')
+        out={}
+        for i,evidence in IFC._SpaceSemanticEvidence(model.entities).items():
+            data={'TPY_name':evidence.get('name'),'ifc_source_global_id':evidence.get('global_id'),
+                  'source_space_id':f'#{i}','TPY_spaceEvidence':evidence}
+            out[f'#{i}']={'ifc_step_id':i,'ifc_global_id':evidence.get('global_id'),
+                         'source_evidence':evidence,**classify(data,aliasMap,classificationMap,overrides)}
+        return out
+
+    @staticmethod
     def AnalyticalModel(file, options=None, coordinateFrame: str = 'world',
                            progress=None,
-                           alignBuildingAxes: bool = True, verbose: bool = True):
+                           alignBuildingAxes: bool = True, verbose: bool = True,
+                           spaceTypeOverrides: dict = None, spaceTypeAliases: dict = None,
+                           spaceClassificationMap: dict = None):
         """
         Creates an analytical spatial model from an IFC model or file for building
         energy modelling (BEM). The source IFC model is preserved. The method
@@ -4201,8 +4303,8 @@ class IFC:
         Internal wall-scale gaps are reconciled to form shared zero-thickness
         interfaces where supported by the evidence. Inclined surfaces and roofs are
         reconstructed where possible. Curved surfaces are approximated by planar
-        facets. Full IFC property dictionaries are not transferred; source IDs and
-        contribution roles are retained as provenance.
+        facets. Only selected functional-use evidence and source IDs/contribution roles
+        are transferred; full IFC property dictionaries are not copied.
 
         Parameters
         ----------
@@ -4304,6 +4406,15 @@ class IFC:
             If True, print reconstruction stages and elapsed time to standard
             output. Default is True.
 
+        spaceTypeOverrides : dict, optional
+            Source GlobalId, analytical space ID or exact name to a canonical
+            functional category or exact requested energy template type.
+        spaceTypeAliases : dict, optional
+            Additional label to canonical category mappings.
+        spaceClassificationMap : dict, optional
+            Explicit IFC classification identifiers or labels to canonical
+            categories. Unknown codes alone are never inferred.
+
         Returns
         -------
         IFC._Analytical_model_Result
@@ -4400,6 +4511,8 @@ class IFC:
             reconcile_conflicting_spaces=True,map_unfilled_openings=False,role_overrides={})
         if coordinateFrame not in {'world','local'}: raise ValueError("coordinateFrame must be 'world' or 'local'")
         if not isinstance(alignBuildingAxes,bool) or not isinstance(verbose,bool): raise TypeError('Alignment and verbosity must be boolean')
+        from topologicpy.SpaceClassification import classify
+        classify({},spaceTypeAliases,spaceClassificationMap,spaceTypeOverrides)
         if options is not None and (not isinstance(options,dict) or set(options)-set(defaults)):
             raise ValueError('Unsupported AnalyticalModel options')
         settings={**defaults,**(options or {})}
@@ -4428,6 +4541,7 @@ class IFC:
         try:
             emit('read_reference_evidence')
             evidence=IFC._Analytical_evidence_read_evidence(file,emit,config)
+            space_evidence=IFC._SpaceSemanticEvidence(evidence.entities)
             membership=IFC._Simplified_membership(evidence.entities)
             groups=defaultdict(list);ignored=0;inferred_buildings=set()
             hosts={};fills={}
@@ -4534,7 +4648,9 @@ class IFC:
                 if result.topology is not None:
                     try:
                         emit('new_source_provenance_start',building=building,mode='ids')
-                        IFC._Simplified_source_metadata(result,evidence,building if building_entity else None,records)
+                        IFC._Simplified_source_metadata(result,evidence,building if building_entity else None,records,
+                            space_evidence=space_evidence, spaceTypeOverrides=spaceTypeOverrides,
+                            spaceTypeAliases=spaceTypeAliases, spaceClassificationMap=spaceClassificationMap)
                         emit('new_source_provenance_complete',building=building,mode='ids')
                     except failure_types as exc:
                         result.diagnostics.append(IFC._Analytical_model_Diagnostic('NEW_SOURCE_METADATA_INCOMPLETE',str(exc),'warning'))
@@ -4550,6 +4666,10 @@ class IFC:
                 buildings.append(result)
                 emit('new_building_complete',building=building,valid=result.valid,rooms=len(result.spaces))
             result=IFC._Analytical_buildings_combine(buildings,evidence.origin)
+            from collections import Counter
+            result.statistics['space_classification']={'counts':dict(Counter(
+                r.get('space_semantics',{}).get('TPY_type','Unclassified') for r in result.spaces)),
+                'method':'deterministic_multilingual','metadata_stage_changes_geometry':False}
             result.statistics.update(method='space_first_vector',ignored_nonhierarchical_products=ignored,
                 geometry_verified=bool(buildings) and all(b.statistics.get('geometry_verified',False) for b in buildings),
                 elapsed_seconds=time.monotonic()-start,source_evidence=evidence.statistics,
@@ -6438,7 +6558,7 @@ class IFC:
             if 'planned_cap_volume' in room and abs(volume-room['planned_cap_volume'])>max(.001,room['planned_cap_volume']*1e-5):
                 raise ValueError('Native cell volume differs from designed roof cap: '+room['id'])
             room.update(seed=seed,analytical_volume=volume)
-            Topology.SetDictionary(cell,dict(bim2bem_space_id=room['id'],TOPOLOGIC_name=room['name'],source_space_id=room['source_space_id'],role=room.get('role','room')))
+            Topology.SetDictionary(cell,dict(bim2bem_space_id=room['id'],TPY_name=room['name'],TPY_role=room.get('role','room'),source_space_id=room['source_space_id'],role=room.get('role','room')))
             for face in Topology.Faces(cell):
                 bucket=incidence.setdefault(hash(face.shape),[])
                 match=next((entry for entry in bucket if Topology.IsSame(entry[0],face)),None)
@@ -7847,8 +7967,10 @@ class IFC:
                                             faces=native_faces.Extent(), apertures=len(aperture_ids)))
 
     @staticmethod
-    def _Simplified_source_metadata(result, evidence, building_id, records):
-        """Attach identifier-only source evidence without changing geometry.
+    def _Simplified_source_metadata(result, evidence, building_id, records,
+                                    space_evidence=None, spaceTypeOverrides=None,
+                                    spaceTypeAliases=None, spaceClassificationMap=None):
+        """Attach source identifiers and selected space-use evidence without changing geometry.
 
         Source construction links remain candidates unless verified separately.
         No full source dictionary or property cache is constructed.
@@ -7944,7 +8066,45 @@ class IFC:
                                  if i in entities)
             links.append(('context_building', building_id))
             room_links[str(room['id'])] = links
-            apply(by_room.get(str(room['id'])), room, payload(links, 'source_space_evidence' if primary is not None else 'inferred_space_context'))
+            provenance=payload(links, 'source_space_evidence' if primary is not None else 'inferred_space_context')
+            from topologicpy.SpaceClassification import classify
+            source_rows=[]
+            for relation, i in links:
+                if relation in {'primary_space','contributing_space'} and i in (space_evidence or {}):
+                    source_rows.append((relation,i,space_evidence[i]))
+            # Resolve a primary classification and report conflicting authored
+            # uses among merged source spaces. No changes to the geometry.
+            source_data=next((row for relation,i,row in source_rows if relation=='primary_space'),{})
+            meta={'TPY_name':room.get('name') or room['id'],'TPY_role':room.get('role','room'),
+                  'bim2bem_space_id':room['id'],'source_space_id':room.get('source_space_id'),
+                  'ifc_source_global_id':provenance.get('ifc_source_global_id'),
+                  'TPY_spaceEvidence':source_data}
+            decision=classify(meta,spaceTypeAliases,spaceClassificationMap,spaceTypeOverrides)
+            source_decisions=[classify({'TPY_name':row.get('name'),'TPY_spaceEvidence':row},spaceTypeAliases,
+                                        spaceClassificationMap) for relation,i,row in source_rows]
+            categories=sorted({d['category'] for d in source_decisions+[decision] if d['category']!='Unclassified'})
+            if len(categories)>1 and decision['source']!='user_override':
+                decision={'category':'Unclassified','source':'conflicting_source_spaces',
+                          'confidence':'unresolved','candidates':categories,'raw_type':None,
+                          'evidence':categories}
+            typed=decision.get('raw_type') if decision['source']=='user_override' else None
+            semantic={'TPY_name':meta['TPY_name'],'TPY_role':meta['TPY_role'],
+                      'TPY_type':typed or decision['category'],'TPY_typeSource':decision['source'],
+                      'TPY_typeConfidence':decision['confidence'],
+                      'TPY_typeCandidates':json.dumps(decision['candidates'],ensure_ascii=False),
+                      'TPY_typeEvidence':json.dumps(decision['evidence'],ensure_ascii=False),
+                      'TPY_spaceEvidence':json.dumps(source_data,ensure_ascii=False,sort_keys=True),
+                      'TPY_contributingSpaceEvidence':json.dumps([{'relationship':rel,'step_id':i,**row}
+                            for rel,i,row in source_rows],ensure_ascii=False,sort_keys=True)}
+            room['space_semantics']=semantic
+            apply(by_room.get(str(room['id'])), room, provenance)
+            cell=by_room.get(str(room['id']))
+            if cell is not None: Topology.SetDictionary(cell,{**read(cell),**semantic})
+        from collections import Counter
+        result.statistics['space_classification']={
+            'counts':dict(Counter(r.get('space_semantics',{}).get('TPY_type','Unclassified') for r in result.spaces)),
+            'method':'deterministic_multilingual','metadata_stage_changes_geometry':False}
+
         # The simplified algorithm does not establish an exact IFC wall-to-face
         # correspondence. Retain related elements as candidates, not assignments.
         related = defaultdict(set)
@@ -9176,6 +9336,16 @@ class IFC:
                 match = any(text == token or (r != 'roof' and token in text) for token in labels)
             if match:
                 return (r, 'ifc_property' if structured else 'name_inference')
+        # Extend authored role labels to the same controlled multilingual
+        # vocabulary used by energy classification. No geometric inference.
+        from topologicpy.SpaceClassification import classify, ROLE_TYPES
+        semantic=classify({'TPY_name':label,'TPY_spaceEvidence':{'occurrence_use':structured}})
+        reverse={v:k for k,v in ROLE_TYPES.items() if k not in {'roof','area_measurement'}}
+        category=semantic['category']
+        if category in reverse:
+            return reverse[category], ('ifc_property' if semantic['source']=='ifc_property' else 'name_inference')
+        if text in {'DACH','CUBIERTA','TECHO','TETTO','COPERTURA'}:
+            return 'roof', ('ifc_property' if structured else 'name_inference')
         return ('room', 'default')
 
     @staticmethod
@@ -10562,7 +10732,7 @@ class IFC:
             matches = [cell for cell, low, high in bounds if np.all(seed >= low - tolerance) and np.all(seed <= high + tolerance) and IFC._Analytical_validation_contains(cell, seed, tolerance)]
             if len(matches) != 1:
                 raise ValueError(f"Could not restore native room identity {room['id']}")
-            Topology.SetDictionary(matches[0], {'bim2bem_space_id': room['id'], 'TOPOLOGIC_name': room['name'], 'source_space_id': room.get('source_space_id', room['id']), 'role': room.get('role', 'room'), 'confidence_score': room.get('confidence', {}).get('score', 0.0), **room.get('ifc_provenance', {}), **{k:room[k] for k in ('tpy_id','tpy_building_id','tpy_cellcomplex_id') if k in room}})
+            Topology.SetDictionary(matches[0], {'bim2bem_space_id': room['id'], 'TPY_name': room['name'], 'source_space_id': room.get('source_space_id', room['id']), 'role': room.get('role', 'room'), 'confidence_score': room.get('confidence', {}).get('score', 0.0), **room.get('ifc_provenance', {}), **room.get('space_semantics', {}), **{k:room[k] for k in ('tpy_id','tpy_building_id','tpy_cellcomplex_id') if k in room}})
         boundary_records = {IFC._Analytical_geometry_face_key(b['vertices'], max(tolerance, 1e-6)): b for b in metadata['boundaries']}
         faces = {}
         for face in Topology.Faces(topology):
@@ -18542,7 +18712,7 @@ class _AnalyticalIFCExporter:
                         representation = self.brep(room['faces'], local_origin); rp = self.placement(sp,[0,0,0])
                         volume = room['record'].get('analytical_volume'); mode = 'native_brep_requires_review'
                         self.warn('COMPLEX_SPACE', identity, 'Native BREP retained; room-side thickness offsets not applied. IDA may simplify the shape.')
-                    r = room['record']; name = room['dictionary'].get('TOPOLOGIC_name') or r.get('name') or identity
+                    r = room['record']; name = room['dictionary'].get('TPY_name') or room['dictionary'].get('TOPOLOGIC_name') or r.get('name') or identity
                     product = self.add('IFCSPACE', self.guid(prefix+'/space/'+str(identity)), self.owner, self.s(name), '$', '$', rp,
                         representation, self.s(r.get('role', 'room')), '.ELEMENT.', '.INTERNAL.', '$')
                     room['product'] = product; aggregates[level].append(product); self.report['spaces'] += 1

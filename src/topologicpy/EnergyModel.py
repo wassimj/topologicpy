@@ -65,7 +65,7 @@ class EnergyModel:
         return d if isinstance(d, dict) else (Dictionary.PythonDictionary(d, silent=True) or {} if d is not None else {})
 
     @staticmethod
-    def _ExportMetadata(dictionary, idKey='tpy_id', nameKey='TOPOLOGIC_name'):
+    def _ExportMetadata(dictionary, idKey='tpy_id', nameKey='TPY_name'):
         """Return only lightweight analytical references and operational labels.
 
         No IFC source property sets or complete topology dictionaries are copied.
@@ -84,22 +84,29 @@ class EnergyModel:
                 except (ValueError, TypeError): raw = [raw]
             if not isinstance(raw, (list, tuple, set)): raw = [raw]
             result['tpy_ids'] = sorted({str(v) for v in raw if v is not None and str(v).strip()})
-        uid = d.get(idKey) if idKey else None
+        from topologicpy.SpaceClassification import get_key
+        uid = get_key(d, idKey) if idKey else None
         if isinstance(uid, (str, int)) and not isinstance(uid, bool) and str(uid).strip():
             result['tpy_id'] = str(uid)
         elif idKey and not result.get('tpy_parent_id') and not result.get('tpy_ids'):
             warnings.warn('Energy export: input topology has no valid source ID for '+str(idKey)+'. Unresolved references are omitted.', RuntimeWarning, stacklevel=2)
-        name = d.get(nameKey) if nameKey else None
+        name = get_key(d,nameKey) if nameKey else None
         if name is not None and str(name).strip():
-            result['tpy_name'] = str(name)
+            result['tpy_name'] = str(name) # legacy external identity metadata
+            result['TPY_name'] = str(name)
+        # Preserve only selected classification fields, not all IFC properties.
+        for k in ('TPY_type','TPY_role','TPY_typeSource','TPY_typeConfidence','TPY_conditioning'):
+            v=get_key(d,k)
+            if v is not None: result[k]=v
         return result
 
     @staticmethod
-    def _SetOSMetadata(obj, dictionary, parent=None, idKey='tpy_id', nameKey='TOPOLOGIC_name'):
+    def _SetOSMetadata(obj, dictionary, parent=None, idKey='tpy_id', nameKey='TPY_name'):
         import json
         metadata = EnergyModel._ExportMetadata(dictionary, idKey, nameKey)
         if parent is not None:
-            uid = parent.get(idKey)
+            from topologicpy.SpaceClassification import get_key
+            uid = get_key(parent, idKey)
             if uid is not None and str(uid).strip():
                 metadata['tpy_parent_id'] = str(uid)
         properties = obj.additionalProperties()
@@ -267,6 +274,207 @@ class EnergyModel:
         return osModel
 
     @staticmethod
+    def _TemplateMapping(templatePath):
+        import json
+        from pathlib import Path
+        if templatePath:
+            path=Path(templatePath).with_suffix('.space_types.json')
+            if path.is_file():
+                data=json.loads(path.read_text(encoding='utf-8'))
+                if not isinstance(data,dict) or not isinstance(data.get('mapping',{}),dict):
+                    raise ValueError('Invalid space-type sidecar: '+str(path))
+                return data
+        return {}
+
+    @staticmethod
+    def _DefaultSpaceType(model, requested=None, templatePath=None):
+        """Select an explicit/declared fallback without guessing between types."""
+        names=EnergyModel.SpaceTypeNames(model)
+        if requested is None:
+            requested=EnergyModel._TemplateMapping(templatePath).get('default_space_type')
+            if requested is None:
+                st=EnergyModel._OptionalGet(model.getBuilding().spaceType())
+                if st is not None:requested=EnergyModel._ObjectName(st)
+            if requested is None:
+                for legacy in ('189.1-2009 - Office - WholeBuilding - Lg Office - CZ4-8','Generic Room'):
+                    if legacy in names:requested=legacy;break
+            if requested is None and len(names)==1:requested=names[0]
+        if requested not in names:
+            raise ValueError('EnergyModel - Specify a valid defaultSpaceType or a Building default. Available types: '+str(sorted(names)))
+        return requested
+
+    @staticmethod
+    def _ImportSpaceTypeLibraries(model, paths, openstudio):
+        """Import resource-only space types. No geometry or HVAC is cloned."""
+        for path in paths or []:
+            vt=openstudio.osversion.VersionTranslator()
+            source=EnergyModel._OptionalGet(vt.loadModel(openstudio.path(str(path))))
+            if source is None:
+                raise ValueError('Cannot load additional OSM template: '+str(path))
+            if source.getSpaces() or source.getThermalZones():
+                raise ValueError('Additional template must be geometry-free: '+str(path))
+            for st in sorted(source.getSpaceTypes(),key=lambda obj:obj.nameString()):
+                name=st.nameString()
+                if model.getSpaceTypeByName(name).is_initialized():
+                    raise ValueError('Duplicate imported space-type name: '+name+'; use the MixedUse seed or distinct library names.')
+                cloned=EnergyModel._OptionalGet(st.clone(model).to_SpaceType())
+                if cloned is None:raise RuntimeError('Could not clone space type '+name)
+                # One primary building envelope: never silently substitute a
+                # source template assembly on one side of a shared interface.
+                cloned.resetDefaultConstructionSet()
+                cloned.additionalProperties().setFeature('TPY_sourceTemplate',os.path.basename(str(path)))
+
+    @staticmethod
+    def ResolveSpaceTypes(building, model, spaceTypeMap: dict = None,
+                          spaceTypeOverrides: dict = None, defaultSpaceType: str = None,
+                          spaceTypeKey: str = 'TPY_type', spaceNameKey: str = 'TPY_name',
+                          autoClassify: bool = True, conditioningMap: dict = None,
+                          unclassifiedPolicy: str = 'warn', heatingTemp: float = 20.,
+                          coolingTemp: float = 25., spaceTypeAliases: dict = None,
+                          spaceClassificationMap: dict = None, templatePath: str = None,
+                          _cells=None):
+        """
+        Resolve topology space classifications against an OpenStudio template.
+
+        Parameters
+        ----------
+        building : Cell, CellComplex, or Cluster
+            Building topology with optional canonical/legacy dictionaries.
+        model : OpenStudio Model or str
+            The target model or OSM seed path.
+        spaceTypeMap : dict, optional
+            Canonical category to exact target SpaceType name.
+        spaceTypeOverrides : dict, optional
+            Exact space ID or name to canonical category or exact SpaceType name.
+        defaultSpaceType : str, optional
+            Fallback SpaceType. None selects the template-declared default.
+        spaceTypeKey, spaceNameKey : str, optional
+            Dictionary lookup keys. TPY_ defaults and legacy aliases supported.
+        autoClassify : bool, optional
+            Infer classifications and use automatic reduced conditioning policies.
+        conditioningMap : dict, optional
+            Category-specific mode and temperature override.
+        unclassifiedPolicy : str, optional
+            Warn, error, or fallback for unresolved spaces.
+        heatingTemp, coolingTemp : float, optional
+            Base continuous heating and cooling setpoints in Celsius.
+        spaceTypeAliases, spaceClassificationMap : dict, optional
+            Custom label and classification code mappings.
+        templatePath : str, optional
+            Optional path for associated JSON mapping if passing a loaded Model.
+
+        Returns
+        -------
+        dict
+            JSON-serializable assignments, evidence, decision status, counts
+            and area coverage. Does not modify the topology or template model.
+            Floor-area estimates use horizontal/downward faces; the exporter
+            updates areas with actual OpenStudio floor areas.
+        """
+        import json
+        from pathlib import Path
+        from topologicpy.Topology import Topology
+        from topologicpy.Face import Face
+        from topologicpy.SpaceClassification import classify, conditioning, get_key, normalize, summarize
+        if unclassifiedPolicy not in ('warn','error','fallback'):
+            raise ValueError('unclassifiedPolicy must be warn, error or fallback.')
+        if isinstance(model,(str,os.PathLike)):
+            templatePath=str(model)
+            model=EnergyModel.ByOSMPath(templatePath)
+        if model is None:raise ValueError('ResolveSpaceTypes requires an OpenStudio model or OSM path.')
+        fallback=EnergyModel._DefaultSpaceType(model,defaultSpaceType,templatePath)
+        types=list(model.getSpaceTypes())
+        named={st.nameString():st for st in types}
+        # Template metadata and exact standards-designations are primary;
+        # use exact canonical aliases only, not substring fuzzy search.
+        from collections import defaultdict
+        by_category=defaultdict(list); category_by_name={}
+        for st in types:
+            props=st.additionalProperties()
+            meta=EnergyModel._OptionalGet(props.getFeatureAsString('TPY_category'))
+            standard=EnergyModel._OptionalGet(st.standardsSpaceType())
+            cat=classify({'TPY_type':meta or standard or st.nameString()},
+                         spaceTypeAliases,infer=False)['category']
+            # Known legacy library labels whose semantics are explicit.
+            if cat=='Unclassified' or cat=='Office':
+                if standard and str(standard).startswith('WholeBuilding'):cat='Office'
+                legacy={'Conference':'MeetingRoom','IT_Room':'ITRoom','Elec/MechRoom':'MechanicalRoom',
+                        'Restroom':'Restroom','Circulation':'Corridor','Generic Room':'Unclassified'}
+                cat=legacy.get(standard,legacy.get(st.nameString(),cat))
+            if cat!='Unclassified':
+                by_category[cat].append(st.nameString());category_by_name[st.nameString()]=cat
+        side=EnergyModel._TemplateMapping(templatePath)
+        mapping={**side.get('mapping',{}),**(spaceTypeMap or {})}
+        for cat,target in mapping.items():
+            category_by_name.setdefault(target,cat)
+        for cat,target in mapping.items():
+            if target not in named:
+                raise ValueError('Space-type mapping '+str(cat)+' refers to missing template type '+str(target))
+        cells=_cells if _cells is not None else ([building] if Topology.IsInstance(building,'Cell') else Topology.SubTopologies(building,'Cell') or [])
+        records=[]
+        for i,cell in enumerate(cells):
+            d=EnergyModel._ExportDictionary(cell)
+            dec=classify(d,spaceTypeAliases,spaceClassificationMap,spaceTypeOverrides,spaceTypeKey,spaceNameKey,autoClassify)
+            category=dec['category'];raw=dec.get('raw_type')
+            target=None; status='unresolved'; candidates=[]
+            if raw in named:
+                target=raw;category=category_by_name.get(raw,category);status='resolved'
+                if dec['source'] in ('explicit_type','user_override'):
+                    dec['confidence']='explicit' 
+            elif category in mapping:
+                target=mapping[category];status='resolved'
+            elif category in by_category:
+                candidates=sorted(by_category[category])
+                if len(candidates)==1:target=candidates[0];status='resolved'
+            # Legacy office 'Office' is a broad use, not automatically Open/Closed.
+            # It can fall back to the declared office average explicitly.
+            policy=conditioning(category,heatingTemp,coolingTemp,conditioningMap,
+                                  get_key(d,'TPY_conditioning'),autoClassify)
+            if category=='Outdoor':
+                status='outdoor'; target='TPY Unconditioned No Loads'
+            elif target is None and policy['mode']=='unconditioned':
+                target='TPY Unconditioned No Loads'
+                status='resolved' if category!='Unclassified' else 'fallback'
+            elif target is None:
+                status='fallback';target=fallback
+            # An explicit override to an absent exact template name must fail;
+            # silently replacing a manual choice with an office is dangerous.
+            if dec['source']=='user_override' and status=='fallback':
+                raise ValueError('Unresolved explicit space type override: '+str(raw))
+            area=None
+            try:
+                if _cells is not None:raise AttributeError('area measured after export')
+                area=0.
+                faces=Topology.SubTopologies(cell,'Face') or []
+                normals=EnergyModel._ExportFaceNormals(faces)
+                for face,normal in zip(faces,normals):
+                    if float(normal[2])<-.5:area+=float(Face.Area(face))*abs(float(normal[2]))
+            except (ValueError,RuntimeError,TypeError,AttributeError):
+                area=None
+            def parsed_evidence(key,default):
+                value=get_key(d,key,default)
+                if isinstance(value,str):
+                    try:return json.loads(value)
+                    except (ValueError,TypeError):return default
+                return value
+            records.append({**dec,'category':category,'space_index':i,
+                            'ifc_use_evidence':parsed_evidence('TPY_spaceEvidence',{}),
+                            'contributing_space_evidence':parsed_evidence('TPY_contributingSpaceEvidence',[]),
+                            'space_name':str(get_key(d,spaceNameKey or 'name') or 'SPACE_'+f'{i:04d}'),
+                            'space_id':str(d.get('bim2bem_space_id') or get_key(d,'TPY_id') or i),
+                            'ifc_global_id':d.get('ifc_source_global_id') or d.get('source_space_id'),
+                            'assigned_space_type':target,'status':status,
+                            'template_candidates':candidates,'conditioning':policy,'floor_area_m2':area})
+        fallback_records=[r for r in records if r['status']=='fallback']
+        if fallback_records:
+            msg=f"EnergyModel: {len(fallback_records)} of {len(records)} spaces unresolved; fallback '{fallback}'. Review TPY_spaceClassificationReport."
+            if unclassifiedPolicy=='error':
+                raise ValueError(msg+' '+str([(r['space_name'],r['category']) for r in fallback_records[:20]]))
+            if unclassifiedPolicy=='warn':warnings.warn(msg,RuntimeWarning,stacklevel=2)
+        out=summarize(records);out['default_space_type']=fallback
+        return out
+
+    @staticmethod
     def ByTopology(building,
                 shadingSurfaces  = None,
                 osModelPath : str = None,
@@ -279,14 +487,23 @@ class EnergyModel:
                 glazingRatio : float = 0.0,
                 coolingTemp : float = 25.0,
                 heatingTemp : float = 20.0,
-                defaultSpaceType : str = "189.1-2009 - Office - WholeBuilding - Lg Office - CZ4-8",
-                spaceNameKey : str = "TOPOLOGIC_name",
-                spaceTypeKey : str = "TOPOLOGIC_type",
+                defaultSpaceType : str = None,
+                spaceNameKey : str = "TPY_name",
+                spaceTypeKey : str = "TPY_type",
                 mantissa : int = 6,
                 tolerance : float = 0.0001,
                 seamTolerance : float = 0.001,
                 idKey: str = "tpy_id",
-                nameKey: str = "TOPOLOGIC_name"):
+                nameKey: str = "TPY_name",
+                spaceTypeMap: dict = None,
+                spaceTypeOverrides: dict = None,
+                autoClassify: bool = True,
+                conditioningMap: dict = None,
+                unclassifiedPolicy: str = "warn",
+                returnReport: bool = False,
+                spaceTypeAliases: dict = None,
+                spaceClassificationMap: dict = None,
+                additionalTemplatePaths: list = None):
         """
             Creates an EnergyModel from the input topology and parameters.
 
@@ -297,7 +514,7 @@ class EnergyModel:
         shadingSurfaces : Topology , optional
             The input topology for shading surfaces. Default is None.
         osModelPath : str , optional
-            The path to the template OSM file. Default is "./assets/EnergyModel/OSMTemplate-OfficeBuilding-3.10.0.osm".
+            The path to the template OSM file. Default is "./assets/EnergyModel/OSMTemplate-OfficeBuilding-3.11.0.osm".
         weatherFilePath : str , optional
             The input energy plus weather (epw) file. Default is "./assets/EnergyModel/GBR_London.Gatwick.037760_IWEC.epw".
         designDayFilePath : str , optional
@@ -310,7 +527,9 @@ class EnergyModel:
         buildingType : str , optional
             The building type. Default is "Commercial".
         defaultSpaceType : str , optional
-            The default space type to apply to spaces that do not have a type assigned in their dictionary.
+            Fallback space type name. None uses the template Building default or its
+            sidecar default. The legacy Large Office name is supported in older office seeds.
+            Unclassified and unmatched assignments are reported.
         northAxis : float , optional
             The counter-clockwise angle in degrees from the positive Y-axis representing the direction of the north axis. Default is 0.0.
         glazingRatio : float , optional
@@ -320,9 +539,9 @@ class EnergyModel:
         heatingTemp : float , optional
             The desired temperature in degrees at which the heating system should activate. Default is 20.0.
         spaceNameKey : str , optional
-            The dictionary key to use to find the space name value. Default is "TOPOLOGIC_name".
+            The dictionary key to use to find the space name value. Default is "TPY_name".
         spaceTypeKey : str , optional
-            The dictionary key to use to find the space type value. Default is "TOPOLOGIC_type".
+            The dictionary key to use to find the space type value. Default is "TPY_type".
         mantissa : int , optional
             The number of decimal places to round the result to. Default is 6.
         tolerance : float , optional
@@ -333,19 +552,46 @@ class EnergyModel:
             regularisation. A value of 0.001 can avoid fragmented OSM roof-end
             surfaces. Adjustments are recorded in the building's additional properties.
 
+        spaceTypeMap : dict, optional
+            Canonical functional category to exact template space-type name.
+        spaceTypeOverrides : dict, optional
+            Space ID, IFC GlobalId or exact room name to canonical category or
+            exact template space type. Overrides take priority.
+        autoClassify : bool, optional
+            Infer from IFC evidence/name/role when no explicit type is available.
+            Default True; False disables inference and automatic reduced policies.
+        conditioningMap : dict, optional
+            Category to mode or dict(mode, heating, cooling). Default policies
+            are illustrative reduced setpoints for circulation and no ideal system
+            for voids, shafts and other explicitly unconditioned spaces.
+        unclassifiedPolicy : str, optional
+            "warn" (default), "error", or "fallback". Fallback is always reported.
+        returnReport : bool, optional
+            If True return (model, assignment_report); otherwise return model.
+            The JSON report is also persisted in the OSM Building properties.
+        spaceTypeAliases : dict, optional
+            Additional multilingual labels to canonical categories.
+        spaceClassificationMap : dict, optional
+            IFC classification codes/labels to canonical categories.
+        additionalTemplatePaths : list, optional
+            Geometry-free OSM libraries from which missing space types and their
+            dependent loads/schedules are cloned. Primary envelope set retained;
+            ambiguous duplicate categories require an explicit mapping.
+
         Returns
         -------
-        openstudio.openstudiomodelcore.Model
-            The created OSM model.
+        openstudio.openstudiomodelcore.Model or tuple
+            The created OSM model, optionally paired with an assignment report.
 
         """
         geometry_mantissa = max(12, int(mantissa))
-        if spaceNameKey == "TOPOLOGIC_name":
+        if spaceNameKey in ("TPY_name","TOPOLOGIC_name"):
             spaceNameKey = nameKey
         import math
         import os
         import warnings
         import json
+        from topologicpy.SpaceClassification import get_key, summarize
 
         from topologicpy.Vertex import Vertex
         from topologicpy.Wire import Wire
@@ -521,7 +767,10 @@ class EnergyModel:
             return None
 
         if not osModelPath:
-            osModelPath = os.path.join(os.path.dirname(os.path.realpath(__file__)), "assets", "EnergyModel", "OSMTemplate-OfficeBuilding-3.10.0.osm")
+            osModelPath = os.path.join(os.path.dirname(os.path.realpath(__file__)), "assets", "EnergyModel", "OSMTemplate-OfficeBuilding-3.11.0.osm")
+            if not os.path.isfile(osModelPath):
+                legacy=osModelPath.replace("-3.11.0.osm","-3.10.0.osm")
+                if os.path.isfile(legacy): osModelPath=legacy
         if not weatherFilePath:
             weatherFilePath = os.path.join(os.path.dirname(os.path.realpath(__file__)), "assets", "EnergyModel", "GBR_London.Gatwick.037760_IWEC.epw")
         if not designDayFilePath:
@@ -547,6 +796,8 @@ class EnergyModel:
         if osModel is None:
             raise RuntimeError(f"EnergyModel.ByTopology - Could not load OSM template: {osModelPath}")
 
+        if osModel.getSpaces() or osModel.getThermalZones():
+            raise ValueError("EnergyModel.ByTopology - The selected OSM must be a geometry-free seed.")
         # Load EPW safely
         epwFile = os_path(weatherFilePath, openstudio)
         epw_opt = openstudio.openstudioutilitiesfiletypes.EpwFile.load(epwFile)
@@ -561,20 +812,22 @@ class EnergyModel:
         ddy_opt = openstudio.openstudioenergyplus.loadAndTranslateIdf(ddyFile)
         ddyModel = EnergyModel._OptionalGet(ddy_opt, None)
         if ddyModel is not None:
+            for existing in list(osModel.getObjectsByType(openstudio.IddObjectType("OS:SizingPeriod:DesignDay"))):
+                existing.remove()
             for ddy in ddyModel.getObjectsByType(openstudio.IddObjectType("OS:SizingPeriod:DesignDay")):
                 osModel.addObject(ddy.clone())
         else:
             raise RuntimeError(f"EnergyModel.ByTopology - Could not load DDY design day file: {designDayFilePath}")
         
-        # Try to assign a default space type
-        space_type_names = EnergyModel.SpaceTypeNames(osModel)
-        if defaultSpaceType == None:
-            for space_type_name in space_type_names:
-                if "office" in space_type_name.lower() or "room" in space_type_name.lower():
-                    defaultSpaceType = space_type_name
-                    break
-        if not defaultSpaceType in space_type_names:
-            raise RuntimeError(f"EnergyModel.ByTopology - Default Space Type {defaultSpaceType} not found in OSM template.")
+        primary_default=EnergyModel._DefaultSpaceType(osModel,defaultSpaceType,osModelPath)
+        declared_dcs=EnergyModel._OptionalGet(osModel.getBuilding().defaultConstructionSet())
+        declared_dss=EnergyModel._OptionalGet(osModel.getBuilding().defaultScheduleSet())
+        primary_dcs=[declared_dcs] if declared_dcs is not None else sorted(osModel.getDefaultConstructionSets(),key=lambda x:x.nameString())
+        primary_dss=[declared_dss] if declared_dss is not None else sorted(osModel.getDefaultScheduleSets(),key=lambda x:x.nameString())
+        if not primary_dcs or not primary_dss:
+            raise RuntimeError("EnergyModel.ByTopology - Primary template requires a construction and schedule set.")
+        EnergyModel._ImportSpaceTypeLibraries(osModel,additionalTemplatePaths,openstudio)
+        defaultSpaceType=primary_default
         osBuilding = osModel.getBuilding()
         if osBuilding is None:
             raise RuntimeError("EnergyModel.ByTopology - Could not retrieve Building object from OSM template.")
@@ -596,12 +849,12 @@ class EnergyModel:
             floor_to_floor_height = 3.0
         osBuilding.setNominalFloortoFloorHeight(floor_to_floor_height)
 
-        defaultConstructionSets = list(osModel.getDefaultConstructionSets())
+        defaultConstructionSets = primary_dcs
         if len(defaultConstructionSets) < 1:
             raise RuntimeError("EnergyModel.ByTopology - No DefaultConstructionSet found in OSM template.")
         osBuilding.setDefaultConstructionSet(defaultConstructionSets[0])
 
-        defaultScheduleSets = list(osModel.getDefaultScheduleSets())
+        defaultScheduleSets = primary_dss
         if len(defaultScheduleSets) < 1:
             raise RuntimeError("EnergyModel.ByTopology - No DefaultScheduleSet found in OSM template.")
         osBuilding.setDefaultScheduleSet(defaultScheduleSets[0])
@@ -641,14 +894,25 @@ class EnergyModel:
         except Exception:
             pass
 
-        heatingScheduleConstant = openstudio.model.ScheduleConstant(osModel)
-        heatingScheduleConstant.setValue(heatingTemp)
-        coolingScheduleConstant = openstudio.model.ScheduleConstant(osModel)
-        coolingScheduleConstant.setValue(coolingTemp)
-
-        osThermostat = openstudio.model.ThermostatSetpointDualSetpoint(osModel)
-        osThermostat.setHeatingSetpointTemperatureSchedule(heatingScheduleConstant)
-        osThermostat.setCoolingSetpointTemperatureSchedule(coolingScheduleConstant)
+        thermostats={}
+        def thermostat_for(heating,cooling):
+            key=(heating,cooling)
+            if key not in thermostats:
+                limits=openstudio.model.ScheduleTypeLimits(osModel)
+                limits.setName("TPY Temperature Limits "+str(len(thermostats)+1))
+                limits.setUnitType("Temperature")
+                hs=openstudio.model.ScheduleConstant(osModel)
+                hs.setName("TPY Heating "+str(heating)+" C")
+                hs.setScheduleTypeLimits(limits); hs.setValue(heating)
+                cs=openstudio.model.ScheduleConstant(osModel)
+                cs.setName("TPY Cooling "+str(cooling)+" C")
+                cs.setScheduleTypeLimits(limits); cs.setValue(cooling)
+                obj=openstudio.model.ThermostatSetpointDualSetpoint(osModel)
+                obj.setName("TPY Thermostat "+str(heating)+"/"+str(cooling))
+                obj.setHeatingSetpointTemperatureSchedule(hs)
+                obj.setCoolingSetpointTemperatureSchedule(cs)
+                thermostats[key]=obj
+            return thermostats[key]
 
         osBuildingStorys = list(osModel.getBuildingStorys())
         osBuildingStorys.sort(key=lambda x: safe_optional_get(x.nominalZCoordinate()) if safe_optional_get(x.nominalZCoordinate()) is not None else -1e12)
@@ -679,6 +943,24 @@ class EnergyModel:
         else:
             building_cells = [building]
 
+        assignment_report=EnergyModel.ResolveSpaceTypes(
+            building,osModel,spaceTypeMap=spaceTypeMap,spaceTypeOverrides=spaceTypeOverrides,
+            defaultSpaceType=defaultSpaceType,spaceTypeKey=spaceTypeKey,
+            spaceNameKey=spaceNameKey,autoClassify=autoClassify,conditioningMap=conditioningMap,
+            unclassifiedPolicy=unclassifiedPolicy,heatingTemp=heatingTemp,coolingTemp=coolingTemp,
+            spaceTypeAliases=spaceTypeAliases,spaceClassificationMap=spaceClassificationMap,
+            templatePath=osModelPath, _cells=building_cells)
+        assignments=assignment_report["assignments"]
+        if any(a["category"]=="Outdoor" for a in assignments):
+            raise ValueError("EnergyModel.ByTopology - Outdoor/roof-only cells cannot be thermal volumes. Remove them from the analytical model first; shared boundaries must be reconstructed.")
+        if any(a["assigned_space_type"]=="TPY Unconditioned No Loads" for a in assignments):
+            if not osModel.getSpaceTypeByName("TPY Unconditioned No Loads").is_initialized():
+                st=openstudio.model.SpaceType(osModel);st.setName("TPY Unconditioned No Loads")
+                st.setStandardsSpaceType("Unconditioned")
+                oa=openstudio.model.DesignSpecificationOutdoorAir(osModel);oa.setOutdoorAirMethod("Sum")
+                oa.setOutdoorAirFlowperPerson(0);oa.setOutdoorAirFlowperFloorArea(0)
+                oa.setOutdoorAirFlowRate(0);oa.setOutdoorAirFlowAirChangesperHour(0)
+                st.setDesignSpecificationOutdoorAir(oa)
         export_vertex_map, regularisation = EnergyModel._OSMVerticalSeams(
             [Vertex.Coordinates(v, mantissa=geometry_mantissa) for v in Topology.Vertices(building)], seamTolerance)
         export_polygons = {}
@@ -703,34 +985,33 @@ class EnergyModel:
             cellDictionary = Topology.Dictionary(buildingCell)
             keys = Dictionary.Keys(cellDictionary) if cellDictionary is not None else []
 
-            osSpaceName = None
-            chosenSpaceTypeObj = defaultSpaceTypeObj
-
-            if len(keys) > 0:
-                keyType = getKeyName(cellDictionary, spaceTypeKey) if spaceTypeKey else getKeyName(cellDictionary, "type")
-                osSpaceTypeName = Dictionary.ValueAtKey(cellDictionary, keyType) if keyType else defaultSpaceType
-                if osSpaceTypeName:
-                    sp_opt = osModel.getSpaceTypeByName(osSpaceTypeName)
-                    if sp_opt.is_initialized():
-                        chosenSpaceTypeObj = sp_opt.get()
-
-                keyName = getKeyName(cellDictionary, spaceNameKey) if spaceNameKey else getKeyName(cellDictionary, "name")
-                if keyName:
-                    raw_name = Dictionary.ValueAtKey(cellDictionary, keyName)
-                    osSpaceName = createUniqueName(raw_name, spaceNames, 1)
-
-            if not osSpaceName:
-                osSpaceName = "SPACE_" + "{:04d}".format(spaceNumber)
-
+            assignment=assignments[spaceNumber]
+            osSpaceName=createUniqueName(assignment["space_name"],spaceNames,1) or "SPACE_" + "{:04d}".format(spaceNumber)
+            chosenSpaceTypeObj=EnergyModel._OptionalGet(osModel.getSpaceTypeByName(assignment["assigned_space_type"]))
+            if chosenSpaceTypeObj is None:
+                raise RuntimeError("EnergyModel.ByTopology - Resolved space type not present: "+str(assignment))
+            assignment["osm_space_name"]=osSpaceName
             if cellDictionary is not None:
                 source_id=Dictionary.ValueAtKey(cellDictionary,'bim2bem_space_id',silent=True)
                 if source_id:osSpace.additionalProperties().setFeature('bim2bem_space_id',str(source_id))
             EnergyModel._SetOSMetadata(osSpace, EnergyModel._ExportDictionary(buildingCell), idKey=idKey, nameKey=nameKey)
             osSpace.setName(osSpaceName)
             spaceNames.append(osSpaceName)
-
-            if chosenSpaceTypeObj is not None:
-                osSpace.setSpaceType(chosenSpaceTypeObj)
+            if not osSpace.setSpaceType(chosenSpaceTypeObj):
+                raise ValueError("OpenStudio rejected resolved space type: "+assignment["assigned_space_type"])
+            props=osSpace.additionalProperties()
+            for key,value in {
+                "TPY_type":assignment["category"],"TPY_typeSource":assignment["source"],
+                "TPY_typeConfidence":assignment["confidence"],
+                "TPY_resolvedSpaceType":assignment["assigned_space_type"],
+                "TPY_conditioning":assignment["conditioning"]["mode"],
+                "TPY_assignmentStatus":assignment["status"],
+                "TPY_name":osSpaceName,
+                "TPY_spaceAssignment":json.dumps(assignment,ensure_ascii=False,sort_keys=True),
+            }.items():
+                props.setFeature(key,value)
+            if assignment["category"] in {"Void","Shaft","Plenum","Lift","Attic"}:
+                osSpace.setPartofTotalFloorArea(False)
 
             sourceFaces = Topology.SubTopologies(buildingCell, "Face") or []
             face_normals = dict(zip([id(f) for f in sourceFaces], EnergyModel._ExportFaceNormals(sourceFaces)))
@@ -832,9 +1113,8 @@ class EnergyModel:
                                 faceGlazingRatio = None
                                 if faceDictionary is not None:
                                     try:
-                                        keys = Dictionary.Keys(faceDictionary)
-                                        if 'TOPOLOGIC_glazing_ratio' in keys:
-                                            faceGlazingRatio = Dictionary.ValueAtKey(faceDictionary, 'TOPOLOGIC_glazing_ratio')
+                                        fd_py=faceDictionary if isinstance(faceDictionary,dict) else Dictionary.PythonDictionary(faceDictionary) or {}
+                                        faceGlazingRatio=get_key(fd_py,'TPY_glazing_ratio')
                                     except Exception:
                                         faceGlazingRatio = None
                                 try:
@@ -930,13 +1210,17 @@ class EnergyModel:
                 except Exception:
                     pass
             osThermalZone.setName(osSpaceName + "_THERMAL_ZONE")
-            osThermalZone.setUseIdealAirLoads(True)
+            policy=assignment["conditioning"]
+            conditioned=policy["mode"]!="unconditioned"
+            osThermalZone.setUseIdealAirLoads(conditioned)
             if cellVolume is not None:
                 try:
                     osThermalZone.setVolume(cellVolume)
                 except Exception:
                     pass
-            osThermalZone.setThermostatSetpointDualSetpoint(osThermostat)
+            if conditioned:
+                osThermalZone.setThermostatSetpointDualSetpoint(thermostat_for(policy["heating"],policy["cooling"]))
+            osThermalZone.additionalProperties().setFeature("TPY_conditioning",policy["mode"])
             osSpace.setThermalZone(osThermalZone)
 
             osSpaces.append(osSpace)
@@ -1029,8 +1313,16 @@ class EnergyModel:
         osModel.getBuilding().additionalProperties().setFeature('topologicpy_export_regularisation', json.dumps(regularisation))
         if void_approximations:
             osModel.getBuilding().additionalProperties().setFeature('topologicpy_void_approximations', json.dumps(void_approximations, ensure_ascii=False))
+        for record,space in zip(assignments,osSpaces):
+            record["floor_area_m2"]=float(space.floorArea())
+            space.additionalProperties().setFeature("TPY_spaceAssignment",json.dumps(record,ensure_ascii=False,sort_keys=True))
+        assignment_report=summarize(assignments)
+        assignment_report.update(default_space_type=defaultSpaceType,template=os.path.basename(str(osModelPath)),
+                                 additional_templates=[os.path.basename(str(x)) for x in additionalTemplatePaths or []])
+        osModel.getBuilding().additionalProperties().setFeature("TPY_spaceClassificationReport",
+            json.dumps(assignment_report,ensure_ascii=False,sort_keys=True))
         osModel.purgeUnusedResourceObjects()
-        return osModel
+        return (osModel,assignment_report) if returnReport else osModel
 
     @staticmethod
     def ColumnNames(model, reportName, tableName):
@@ -2132,7 +2424,7 @@ class EnergyModel:
                 spaceCell = Cluster.ByTopologies(spaceFaces)
 
             if Topology.IsInstance(spaceCell, "Topology"):
-                keys = ["TOPOLOGIC_id", "TOPOLOGIC_name", "TOPOLOGIC_type", "TOPOLOGIC_color"]
+                keys = ["TPY_id", "TPY_name", "TPY_type", "TPY_color"]
                 try:
                     spaceID = str(aSpace.handle()).replace("{", "").replace("}", "")
                 except Exception:
@@ -2509,7 +2801,7 @@ class EnergyModel:
         return origin,u,v,n
 
     @staticmethod
-    def _GEMRooms(model,roomNameKey='TOPOLOGIC_name',roomIdKey='bim2bem_space_id',apertureTypeKey='kind',shadingSurfaces=None,idKey='tpy_id',nameKey='TOPOLOGIC_name'):
+    def _GEMRooms(model,roomNameKey='TPY_name',roomIdKey='bim2bem_space_id',apertureTypeKey='kind',shadingSurfaces=None,idKey='tpy_id',nameKey='TPY_name'):
         """Extract native cells directly, or spaces from an existing OpenStudio model."""
         import hashlib
         import numpy as np
@@ -2522,7 +2814,8 @@ class EnergyModel:
         def dictionary(t):
             d=Topology.Dictionary(t,silent=True)
             return d if isinstance(d,dict) else Dictionary.PythonDictionary(d,silent=True) or {}
-        if roomNameKey == 'TOPOLOGIC_name': roomNameKey = nameKey
+        if roomNameKey in ('TPY_name','TOPOLOGIC_name'): roomNameKey = nameKey
+        from topologicpy.SpaceClassification import get_key
         def ring(w):return [Vertex.Coordinates(v,mantissa=12) for v in Wire.Vertices(w)]
         def identity(d,points):
             return str((d.get(roomIdKey) if roomIdKey != 'bim2bem_space_id' else None) or d.get(idKey) or d.get(roomIdKey) or d.get('source_space_id') or 'space-'+hashlib.sha256(repr(sorted(tuple(p) for p in points)).encode()).hexdigest()[:16])
@@ -2568,7 +2861,7 @@ class EnergyModel:
                     panels.append(dict(id=str(attributes.get('bim2bem_boundary_id') or f'{rid}:face{i}'),
                         vertices=points,holes=[ring(w) for w in Face.InternalBoundaries(face) or []],
                         area=abs(Face.Area(face,mantissa=12)),openings=openings,dictionary=attributes))
-                rooms.append(dict(id=rid,name=str(d.get(roomNameKey) or rid),dictionary=d,
+                rooms.append(dict(id=rid,name=str(get_key(d,roomNameKey) or rid),dictionary=d,
                     volume=Cell.Volume(cell,mantissa=12),faces=panels))
         elif hasattr(model,'getSpaces'):
             def coordinates(vertices,transform):
@@ -3083,7 +3376,7 @@ class EnergyModel:
             tolerance_m=tolerance,maximum_opening_overlap_area_m2=maximum_opening_overlap,source_compared=expected is not None,ies_import_verified=False,scope='Serialized geometry, shell closure, volumes, hosted openings and source coverage; no IES simulation certification.')
 
     @staticmethod
-    def GEMString(model,roomNameKey='TOPOLOGIC_name',roomIdKey='bim2bem_space_id',apertureTypeKey='kind',mantissa=12,tolerance=1e-4,shadingSurfaces=None,idKey='tpy_id',nameKey='TOPOLOGIC_name'):
+    def GEMString(model,roomNameKey='TPY_name',roomIdKey='bim2bem_space_id',apertureTypeKey='kind',mantissa=12,tolerance=1e-4,shadingSurfaces=None,idKey='tpy_id',nameKey='TPY_name'):
         """Return IES GEM geometry from native cells or an OpenStudio model.
 
         Coordinates must be in metres. Requires polygonal planar faces and closed
@@ -3098,7 +3391,7 @@ class EnergyModel:
         return text
 
     @staticmethod
-    def ValidateGEM(data,model=None,roomNameKey='TOPOLOGIC_name',roomIdKey='bim2bem_space_id',apertureTypeKey='kind',mantissa=12,tolerance=1e-4,shadingSurfaces=None,idKey='tpy_id',nameKey='TOPOLOGIC_name'):
+    def ValidateGEM(data,model=None,roomNameKey='TPY_name',roomIdKey='bim2bem_space_id',apertureTypeKey='kind',mantissa=12,tolerance=1e-4,shadingSurfaces=None,idKey='tpy_id',nameKey='TPY_name'):
         """Validate a GEM path or string; optionally compare with its source model."""
         from pathlib import Path
         text=Path(data).read_text(encoding='utf-8') if isinstance(data,Path) or isinstance(data,str) and '\n' not in data and '\r' not in data and not data.startswith(('COM ', 'IES ', 'ANT', 'CAT', 'SITE', 'LAYER', 'TYPE')) else data
@@ -3110,7 +3403,7 @@ class EnergyModel:
         return EnergyModel._GEMCheck(actual,expected,tolerance)
 
     @staticmethod
-    def ExportToGEM(model,path,overwrite=False,roomNameKey='TOPOLOGIC_name',roomIdKey='bim2bem_space_id',apertureTypeKey='kind',mantissa=12,tolerance=1e-4,writeMapping=True,silent=False,raiseErrors=False,shadingSurfaces=None,idKey='tpy_id',nameKey='TOPOLOGIC_name'):
+    def ExportToGEM(model,path,overwrite=False,roomNameKey='TPY_name',roomIdKey='bim2bem_space_id',apertureTypeKey='kind',mantissa=12,tolerance=1e-4,writeMapping=True,silent=False,raiseErrors=False,shadingSurfaces=None,idKey='tpy_id',nameKey='TPY_name'):
         """Write validated IES geometry and an optional .gem.json provenance map.
 
         Accepts native cells/CellComplexes or an OpenStudio model. Returns True

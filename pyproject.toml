@@ -88,4 +88,14 @@ dev = [
 ]
 
 [tool.setuptools.package-data]
-topologicpy = ["ids_schemas/*.json", "ids_schemas/*.xsd", "ids_schemas/*.md"]
+topologicpy = [
+    # Existing IDS schemas and documentation
+    "ids_schemas/*.json",
+    "ids_schemas/*.xsd",
+    "ids_schemas/*.md",
+    # OpenStudio seed templates, space type mappings and weather assets
+    "assets/EnergyModel/*.osm",
+    "assets/EnergyModel/*.json",
+    "assets/EnergyModel/*.epw",
+    "assets/EnergyModel/*.ddy",
+]

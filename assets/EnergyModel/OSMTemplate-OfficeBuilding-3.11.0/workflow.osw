@@ -1,0 +1,7 @@
+{
+   "created_at" : "20230724T083637Z",
+   "seed_file" : "../OSMTemplate-OfficeBuilding-3.11.0.osm",
+   "steps" : [],
+   "updated_at" : "20261220T082949Z",
+   "weather_file" : "GBR_London.Gatwick.037760_IWEC.epw"
+}

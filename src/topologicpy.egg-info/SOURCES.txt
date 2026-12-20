@@ -46,6 +46,7 @@ src/topologicpy/Reasoner.py
 src/topologicpy/Rhino.py
 src/topologicpy/ShapeGrammar.py
 src/topologicpy/Shell.py
+src/topologicpy/SpaceClassification.py
 src/topologicpy/Speckle.py
 src/topologicpy/Sun.py
 src/topologicpy/TGraph.py
@@ -228,6 +229,7 @@ tests/test_Shell_simplify_area_regressions.py
 tests/test_Shell_simplify_regressions.py
 tests/test_Slice_pythonocc_performance.py
 tests/test_Solar_extensions.py
+tests/test_SpaceClassification.py
 tests/test_Studio_compatibility_regressions.py
 tests/test_Studio_export_regressions.py
 tests/test_Studio_surface_regressions.py
