@@ -396,7 +396,7 @@ def _install_topologicpy_geometry_fakes(monkeypatch):
             return obj.get("_type") == requested
 
         @staticmethod
-        def SetDictionary(topology, dictionary):
+        def SetDictionary(topology, dictionary, silent=False):
             if isinstance(topology, dict):
                 topology["dictionary"] = dict(dictionary or {})
             return topology
@@ -469,8 +469,13 @@ def _install_topologicpy_geometry_fakes(monkeypatch):
 
     class FakeDictionary:
         @staticmethod
-        def ByKeysValues(keys, values):
+        def ByKeysValues(keys, values, silent=False):
             return dict(zip(keys or [], values or []))
+
+        @staticmethod
+        def ByPythonDictionary(pythonDictionary, silent=False):
+            return FakeDictionary.ByKeysValues(
+                list(pythonDictionary), list(pythonDictionary.values()), silent=silent)
 
         @staticmethod
         def Keys(dictionary):
@@ -594,10 +599,11 @@ def test_by_hbjson_dictionary_rejects_invalid_input_and_returns_standard_shape(m
 
     assert Honeybee.ByHBJSONDictionary(None, silent=True) is None
 
-    result = Honeybee.ByHBJSONDictionary(
-        {"properties": {"radiance": {"grid": True}, "energy": {"loads": True}}},
-        silent=True,
-    )
+    payload = {
+        "properties": {"radiance": {"grid": True}, "energy": {"loads": True}},
+        "user_data": {"TPY_spaceClassificationReport": {"spaces": 1}},
+    }
+    result = Honeybee.ByHBJSONDictionary(payload, silent=True)
 
     assert sorted(result.keys()) == sorted([
         "rooms",
@@ -614,6 +620,9 @@ def test_by_hbjson_dictionary_rejects_invalid_input_and_returns_standard_shape(m
     ])
     assert result["rooms"] == []
     assert result["properties"] == {"radiance": {"grid": True}, "energy": {"loads": True}}
+    with_metadata = Honeybee.ByHBJSONDictionary(payload, silent=True, includeUserData=True)
+    assert set(with_metadata) == set(result) | {"user_data"}
+    assert with_metadata["user_data"] == payload["user_data"]
 
 
 def test_by_hbjson_string_and_path_delegate_flags(monkeypatch, tmp_path):
@@ -633,6 +642,7 @@ def test_by_hbjson_string_and_path_delegate_flags(monkeypatch, tmp_path):
         json.dumps(payload),
         includeRooms=False,
         includeDoors=False,
+        includeUserData=True,
         tolerance=0.25,
         silent=True,
     )
@@ -640,14 +650,17 @@ def test_by_hbjson_string_and_path_delegate_flags(monkeypatch, tmp_path):
     assert calls[-1][0] == payload
     assert calls[-1][1]["includeRooms"] is False
     assert calls[-1][1]["includeDoors"] is False
+    assert calls[-1][1]["includeUserData"] is True
     assert calls[-1][1]["tolerance"] == 0.25
 
     assert Honeybee.ByHBJSONPath("", silent=True) is None
     path = tmp_path / "model.hbjson"
     path.write_text(json.dumps(payload))
-    path_result = Honeybee.ByHBJSONPath(str(path), includeFaces=False, silent=True)
+    path_result = Honeybee.ByHBJSONPath(str(path), includeFaces=False,
+                                       includeUserData=True, silent=True)
     assert path_result["ok"] is True
     assert calls[-1][1]["includeFaces"] is False
+    assert calls[-1][1]["includeUserData"] is True
 
 
 def test_hbjson_dictionary_parses_orphaned_geometry_best_effort(monkeypatch):
@@ -686,6 +699,15 @@ def test_hbjson_room_faces_apertures_doors_and_shades_best_effort(monkeypatch):
     hbjson = {
         "rooms": [{
             "identifier": "room-1",
+            "type": "Room",
+            "display_name": "Büro 01",
+            "user_data": {
+                "TPY_type": "Office",
+                "tpy_id": "room-source-id",
+                "TPY_spaceAssignment": {
+                    "conditioning": {"mode": "conditioned", "heating": 19.0, "cooling": 26.0},
+                },
+            },
             "faces": [room_face],
             "shades": [_square("room-shade")],
         }]
@@ -696,6 +718,13 @@ def test_hbjson_room_faces_apertures_doors_and_shades_best_effort(monkeypatch):
     assert len(result["rooms"]) == 1
     assert result["rooms"][0]["_type"] == "cell"
     assert result["rooms"][0]["dictionary"]["identifier"] == "room-1"
+    room_dict = result["rooms"][0]["dictionary"]
+    assert room_dict["TPY_name"] == "Büro 01"
+    assert room_dict["TPY_type"] == "Office"
+    assert room_dict["tpy_id"] == "room-source-id"
+    assert room_dict["TPY_conditioning"] == {
+        "mode": "conditioned", "heating": 19.0, "cooling": 26.0
+    }
     assert len(result["faces"]) == 1
     assert len(result["apertures"]) == 1
     assert len(result["doors"]) == 1

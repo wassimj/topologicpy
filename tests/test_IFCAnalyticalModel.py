@@ -77,7 +77,10 @@ def assert_native(result):
 def test_public_signature():
     params = inspect.signature(IFC.AnalyticalModel).parameters
     assert list(params) == ['file', 'options', 'coordinateFrame', 'progress',
-                            'alignBuildingAxes', 'verbose']
+                            'alignBuildingAxes', 'verbose', 'spaceTypeOverrides',
+                            'spaceTypeAliases', 'spaceClassificationMap']
+    for name in ('spaceTypeOverrides', 'spaceTypeAliases', 'spaceClassificationMap'):
+        assert params[name].default is None
     assert params['coordinateFrame'].default == 'world'
     assert params['alignBuildingAxes'].default is True
     assert params['verbose'].default is True

@@ -35,7 +35,8 @@ class Honeybee:
         includeOrphanedApertures: bool = True,
         includeOrphanedDoors: bool = True,
         tolerance: float = 0.0001,
-        silent: bool = False):
+        silent: bool = False,
+        includeUserData: bool = False):
         """
         Import an HBJSON model from a python dictionary and return a python dictionary. See: https://github.com/ladybug-tools/honeybee-schema/wiki/1.1-Model-Schema
         
@@ -67,6 +68,10 @@ class Honeybee:
             The desired tolerance. Default is 0.0001.
         silent : bool , optional
             If set to True, error and warning messages are suppressed. Default is False.
+        includeUserData : bool, optional
+            If True, include the model-level HBJSON user_data in the returned
+            dictionary. Default is False, preserving the original return keys.
+            Per-topology metadata is attached regardless of this flag.
         
         Returns
         -------
@@ -83,7 +88,7 @@ class Honeybee:
             - 'orphanedApertures': list of Faces (apertures that failed to have a parent face)
             - 'orphanedDoors': list of Faces (doors that failed to have a parent face)
             - 'properties': hierarchical energy and radiance dictionaries
-            - 'user_data': model metadata, including a TPY classification report when supplied
+            - 'user_data': model metadata, including a TPY classification report, when includeUserData is True
         """
 
         from topologicpy.Vertex import Vertex
@@ -400,7 +405,7 @@ class Honeybee:
             "energy": props_root.get("energy") or props_root.get("Energy") or {},
         }
 
-        return {
+        result = {
             "rooms": rooms,
             "faces": faces,
             "shades": shades,
@@ -412,8 +417,10 @@ class Honeybee:
             "orphanedApertures": orphaned_apertures,
             "orphanedDoors": orphaned_doors,
             "properties": properties,
-            "user_data": dictionary.get("user_data") or {}
         }
+        if includeUserData:
+            result["user_data"] = dictionary.get("user_data") or {}
+        return result
     
     @staticmethod
     def ByHBJSONPath(
@@ -429,7 +436,8 @@ class Honeybee:
         includeOrphanedApertures: bool = True,
         includeOrphanedDoors: bool = True,
         tolerance: float = 0.0001,
-        silent: bool = False):
+        silent: bool = False,
+        includeUserData: bool = False):
         """
         Import an HBJSON model from a file path and return a python dictionary. See: https://github.com/ladybug-tools/honeybee-schema/wiki/1.1-Model-Schema
         
@@ -461,6 +469,10 @@ class Honeybee:
             The desired tolerance. Default is 0.0001.
         silent : bool , optional
             If set to True, error and warning messages are suppressed. Default is False.
+        includeUserData : bool, optional
+            If True, include the model-level HBJSON user_data in the returned
+            dictionary. Default is False, preserving the original return keys.
+            Per-topology metadata is attached regardless of this flag.
         
         Returns
         -------
@@ -477,6 +489,7 @@ class Honeybee:
             - 'orphanedApertures': list of Faces (apertures that failed to have a parent face)
             - 'orphanedDoors': list of Faces (doors that failed to have a parent face)
             - 'properties': hierarchical dict copied verbatim from HBJSON['properties']
+            - 'user_data': model metadata when includeUserData is True
         """
 
         import json
@@ -503,7 +516,8 @@ class Honeybee:
                                              includeOrphanedApertures = includeOrphanedApertures,
                                              includeOrphanedDoors = includeOrphanedDoors,
                                              tolerance = tolerance,
-                                             silent = silent)
+                                             silent = silent,
+                                             includeUserData = includeUserData)
     
     @staticmethod
     def ByHBJSONString(
@@ -519,7 +533,8 @@ class Honeybee:
         includeOrphanedApertures: bool = True,
         includeOrphanedDoors: bool = True,
         tolerance: float = 0.0001,
-        silent: bool = False):
+        silent: bool = False,
+        includeUserData: bool = False):
         """
         Import an HBJSON model from a file path and return a python dictionary. See: https://github.com/ladybug-tools/honeybee-schema/wiki/1.1-Model-Schema
         
@@ -551,6 +566,10 @@ class Honeybee:
             The desired tolerance. Default is 0.0001.
         silent : bool , optional
             If set to True, error and warning messages are suppressed. Default is False.
+        includeUserData : bool, optional
+            If True, include the model-level HBJSON user_data in the returned
+            dictionary. Default is False, preserving the original return keys.
+            Per-topology metadata is attached regardless of this flag.
         
         Returns
         -------
@@ -567,6 +586,7 @@ class Honeybee:
             - 'orphanedApertures': list of Faces (apertures that failed to have a parent face)
             - 'orphanedDoors': list of Faces (doors that failed to have a parent face)
             - 'properties': hierarchical dict copied verbatim from HBJSON['properties']
+            - 'user_data': model metadata when includeUserData is True
         """
 
         if not isinstance(string, str):
@@ -590,7 +610,8 @@ class Honeybee:
                                            includeOrphanedApertures = includeOrphanedApertures,
                                            includeOrphanedDoors = includeOrphanedDoors,
                                            tolerance = tolerance,
-                                           silent = silent)
+                                           silent = silent,
+                                           includeUserData = includeUserData)
     
     @staticmethod
     def ConstructionSetByIdentifier(id):
