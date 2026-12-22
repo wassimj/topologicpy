@@ -1,0 +1,1477 @@
+# Copyright (C) 2026 Wassim Jabi
+# SPDX-License-Identifier: LGPL-3.0-or-later
+"""Graph-based, sensible-load reduced-order building thermal simulation.
+
+A JSON-serializable thermal multigraph is the authoritative simulation model.
+No OpenStudio, Honeybee or geometry kernel is needed by the numerical solver.
+All quantities are SI; temperatures are Celsius, time intervals seconds.
+See the accompanying README for formulation, scope and validation limits.
+"""
+from __future__ import annotations
+import bisect
+import copy
+import csv
+import datetime as dt
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import tempfile
+import warnings
+from collections import defaultdict
+import numpy as np
+from scipy import sparse
+from scipy.sparse.linalg import splu
+
+_SCHEMA = "TPY_ThermalModel"
+_VERSION = 1
+_AIR = 1200.0  # volumetric sensible heat capacity, J/(m³ K)
+_MASS_CLASSES = {"VeryLight": (2.5, 80000.), "Light": (2.5, 110000.),
+                 "Medium": (2.5, 165000.), "Heavy": (3., 260000.),
+                 "VeryHeavy": (3.5, 370000.)}
+_METHODS = {"5R1C", "7R2C", "ElementRC", "Graph"}
+_ROLE_FILM = {"wall": .13, "roof": .10, "floor": .17, "door": .13,
+              "window": .13, "skylight": .10, "glass_door": .13, "operable_window": .13,
+              "overhead_door": .13}
+_EXCLUDE = {"Void", "Shaft", "Plenum", "Lift", "Attic"}
+
+
+def _num(x, label, minimum=None, maximum=None):
+    if isinstance(x, (bool, np.bool_)):
+        raise ValueError(label + " must be numeric.")
+    try: v = float(x)
+    except (TypeError, ValueError) as exc: raise ValueError(label+" must be numeric.") from exc
+    if not math.isfinite(v) or (minimum is not None and v < minimum) or (maximum is not None and v > maximum):
+        raise ValueError(label+" out of range: "+str(x))
+    return v
+
+
+def _jsonable(value):
+    if isinstance(value, dict): return {str(k):_jsonable(v) for k,v in value.items()}
+    if isinstance(value,(tuple,list,np.ndarray)): return [_jsonable(v) for v in value]
+    if isinstance(value,np.generic): return value.item()
+    if value is None or isinstance(value,(str,int,float,bool)): return value
+    if isinstance(value,(dt.datetime,dt.date)): return value.isoformat()
+    return str(value)
+
+
+def _hash(value):
+    return hashlib.sha256(json.dumps(_jsonable(value), sort_keys=True, ensure_ascii=False,
+                                    allow_nan=False).encode()).hexdigest()[:20]
+
+
+def _polygon(points):
+    p = np.asarray(points,dtype=float)
+    if p.ndim != 2 or p.shape[1] != 3 or len(p)<3 or not np.isfinite(p).all():
+        raise ValueError("Invalid polygon vertices.")
+    origin = p[0]
+    cross = np.cross(p-origin,np.roll(p,-1,axis=0)-origin).sum(axis=0)
+    norm = np.linalg.norm(cross)
+    if norm <= 1e-12: raise ValueError("Degenerate polygon.")
+    return float(norm*.5), (cross/norm).tolist()
+
+
+def _polygon_key(points, tolerance):
+    # Conformal faces have the same perimeter; remove collinear seam points.
+    p = [np.asarray(v,dtype=float) for v in points]
+    keep = True
+    while keep and len(p)>3:
+        keep=False
+        for i in range(len(p)):
+            a,b,c=p[i-1],p[i],p[(i+1)%len(p)]
+            w=c-a
+            if np.linalg.norm(w)>tolerance and np.linalg.norm(np.cross(b-a,w))/np.linalg.norm(w)<=tolerance and np.dot(b-a,c-b)>=0:
+                p.pop(i);keep=True;break
+    return tuple(sorted(tuple(int(round(float(c)/tolerance)) for c in v) for v in p))
+
+
+def _films(record, role, boundary):
+    """Nominal film resistances used by every formulation (m² K/W)."""
+    ri = _ROLE_FILM.get(role,.13)
+    re = ri if boundary=="interior" else .04
+    if record.get("kind")=="glazing" and "u_w_m2k" in record:
+        # Whole-unit U includes standard films. Keep a positive core resistance.
+        total=1/_num(record["u_w_m2k"],"U-value",1e-9)
+        if ri+re>=total:
+            scale=.9*total/(ri+re);ri*=scale;re*=scale
+        return ri,total-ri-re,re
+    return ri,_num(record["resistance_m2k_w"],"construction resistance",1e-12),re
+
+
+def _cap(record, effective=False):
+    """Full layer capacity, or indicative daily accessible mass from two sides."""
+    if not effective: return float(record.get("capacity_j_m2k",0.))
+    # Bound participation using daily diffusion depth; this is a documented
+    # engineering proxy, not the periodic admittance procedure of ISO 13786.
+    layers=record.get("layers",[])
+    weighted=0.
+    for l in layers:
+        c=float(l.get("capacity_j_m2k",0.))
+        if l.get("kind")=="solid" and c:
+            alpha=l["conductivity_w_mk"]/(l["density_kg_m3"]*l["specific_heat_j_kgk"])
+            depth=math.sqrt(alpha*86400/math.pi)
+            c*=min(1.,2*depth/l["thickness_m"])
+        weighted+=c
+    return weighted if layers else float(record.get("capacity_j_m2k",0.))
+
+
+def _distribution(record):
+    """Distribute construction capacity over five resistance-coordinate nodes."""
+    layers=record.get("layers",[])
+    total=sum(float(x.get("resistance_m2k_w",0.)) for x in layers)
+    if total<=0 or not layers:
+        return np.asarray([0.,0.,float(record.get("capacity_j_m2k",0.)),0.,0.])
+    positions=np.array([0.,1/6,1/2,5/6,1.])
+    capacities=np.zeros(5);r=0.
+    for l in layers:
+        lr=float(l.get("resistance_m2k_w",0.))
+        pos=(r+.5*lr)/total;r+=lr
+        j=min(3,max(0,int(np.searchsorted(positions,pos,side="right")-1)))
+        f=(pos-positions[j])/(positions[j+1]-positions[j])
+        cap=float(l.get("capacity_j_m2k",0.))
+        capacities[j]+=cap*(1-f);capacities[j+1]+=cap*f
+    return capacities
+
+
+class _Builder:
+    def __init__(self, method, zones, surfaces, schedules, config, report):
+        self.model={"schema":_SCHEMA,"schema_version":_VERSION,"method":method,
+                    "zones":zones,"surfaces":surfaces,"schedules":schedules,
+                    "nodes":[],"edges":[],"config":config,"report":report}
+        self.nodes={}; self.edges=set()
+    def node(self, identifier, kind, capacity=0., zone=None, boundary=None, **meta):
+        if identifier in self.nodes: raise ValueError("Duplicate node: "+identifier)
+        rec={"id":identifier,"kind":kind,"capacity_j_k":float(capacity),"zone_id":zone,
+             "initial_temperature_c":self.model["config"]["initial_temperature_c"],**meta}
+        if zone is not None:
+            z=next((x for x in self.model["zones"] if x["id"]==zone),None)
+            if z and "centroid_m" in z:rec["centroid_m"]=z["centroid_m"]
+        if boundary is not None: rec["boundary"]=boundary
+        self.nodes[identifier]=rec;self.model["nodes"].append(rec)
+        return identifier
+    def edge(self, source, target, g, mechanism, surface=None, dynamic=None, directed=False):
+        g=_num(g,"conductance",0.)
+        if source==target: raise ValueError("Thermal self-loop.")
+        identifier="edge:"+str(len(self.model["edges"]))
+        rec={"id":identifier,"source":source,"target":target,"conductance_w_k":g,
+             "resistance_k_w":1/g if g>0 else None,"mechanism":mechanism,"directed":bool(directed)}
+        if surface is not None:
+            rec.update(surface_id=surface["id"],area_m2=surface["area_m2"],
+                       TPY_source=surface.get("TPY_source",{}),
+                       TPY_construction=surface.get("construction",{}).get("name"))
+        if dynamic is not None:rec["dynamic"]=dynamic
+        self.model["edges"].append(rec);return identifier
+    def outside(self, surface, solar=True):
+        sid=surface["id"]; kind=surface["boundary"]
+        if kind=="ground": key="boundary:ground";spec={"kind":"ground"}
+        elif kind=="outdoors" and solar and surface["construction"]["kind"]=="opaque":
+            key="boundary:solair:"+sid;spec={"kind":"sol_air","surface_id":sid}
+        else:key="boundary:outdoor";spec={"kind":"outdoor"}
+        if key not in self.nodes:self.node(key,"boundary",boundary=spec)
+        return key
+    def air_path(self, z):
+        if "boundary:outdoor" not in self.nodes:self.node("boundary:outdoor","boundary",boundary={"kind":"outdoor"})
+        p=z.get("program",{}); v=p.get("ventilation",{}); i=p.get("infiltration",{})
+        a=z["floor_area_m2"]; vol=z["volume_m3"]; ex=z["exposed_area_m2"]
+        nom=[v.get("per_person",0.)*p.get("people",{}).get("density",0.)*a,v.get("per_area",0.)*a,
+             v.get("per_zone",0.),v.get("ach",0.)*vol/3600]
+        nom=max(nom) if v.get("method","Sum").lower()=="maximum" else sum(nom)
+        self.edge("boundary:outdoor",z["air_node"],_AIR*(nom*(1-self.model["config"]["heat_recovery_efficiency"])+i.get("flow",0.)*ex),
+                  "outdoor_air",dynamic={"kind":"outdoor_air","zone_id":z["id"]})
+    def connect_interzone(self,s,a,b):
+        if not self.model["config"]["coupled"]: return
+        if s["kind"]=="opening":
+            g=s["area_m2"]*self.model["config"]["void_exchange_w_m2k"]
+            self.edge(a["air_node"],b["air_node"],g,"air_opening_exchange",s)
+        elif s["construction"]["kind"]=="air_boundary":
+            self.edge(a["air_node"],b["air_node"],s["area_m2"]*self.model["config"]["void_exchange_w_m2k"],"air_boundary_exchange",s)
+        else:
+            ri,r,re=_films(s["construction"],s["kind"],"interior")
+            # Air-to-air U, retaining both nominal films; shared wall counted once.
+            self.edge(a["air_node"],b["air_node"],s["area_m2"]/(ri+r+re),"interzone_conduction",s)
+
+
+def _assemble(zones,surfaces,schedules,method,config,report):
+    b=_Builder(method,zones,surfaces,schedules,config,report)
+    incident=defaultdict(list)
+    for s in surfaces:
+        for zid in s["owners"]:incident[zid].append(s)
+    by_id={z["id"]:z for z in zones}
+    for z in zones:
+        zid=z["id"]; a=z["floor_area_m2"]; vol=z["volume_m3"]
+        z["air_node"]=b.node(zid+":air","air",_AIR*vol if method=="ElementRC" else 0.,zid,
+                            TPY_source=z["TPY_source"],TPY_type=z["category"])
+        ss=incident[zid]; ext=[s for s in ss if s["boundary"] in ("outdoors","ground")]
+        opaque=[s for s in ext if s["construction"]["kind"]=="opaque" and s["kind"] not in ("door","overhead_door","opening")]
+        light=[s for s in ext if s not in opaque and s["kind"]!="opening"]
+        z["exposed_area_m2"]=sum(s["area_m2"] for s in ext if s["boundary"]=="outdoors")
+        z["actual_surface_area_m2"]=sum(s["area_m2"] for s in ss)
+        b.air_path(z)
+        if method=="5R1C":
+            factor,cm=_MASS_CLASSES[z.get("mass_class",config["mass_class"])]
+            at=4.5*a if config["area_mode"]=="standard" else z["actual_surface_area_m2"]
+            am=factor*a
+            if at<=0 or am>at:raise ValueError("Effective mass area exceeds total surface area for "+zid)
+            ca=cm*a; hms=9.1*am; his=3.45*at
+            z["mass_area_m2"]=am;z["surface_area_m2"]=at
+            z["surface_node"]=b.node(zid+":surface","surface",zone=zid)
+            z["mass_node"]=b.node(zid+":mass","mass",ca,zid)
+            b.edge(z["air_node"],z["surface_node"],his,"air_surface")
+            b.edge(z["surface_node"],z["mass_node"],hms,"surface_mass")
+            def ua(s):
+                return s["area_m2"]/sum(_films(s["construction"],s["kind"],s["boundary"]))
+            hop=sum(ua(s) for s in opaque); hw=sum(ua(s) for s in light)
+            z["htr_opaque_w_k"]=hop;z["htr_light_w_k"]=hw
+            if hop>=hms: raise ValueError("5R1C Htr,op >= Htr,ms; use another mass class or ElementRC: "+zid)
+            if hop:
+                hem=1/(1/hop-1/hms)
+                for s in opaque:b.edge(z["mass_node"],b.outside(s,solar=config["opaque_solar"]),hem*ua(s)/hop,"opaque_transmission",s)
+            for s in light:b.edge(z["surface_node"],b.outside(s,solar=False),ua(s),"light_transmission",s)
+            f=am/at;loss=hw/(9.1*at)
+            if f+loss>1+1e-9:raise ValueError("Invalid 5R1C gain split; use ElementRC: "+zid)
+            z["gain_route"]={"scheme":"5R1C","mass_fraction":f,"surface_fraction":max(0.,1-f-loss),
+                             "rejected_fraction":loss}
+            z["radiant_nodes"]={z["surface_node"]:1.}
+        elif method=="7R2C":
+            ae=sum(s["area_m2"] for s in opaque); ai=sum(s["area_m2"] for s in ss if s not in ext and s["construction"]["kind"]=="opaque")+config["internal_mass_area_ratio"]*a
+            # Separate exterior and interior lumped masses. Interior shared
+            # construction capacity allocated once, half to each incident zone.
+            ce=sum(s["area_m2"]*_cap(s["construction"],True) for s in opaque)
+            ci=sum(.5*s["area_m2"]*_cap(s["construction"],True) for s in ss if s["boundary"]=="interior" and s["construction"]["kind"]=="opaque")+sum(s["area_m2"]*_cap(s["construction"],True) for s in ss if s["boundary"]=="adiabatic" and s["construction"]["kind"]=="opaque")+config["internal_mass_j_m2"]*a
+            # A zone without external or internal partitions has no corresponding
+            # storage branch; use only the physically present branch.
+            radiants={}
+            if ae>0:
+                sw=b.node(zid+":surface_ext","surface_external",zone=zid)
+                mw=b.node(zid+":mass_ext","mass_external",ce,zid)
+                ha=3.45*ae
+                b.edge(z["air_node"],sw,ha,"air_external_surface")
+                h=[]; exterior_connections=[]
+                # Effective resistance from external mass to interior surface,
+                # and exterior to mass. Preserve positive series conductance.
+                for s in opaque:
+                    ri,r,re=_films(s["construction"],s["kind"],s["boundary"])
+                    g=s["area_m2"]/(ri+r+re)
+                    h.append(g);exterior_connections.append((s,g))
+                hop=sum(h)
+                # Steady radiative/convective parallel path through the internal surface.
+                hr=5.*min(ae,ai);hi=3.45*ai
+                ha_eff=ha+(hr*hi/(hr+hi) if hr+hi>0 else 0.)
+                if hop>=ha_eff:raise ValueError("7R2C opaque conductance exceeds interior film; use ElementRC: "+zid)
+                hg=1/(1/hop-1/ha_eff)
+                b.edge(mw,sw,2*hg,"external_mass_surface")
+                for s,g in exterior_connections:b.edge(mw,b.outside(s,solar=config["opaque_solar"]),2*hg*g/hop,"external_mass_boundary",s)
+                radiants[sw]=ae
+                z["htr_opaque_w_k"]=hop
+            if ai>0:
+                si=b.node(zid+":surface_int","surface_internal",zone=zid)
+                mi=b.node(zid+":mass_int","mass_internal",ci,zid)
+                b.edge(si,mi,9.1*ai,"internal_mass_surface")
+                b.edge(z["air_node"],si,3.45*ai,"air_internal_surface")
+                if ae>0:b.edge(sw,si,5.*min(ae,ai),"interior_radiative_exchange")
+                radiants[si]=ai
+            # Explicit lightweight paths bypass exterior thermal mass; they add
+            # branches to the nominal 7R2C topology.
+            for s in light:
+                g=s["area_m2"]/sum(_films(s["construction"],s["kind"],s["boundary"]))
+                b.edge(z["air_node"],b.outside(s,solar=False),g,"light_transmission",s)
+            if not radiants:radiants[z["air_node"]]=1.
+            z["radiant_nodes"]={n:v/sum(radiants.values()) for n,v in radiants.items()}
+            z["gain_route"]={"scheme":"physical"}
+        elif method=="ElementRC":
+            z["radiant_node"]=b.node(zid+":radiant","radiant",zone=zid)
+            z["radiant_nodes"]={z["radiant_node"]:1.}
+            z["gain_route"]={"scheme":"physical"}
+    if method!="ElementRC":
+        for s in surfaces:
+            if s["boundary"]=="interior" and config["coupled"]:b.connect_interzone(s,by_id[s["owners"][0]],by_id[s["owners"][1]])
+            elif s["kind"]=="opening" and s["boundary"]=="outdoors":
+                b.edge("boundary:outdoor",by_id[s["owners"][0]]["air_node"],s["area_m2"]*config["exterior_opening_exchange_w_m2k"],"exterior_opening_exchange",s)
+    else:
+        def roomfilm(z,s,node,r):
+            g=s["area_m2"]/r; hc=min(g*.9,3.45*s["area_m2"])
+            b.edge(z["air_node"],node,hc,"surface_convection",s)
+            b.edge(z["radiant_node"],node,g-hc,"surface_radiation",s)
+        for s in surfaces:
+            if s["boundary"]=="adiabatic" and s["construction"]["kind"]=="air_boundary":continue
+            z1=by_id[s["owners"][0]]; z2=by_id[s["owners"][1]] if len(s["owners"])==2 else None
+            if s["kind"]=="opening" or s["construction"]["kind"]=="air_boundary":
+                if z2 is not None:b.connect_interzone(s,z1,z2)
+                else:b.edge("boundary:outdoor",z1["air_node"],s["area_m2"]*config["exterior_opening_exchange_w_m2k"],"exterior_opening_exchange",s)
+                continue
+            rec=s["construction"]; area=s["area_m2"];ri,r,re=_films(rec,s["kind"],s["boundary"])
+            if rec["kind"]=="glazing":
+                caps=[0.,0.];rs=[r]
+            else:
+                caps=_distribution(rec).tolist();rs=[r/6,r/3,r/3,r/6]
+            if z2 is not None and not config["coupled"]:
+                # Insulated midplane; independent half-partitions retain half mass
+                # in each zone instead of discarding internal thermal storage.
+                for z,rr in ((z1,ri),(z2,re)):
+                    cap=sum(caps)*area*.5
+                    n=b.node(s["id"]+":"+z["id"]+":half","element_mass",cap,z["id"],TPY_source=s.get("TPY_source",{}))
+                    roomfilm(z,s,n,rr+r*.5)
+                continue
+            ns=[]
+            for j,cap in enumerate(caps):
+                ns.append(b.node(s["id"]+":element:"+str(j),"element",float(cap)*area,
+                                 z1["id"] if j==len(caps)-1 else z2["id"] if j==0 and z2 else None,
+                                 TPY_source=s.get("TPY_source",{}),TPY_surface_id=s["id"],**({"centroid_m":s["centroid_m"]} if "centroid_m" in s else {})))
+            for j,res in enumerate(rs):b.edge(ns[j],ns[j+1],area/res,"layer_conduction",s)
+            roomfilm(z1,s,ns[-1],ri)
+            if z2 is not None:roomfilm(z2,s,ns[0],re)
+            elif s["boundary"]!="adiabatic":b.edge(ns[0],b.outside(s,solar=config["opaque_solar"]),area/re,"exterior_film",s)
+        # A completely open or adiabatic-only room has no radiation sink.
+        attached={e["source"] for e in b.model["edges"]}|{e["target"] for e in b.model["edges"]}
+        for z in zones:
+            if z["radiant_node"] not in attached:b.edge(z["radiant_node"],z["air_node"],1.,"radiant_air_surrogate")
+    return b.model
+
+
+def _source(data):
+    """Only selected, serializable source identities and semantic evidence."""
+    return _jsonable({k:v for k,v in (data or {}).items() if v is not None and
+        (str(k).startswith(("TPY_","TOPOLOGIC_","tpy_","bim2bem_","ifc_source_"))
+         or k in ("kind","source_space_id","source_element_id","opening_id","host_boundary_id","exposure","physical_or_virtual","glazing_geometry","surface_role","source_element_ids"))})
+
+
+def _resolve_program(z, programs, archetype, cfg, overrides, aliases, codes, mapping, conditioning_map, fallback):
+    from topologicpy.SpaceClassification import classify, conditioning, get_key
+    data=dict(z.get("dictionary",{}));data.update(z.get("TPY_source",{}))
+    data.setdefault("TPY_name",z.get("name",z["id"]))
+    data.setdefault("tpy_id",z["id"])
+    if z.get("category"):data["TPY_type"]=z["category"]
+    group=programs["archetypes"][archetype]
+    names=group["space_types"]
+    choices={**group["mapping"],**(mapping or {})}
+    if any(v not in names for v in choices.values()):raise ValueError("Space type mapping refers to absent seed program.")
+    dec=classify(data,aliases,codes,overrides,infer=cfg["auto_classify"])
+    cat=dec["category"];raw=dec.get("raw_type");target=None
+    if raw in names:
+        target=raw
+        reverse=[k for k,v in choices.items() if v==raw]
+        if "|" in raw:
+            exact=classify({"TPY_type":raw.split("|",1)[1].strip()},aliases,infer=False)["category"]
+            if exact!="Unclassified":cat=exact
+        elif len(reverse)==1:cat=reverse[0]
+    elif cat in choices:target=choices[cat]
+    if cat=="Outdoor":raise ValueError("Outdoor volumes must be removed from thermal simulation: "+z["id"])
+    if z.get("conditioning") is not None:
+        supplied={k:v for k,v in z["conditioning"].items() if v is not None} if isinstance(z["conditioning"],dict) else z["conditioning"]
+    else:supplied=get_key(data,"TPY_conditioning")
+    policy=conditioning(cat,cfg["heating_c"],cfg["cooling_c"],conditioning_map,supplied,cfg["auto_classify"])
+    status="resolved";program=z.get("program")
+    if program is not None:
+        target=z.get("program_name","User supplied program")
+        status="explicit"
+    else:
+        if target is None and policy["mode"]=="unconditioned" and cat!="Unclassified":
+            target="TPY Unconditioned No Loads";program={};status="resolved"
+        elif target is None:
+            if dec["source"]=="user_override":raise ValueError("Unresolved explicit override: "+str(raw))
+            target=fallback or group["default"]
+            status="fallback"
+        if program is None:
+            if target not in names:raise ValueError("Unknown seed program: "+str(target))
+            program=copy.deepcopy(programs["programs"][names[target]])
+    z.update(category=cat,classification={**dec,"category":cat},program=program,
+             program_name=target,assignment_status=status,conditioning=policy,
+             TPY_source=_source(data))
+    z.pop("dictionary",None)
+
+
+def _normal_role(normal):
+    nz=float(normal[2])
+    return "floor" if nz<-.5 else "roof" if nz>.5 else "wall"
+
+
+def _config(method, coupled, massClass, areaMode, autoClassify, heatingTemp, coolingTemp,
+            initialTemperature, opaqueSolar, northAxis, albedo, sensiblePeopleFraction,
+            voidExchange, exteriorOpeningExchange, internalMass, internalMassArea, groundTemperature):
+    if massClass not in _MASS_CLASSES:raise ValueError("Unknown thermal mass class.")
+    if areaMode not in ("standard","geometry"):raise ValueError("areaMode must be standard or geometry.")
+    if not math.isfinite(float(northAxis)):raise ValueError("northAxis must be finite.")
+    return dict(coupled=bool(coupled),mass_class=massClass,area_mode=areaMode,
+                auto_classify=bool(autoClassify),heating_c=_num(heatingTemp,"heating setpoint"),
+                cooling_c=_num(coolingTemp,"cooling setpoint"),initial_temperature_c=_num(initialTemperature,"initial temperature"),
+                opaque_solar=bool(opaqueSolar),north_axis_degrees=float(northAxis),
+                albedo=_num(albedo,"albedo",0.,1.),sensible_people_fraction=_num(sensiblePeopleFraction,"sensible people fraction",0.,1.),
+                void_exchange_w_m2k=_num(voidExchange,"void exchange",0.),
+                exterior_opening_exchange_w_m2k=None if exteriorOpeningExchange is None else _num(exteriorOpeningExchange,"open exterior exchange",0.),
+                internal_mass_j_m2=_num(internalMass,"internal mass",0.),
+                internal_mass_area_ratio=_num(internalMassArea,"internal mass area ratio",0.),
+                ground_temperature_c=groundTemperature,
+                heat_recovery_efficiency=0.,
+                theta=.5 if method=="5R1C" else 1.)
+
+
+class ThermalModel:
+    """Static API for portable TopologicPy reduced-order thermal graphs."""
+
+    @staticmethod
+    def ByZones(zones, surfaces, template="MixedUse", method="7R2C", coupled=True,
+                assetsPath=None, spaceTypeOverrides=None, spaceTypeMap=None,
+                spaceTypeAliases=None, spaceClassificationMap=None, conditioningMap=None,
+                autoClassify=True, unclassifiedPolicy="warn", defaultSpaceType=None,
+                massClass="Medium", areaMode="standard", heatingTemp=20., coolingTemp=25.,
+                initialTemperature=20., opaqueSolar=True, northAxis=0., albedo=.2,
+                sensiblePeopleFraction=.6, voidExchange=3., exteriorOpeningExchange=None,
+                internalMass=30000., internalMassArea=2., groundTemperature=None,
+                constructionOverrides=None, schedules=None, zoneMethods=None, heatRecoveryEfficiency=0.):
+        """Build a portable thermal graph from normalized SI zone and surface records.
+
+        zones: [{id,name,floor_area_m2,volume_m3,dictionary?,category?,program?,
+                 conditioning?,mass_class?,max_heating_w?,max_cooling_w?}].
+        surfaces: [{id,owners:[zone_id] or [zone_id,zone_id],area_m2,boundary,
+                    kind,normal,construction?,TPY_source?,shade_factor?}].
+        boundary: outdoors, ground, interior or adiabatic. Each shared interface
+        appears once. kind: wall, floor, roof, window, operable_window, door,
+        glass_door, overhead_door, skylight or opening.
+        method: 5R1C (ISO 13790-inspired), 7R2C (VDI-inspired two masses),
+        ElementRC (ISO 52016-inspired five-node construction model).
+        ISO52016 is accepted as an alias for ElementRC, with a warning.
+        zoneMethods: optional zone ID -> 5R1C/7R2C, for mixed lumped-order graphs.
+        ElementRC cannot be mixed per zone because shared layer nodes are global.
+        The seed programs, schedule assumptions and source references are embedded
+        in the resulting JSON graph. Custom program and construction records can
+        override the seeds. See README for resource schema and limitations.
+        """
+        from topologicpy.ThermalResources import load_resources
+        if method in ("ISO52016","ISO52016-1"):
+            warnings.warn("ISO52016 selects the ElementRC approximation; it is not an ISO conformity implementation.",RuntimeWarning,stacklevel=2)
+            method="ElementRC"
+        if method not in _METHODS-{"Graph"}:raise ValueError("Unknown thermal model method.")
+        if unclassifiedPolicy not in ("warn","error","fallback"):raise ValueError("Invalid unclassifiedPolicy.")
+        pcat,ccat=load_resources(template,assetsPath)
+        cgroup=ccat["archetypes"][template];group=pcat["archetypes"][template]
+        ground=groundTemperature if groundTemperature is not None else cgroup["ground_temperature_c"]
+        if ground is not None:
+            if isinstance(ground,(list,tuple)):
+                if len(ground)!=12:raise ValueError("Ground temperature must have 12 monthly values.")
+                ground=[_num(x,"ground temperature") for x in ground]
+            else:ground=[_num(ground,"ground temperature")]*12
+        cfg=_config(method,coupled,massClass,areaMode,autoClassify,heatingTemp,coolingTemp,
+                    initialTemperature,opaqueSolar,northAxis,albedo,sensiblePeopleFraction,
+                    voidExchange,exteriorOpeningExchange,internalMass,internalMassArea,ground)
+        if cfg["heating_c"]>=cfg["cooling_c"]:raise ValueError("Heating setpoint must be below cooling setpoint.")
+        cfg["heat_recovery_efficiency"]=_num(heatRecoveryEfficiency,"sensible heat recovery efficiency",0.,1.)
+        cfg.update(template=template,source_osm_template=group["template"],source_osm_sha256=group["source_sha256"])
+        zones=copy.deepcopy(_jsonable(zones));surfaces=copy.deepcopy(_jsonable(surfaces))
+        if not zones:raise ValueError("No thermal zones.")
+        seen=set()
+        for z in zones:
+            z["id"]=str(z["id"])
+            if z["id"] in seen or z["id"].startswith("boundary:"):raise ValueError("Duplicate or reserved zone ID.")
+            seen.add(z["id"]);z.setdefault("name",z["id"])
+            z["floor_area_m2"]=_num(z["floor_area_m2"],"zone floor area",1e-9)
+            z["volume_m3"]=_num(z["volume_m3"],"zone volume",1e-9)
+            if z.get("mass_class",massClass) not in _MASS_CLASSES:raise ValueError("Unknown zone mass class.")
+            for key in ("max_heating_w","max_cooling_w"):
+                if z.get(key) is not None:z[key]=_num(z[key],key,0.)
+            _resolve_program(z,pcat,template,cfg,spaceTypeOverrides,spaceTypeAliases,spaceClassificationMap,
+                             spaceTypeMap,conditioningMap,defaultSpaceType)
+            z["count_floor_area"]=z.get("count_floor_area",z["category"] not in _EXCLUDE)
+        unresolved=[z["id"] for z in zones if z["assignment_status"]=="fallback"]
+        if unresolved:
+            msg="ThermalModel: unresolved seed programs for "+", ".join(unresolved[:20])
+            if unclassifiedPolicy=="error":raise ValueError(msg)
+            if unclassifiedPolicy=="warn":warnings.warn(msg,RuntimeWarning,stacklevel=2)
+        roles=cgroup["roles"];cons=cgroup["constructions"];surface_ids=set();overrides=constructionOverrides or {}
+        for s in surfaces:
+            s["id"]=str(s["id"])
+            if s["id"] in surface_ids:raise ValueError("Duplicate surface ID: "+s["id"])
+            surface_ids.add(s["id"]);s["owners"]=[str(x) for x in s["owners"]]
+            s["area_m2"]=_num(s["area_m2"],"surface area",1e-9)
+            boundary=s["boundary"];kind=s["kind"]
+            if boundary not in ("outdoors","ground","interior","adiabatic"):raise ValueError("Unsupported boundary: "+str(boundary))
+            if len(s["owners"])!=(2 if boundary=="interior" else 1) or len(set(s["owners"]))!=len(s["owners"]) or not set(s["owners"])<=seen:
+                raise ValueError("Invalid surface ownership: "+s["id"])
+            if kind not in _ROLE_FILM and kind!="opening":raise ValueError("Unsupported surface kind: "+kind)
+            normal=np.asarray(s.get("normal",[0.,0.,1.]),dtype=float)
+            if normal.shape!=(3,) or not np.isfinite(normal).all() or np.linalg.norm(normal)<1e-10:raise ValueError("Invalid surface normal.")
+            s["normal"]=(normal/np.linalg.norm(normal)).tolist()
+            s["shade_factor"]=_num(s.get("shade_factor",1.),"solar shade factor",0.,1.)
+            if boundary=="ground" and ground is None:raise ValueError("Ground temperature required.")
+            if boundary=="outdoors" and kind=="opening" and exteriorOpeningExchange is None:
+                raise ValueError("Exterior open void requires explicit exteriorOpeningExchange W/m²K: "+s["id"])
+            if kind=="opening":rec={"name":"TPY Air Opening","kind":"air_boundary","layers":[]}
+            else:
+                selected=overrides.get(s["id"],s.get("construction"))
+                if selected is None:
+                    key=("interior" if boundary=="adiabatic" else boundary)+"_"+kind
+                    if key not in roles:raise ValueError("No construction for "+key)
+                    selected=roles[key]
+                rec=copy.deepcopy(cons[selected] if isinstance(selected,str) and selected in cons else selected)
+                if not isinstance(rec,dict):raise ValueError("Unknown construction "+str(selected))
+            if rec.get("kind") not in ("opaque","glazing","air_boundary"):raise ValueError("Invalid construction record.")
+            if rec["kind"]=="air_boundary" and boundary=="outdoors" and exteriorOpeningExchange is None:
+                raise ValueError("Exterior air boundary requires an explicit exchange coefficient.")
+            if rec["kind"]!="air_boundary":
+                _films(rec,kind,boundary)
+                _num(rec.get("capacity_j_m2k",0.),"construction capacity",0.)
+                for layer in rec.get("layers",[]):
+                    _num(layer.get("capacity_j_m2k",0.),"layer capacity",0.)
+                    if "resistance_m2k_w" in layer:_num(layer["resistance_m2k_w"],"layer resistance",0.)
+                if "shgc" in rec:_num(rec["shgc"],"SHGC",0.,1.)
+            if rec["kind"]=="glazing" and boundary=="outdoors" and "shgc" not in rec:
+                raise ValueError("Exterior glazing requires SHGC: "+s["id"])
+            if rec["kind"]=="air_boundary":s["kind"]="opening"
+            s["construction"]=rec;s["TPY_source"]=_source(s.get("TPY_source",{}))
+        schedule_data={**pcat["schedules"],**(schedules or {})}
+        # Embed only referenced schedule resources, including custom setpoints.
+        used=set()
+        def refs(obj):
+            if isinstance(obj,dict):
+                for value in obj.values():refs(value)
+            elif isinstance(obj,list):
+                for value in obj:refs(value)
+            elif isinstance(obj,str) and obj in schedule_data:used.add(obj)
+        for z in zones:refs(z["program"]);refs(z.get("heating_schedule"));refs(z.get("cooling_schedule"))
+        schedule_data={k:copy.deepcopy(schedule_data[k]) for k in sorted(used)}
+        report={"assignment_counts":dict((status,sum(z["assignment_status"]==status for z in zones)) for status in ("resolved","explicit","fallback")),
+                "unresolved_zone_ids":unresolved,"assumptions":["Sensible loads only; ideal HVAC.",
+                "Nominal films; constant or seed monthly ground temperature; no soil dynamics.",
+                "Seed occupancy, equipment and HVAC assumptions require project verification.",
+                "Uncontrolled air openings use explicit heat-exchange coefficients, not pressure-driven airflow.",
+                "Solar model uses isotropic sky, unshaded unless user supplies shade factors; no longwave sky correction.",
+                "7R2C effective mass is an engineering approximation; ElementRC uses five resistance-coordinate nodes.",
+                "No formal ISO or VDI conformity asserted."],
+                "source_osm_template":group["template"],"source_osm_sha256":group["source_sha256"]}
+        if zoneMethods:
+            if method=="ElementRC" or any(v not in ("5R1C","7R2C") for v in zoneMethods.values()) or not set(zoneMethods)<=seen:
+                raise ValueError("Mixed zone methods support only 5R1C and 7R2C.")
+            # Build each zone's independent network with full incidence geometry.
+            # Interzone conduction/air opening edges are appended once.
+            partial=[]
+            cfg["theta"]=1.
+            for z in zones:
+                subset=[s for s in surfaces if z["id"] in s["owners"]]
+                z["method"]=zoneMethods.get(z["id"],method)
+                localcfg={**cfg,"coupled":False}
+                partial.append(_assemble([z],subset,schedule_data,z["method"],localcfg,report))
+            combined=_Builder("Graph",zones,surfaces,schedule_data,cfg,report)
+            for g in partial:
+                for n in g["nodes"]:
+                    if n["id"] not in combined.nodes:
+                        combined.nodes[n["id"]]=n;combined.model["nodes"].append(n)
+                for e in g["edges"]:
+                    e["id"]="edge:"+str(len(combined.model["edges"]));combined.model["edges"].append(e)
+            idx={z["id"]:z for z in zones}
+            for s in surfaces:
+                if s["boundary"]=="interior" and cfg["coupled"]:combined.connect_interzone(s,idx[s["owners"][0]],idx[s["owners"][1]])
+            model=combined.model
+        else:
+            for z in zones:z["method"]=method
+            model=_assemble(zones,surfaces,schedule_data,method,cfg,report)
+        ThermalModel.Validate(model)
+        return model
+
+    @staticmethod
+    def ByTopology(topology, template="MixedUse", method="7R2C", coupled=True,
+                   tolerance=.00001, **kwargs):
+        """Create a thermal model directly from a Cell/CellComplex/Cluster.
+
+        Uses the latest EnergyModel outward-normal and boundary-exposure rules.
+        Face polygons are matched geometrically; input must be conformal. Source
+        room, surface and aperture references are preserved. No SDK is required.
+        """
+        if hasattr(topology,"topology") and hasattr(topology,"valid"):
+            if not topology.valid:raise ValueError("IFC analytical result is invalid.")
+            topology=topology.topology
+        zones,surfaces,report=_topology_records(topology,tolerance)
+        model=ThermalModel.ByZones(zones,surfaces,template,method,coupled,**kwargs)
+        model["report"]["geometry"]=report
+        return model
+
+    @staticmethod
+    def ByIFC(file, template="MixedUse", method="7R2C", options=None, **kwargs):
+        """Convert IFC through the existing analytical model, then build the RC graph.
+
+        IFC conversion failures are propagated. IFC options are separate from
+        the thermal model options. Source IDs are preserved from the geometry.
+        """
+        from topologicpy.IFC import IFC
+        result=IFC.AnalyticalModel(file, options=options)
+        return ThermalModel.ByTopology(result,template,method,**kwargs)
+
+    @staticmethod
+    def ByEnergyModel(model, template="MixedUse", method="7R2C", coupled=True, **kwargs):
+        """Create from an assembled OpenStudio model using its actual resources.
+
+        Supports one independently controlled thermal zone per Space, matching
+        EnergyModel.ByTopology. Unsupported schedule/load/construction types fail
+        explicitly. Does not run the OpenStudio CLI.
+        """
+        zones,surfaces,schedules,ground,north=_openstudio_records(model)
+        supplied=kwargs.pop("schedules",{})
+        if ground is not None:kwargs.setdefault("groundTemperature",ground)
+        kwargs.setdefault("northAxis",north)
+        out=ThermalModel.ByZones(zones,surfaces,template,method,coupled,schedules={**schedules,**supplied},**kwargs)
+        out["report"]["source"]="assembled OpenStudio spaces and constructions"
+        return out
+
+    @staticmethod
+    def Validate(model):
+        """Check graph integrity, SI parameter validity and solver connectivity.
+
+        Raises ValueError on invalid inputs; returns a compact report on success.
+        Dynamic schedules and every timestep's matrix are also checked by Run.
+        """
+        if not isinstance(model,dict) or model.get("schema")!=_SCHEMA or model.get("schema_version")!=_VERSION:
+            raise ValueError("Invalid TPY thermal graph schema.")
+        if model.get("method") not in _METHODS:raise ValueError("Invalid graph method.")
+        nodes=model.get("nodes",[]);edges=model.get("edges",[]);zones=model.get("zones",[])
+        if not nodes or not zones:raise ValueError("Empty thermal graph.")
+        nd={n["id"]:n for n in nodes};zd={z["id"]:z for z in zones}
+        if len(nd)!=len(nodes) or len(zd)!=len(zones):raise ValueError("Duplicate node or zone IDs.")
+        sd={s["id"]:s for s in model.get("surfaces",[])}
+        if len(sd)!=len(model.get("surfaces",[])):raise ValueError("Duplicate surface IDs.")
+        for n in nodes:
+            cap=_num(n["capacity_j_k"],"capacity",0.)
+            _num(n.get("initial_temperature_c",20.),"initial temperature")
+            if "boundary" in n:
+                if cap!=0:raise ValueError("Boundary node has nonzero capacitance.")
+                spec=n["boundary"]
+                if spec.get("kind") not in ("outdoor","ground","sol_air","constant"):raise ValueError("Unknown boundary.")
+                if spec["kind"]=="constant":_num(spec["temperature_c"],"constant boundary")
+                if spec["kind"]=="ground" and model["config"].get("ground_temperature_c") is None:raise ValueError("Missing ground temperature.")
+                if spec["kind"]=="sol_air" and spec.get("surface_id") not in sd:raise ValueError("Missing sol-air surface.")
+            if n.get("zone_id") is not None and n["zone_id"] not in zd:raise ValueError("Invalid node zone.")
+        seen=set();adj=defaultdict(set)
+        for e in edges:
+            if e["id"] in seen:raise ValueError("Duplicate edge ID.")
+            seen.add(e["id"])
+            a,c=e["source"],e["target"]
+            if a==c or a not in nd or c not in nd:raise ValueError("Invalid edge endpoints.")
+            g=_num(e["conductance_w_k"],"conductance",0.)
+            if e.get("dynamic") is not None:
+                if e["dynamic"].get("kind")!="outdoor_air" or e["dynamic"].get("zone_id") not in zd or e.get("directed"):
+                    raise ValueError("Invalid scheduled edge.")
+            if g>0 or e.get("dynamic"):
+                adj[a].add(c);adj[c].add(a)
+            if e.get("surface_id") is not None and e["surface_id"] not in sd:raise ValueError("Invalid edge surface ID.")
+        # Dynamic or fixed-temperature reference in each component.
+        visited=set()
+        for n in nd:
+            if n in visited:continue
+            queue=[n];component=set()
+            while queue:
+                v=queue.pop()
+                if v in component:continue
+                component.add(v);queue.extend(adj[v]-component)
+            visited|=component
+            if not any("boundary" in nd[v] or nd[v]["capacity_j_k"]>0 for v in component):
+                raise ValueError("Thermal component lacks storage or fixed-temperature reference: "+n)
+        sched=model.get("schedules",{})
+        for k,v in sched.items():
+            for day in [v["default"],v["holiday"],v["summer"],v["winter"]]+[r["day"] for r in v.get("rules",[])]:
+                mins,vals=day
+                if not mins or mins[0]!=0 or len(mins)!=len(vals) or any(a>=b for a,b in zip(mins,mins[1:])) or mins[-1]>=1440:
+                    raise ValueError("Invalid schedule profile "+k)
+                for x in vals:_num(x,"schedule value",0. if v.get("kind") in ("fractional","activity_level") else None,1. if v.get("kind")=="fractional" else None)
+        for z in zones:
+            air=z["air_node"]
+            if air not in nd or "boundary" in nd[air] or nd[air].get("zone_id")!=z["id"]:raise ValueError("Invalid zone air node.")
+            _num(z["floor_area_m2"],"zone area",1e-9);_num(z["volume_m3"],"volume",1e-9)
+            if z["conditioning"]["mode"] not in ("conditioned","reduced","unconditioned"):raise ValueError("Invalid conditioning mode.")
+            if z["conditioning"]["mode"]!="unconditioned":
+                if _num(z["conditioning"]["heating"],"heating setpoint")>=_num(z["conditioning"]["cooling"],"cooling setpoint"):
+                    raise ValueError("Invalid thermostat deadband.")
+            for n,w in z["radiant_nodes"].items():
+                if n not in nd or "boundary" in nd[n]:raise ValueError("Invalid radiant node.")
+                _num(w,"radiant weight",0.,1.)
+            if not math.isclose(sum(z["radiant_nodes"].values()),1.,abs_tol=1e-9):raise ValueError("Radiant weights must sum to one.")
+            for key in ("heating_schedule","cooling_schedule"):
+                if z.get(key) and z[key] not in sched:raise ValueError("Missing thermostat schedule: "+str(z[key]))
+            p=z.get("program",{})
+            for resource,keys in (("people",("density","activity_w")),("lighting",("watts",)),("equipment",("watts",)),("infiltration",("flow",)),("ventilation",("per_person","per_area","per_zone","ach"))):
+                for k in keys:
+                    if k in p.get(resource,{}):_num(p[resource][k],resource+" "+k,0.)
+            for resource,keys in (("people",("radiant",)),("lighting",("radiant","visible","return_air")),("equipment",("radiant","latent","lost"))):
+                fractions=[_num(p.get(resource,{}).get(k,0.),resource+" "+k,0.,1.) for k in keys]
+                if sum(fractions)>1.+1e-9:raise ValueError("Gain fractions exceed one.")
+            if p.get("people",{}).get("latent") is not None:_num(p["people"]["latent"],"people latent",0.,1.)
+            for resource,keys in (("people",("occupancy","activity")),("lighting",("schedule",)),("equipment",("schedule",)),
+                                  ("infiltration",("schedule",)),("ventilation",("schedule",))):
+                for k in keys:
+                    ref=p.get(resource,{}).get(k)
+                    if ref is not None and ref not in sched:raise ValueError("Missing program schedule: "+str(ref))
+            if z.get("gain_route",{}).get("scheme")=="5R1C":
+                r=z["gain_route"]
+                if any(z.get(k) not in nd for k in ("mass_node","surface_node")):raise ValueError("Missing 5R1C node.")
+                if not math.isclose(sum(r[k] for k in ("mass_fraction","surface_fraction","rejected_fraction")),1.,abs_tol=1e-9):
+                    raise ValueError("Invalid 5R1C gain distribution.")
+        # A fixed-flow directed graph must balance volumetric heat capacity flow
+        # at every unknown node. Pairwise conductive exchange does not enter this.
+        balance=defaultdict(float)
+        for e in edges:
+            if e.get("directed"):
+                if e.get("mechanism")!="airflow" or e.get("dynamic"):raise ValueError("Directed edges are fixed balanced airflow only.")
+                balance[e["source"]]-=e["conductance_w_k"];balance[e["target"]]+=e["conductance_w_k"]
+        for n,x in balance.items():
+            if "boundary" not in nd[n] and abs(x)>1e-7:raise ValueError("Unbalanced directed airflow at "+n)
+        # Verify finite portable representation.
+        json.dumps(model,allow_nan=False)
+        return {"valid":True,"nodes":len(nodes),"edges":len(edges),"zones":len(zones),
+                "dynamic_nodes":sum(n["capacity_j_k"]>0 for n in nodes),
+                "boundary_nodes":sum("boundary" in n for n in nodes)}
+
+    @staticmethod
+    def Graph(model, level="thermal", asDictionary=False):
+        """Return a native TGraph, or portable graph dictionary.
+
+        thermal: full simulation multigraph; spatial: one vertex per zone and
+        one edge per shared surface; aggregated: group zones by their TPY_zone
+        keys (or category). Only thermal graphs can be reimported for simulation.
+        """
+        ThermalModel.Validate(model)
+        if level=="thermal":
+            nodes=copy.deepcopy(model["nodes"]);edges=copy.deepcopy(model["edges"])
+            metadata={k:copy.deepcopy(v) for k,v in model.items() if k not in ("nodes","edges")}
+        elif level in ("spatial","aggregated"):
+            groups={};mapping={}
+            for z in model["zones"]:
+                key=z["id"] if level=="spatial" else str(z.get("TPY_source",{}).get("TPY_zone",z["category"]))
+                mapping[z["id"]]=key
+                rec=groups.setdefault(key,{"id":key,"kind":"zone","floor_area_m2":0.,"volume_m3":0.,"TPY_source_zone_ids":[]})
+                rec["floor_area_m2"]+=z["floor_area_m2"];rec["volume_m3"]+=z["volume_m3"];rec["TPY_source_zone_ids"].append(z["id"])
+            nodes=list(groups.values());edges=[]
+            for s in model["surfaces"]:
+                if s["boundary"]!="interior":continue
+                a,b=(mapping[z] for z in s["owners"])
+                if a==b:continue
+                g=0. if s["construction"]["kind"]=="air_boundary" else s["area_m2"]/sum(_films(s["construction"],s["kind"],"interior"))
+                edges.append({"id":s["id"],"source":a,"target":b,"directed":False,"mechanism":"shared_interface",
+                              "conductance_w_k":g,"area_m2":s["area_m2"],"TPY_source":s["TPY_source"]})
+            metadata={"schema":"TPY_SpatialThermalGraph","schema_version":1}
+        else:raise ValueError("Unknown graph level.")
+        data={"level":level,"nodes":nodes,"edges":edges,"metadata":metadata}
+        if asDictionary:return data
+        from topologicpy.TGraph import TGraph
+        idx={n["id"]:i for i,n in enumerate(nodes)}
+        def attrs(rec):
+            return {"TPY_record":copy.deepcopy(rec), **{("TPY_"+k+"_node" if k in ("source","target") else k if k.startswith("TPY_") else "TPY_"+k):copy.deepcopy(v) for k,v in rec.items()}}
+        vd=[attrs(n) for n in nodes];ed=[{**attrs(e),"directed":bool(e.get("directed",False))} for e in edges]
+        graph=TGraph.ByEdgeIndexPairs(len(nodes),[(idx[e["source"]],idx[e["target"]]) for e in edges],
+                 vertexDictionaries=vd,edgeDictionaries=ed,allowParallelEdges=True,allowSelfLoops=False,
+                 dictionary={"TPY_thermalGraphLevel":level,"TPY_thermalGraphMetadata":metadata},ontology=False)
+        if graph is None:raise ValueError("TGraph construction failed.")
+        return graph
+
+    @staticmethod
+    def ByGraph(graph):
+        """Reimport a complete thermal TGraph or portable Graph dictionary.
+
+        Graph edits to TPY_capacity_j_k and TPY_conductance_w_k are reflected in
+        the reconstructed model. Scheduled conductance edges use their dynamic
+        recipes, which must be edited separately. Spatial graphs are analysis-only.
+        """
+        if isinstance(graph,dict):
+            if graph.get("schema")==_SCHEMA:model=copy.deepcopy(graph)
+            else:
+                if graph.get("level")!="thermal":raise ValueError("A full thermal graph is required.")
+                model={**copy.deepcopy(graph["metadata"]),"nodes":copy.deepcopy(graph["nodes"]),"edges":copy.deepcopy(graph["edges"])}
+        else:
+            from topologicpy.TGraph import TGraph
+            d=TGraph.Dictionary(graph)
+            if d.get("TPY_thermalGraphLevel")!="thermal":raise ValueError("A full thermal TGraph is required.")
+            model=copy.deepcopy(d["TPY_thermalGraphMetadata"])
+            def unpack(attrs):
+                if "TPY_record" not in attrs:raise ValueError("Missing canonical TPY_record.")
+                out=copy.deepcopy(attrs["TPY_record"])
+                for k in out:
+                    flat="TPY_"+k+"_node" if k in ("source","target") else k if k.startswith("TPY_") else "TPY_"+k
+                    if flat in attrs:out[k]=copy.deepcopy(attrs[flat])
+                return out
+            # Edge endpoints are authoritative TGraph incidences. Persist IDs
+            # from actual vertex records, not stale endpoint dictionary strings.
+            verts=TGraph.Vertices(graph);edgs=TGraph.Edges(graph)
+            model["nodes"]=[unpack(v["dictionary"]) for v in verts]
+            ids={v["index"]:n["id"] for v,n in zip(verts,model["nodes"])}
+            model["edges"]=[]
+            for e in edgs:
+                r=unpack(e["dictionary"]);r.update(source=ids[e["src"]],target=ids[e["dst"]],directed=bool(e["directed"]))
+                model["edges"].append(r)
+        for e in model["edges"]:
+            g=_num(e["conductance_w_k"],"conductance",0.);e["resistance_k_w"]=1/g if g else None
+        ThermalModel.Validate(model);return model
+
+    @staticmethod
+    def ExportToJSON(model,path,overwrite=False):
+        """Save lossless portable thermal network, including all simulation inputs."""
+        ThermalModel.Validate(model)
+        _atomic_write(path,json.dumps(model,ensure_ascii=False,indent=2,allow_nan=False)+"\n",overwrite)
+        return True
+
+    @staticmethod
+    def ByJSONPath(path):
+        """Read and validate a portable thermal graph JSON."""
+        return ThermalModel.ByGraph(json.loads(Path(path).read_text(encoding="utf-8")))
+
+    @staticmethod
+    def ExportToGraphML(model,path,level="thermal",overwrite=False):
+        """Export a mixed-direction multigraph using standard GraphML XML."""
+        import xml.etree.ElementTree as ET
+        data=ThermalModel.Graph(model,level,True)
+        root=ET.Element("graphml",xmlns="http://graphml.graphdrawing.org/xmlns")
+        keys=(("payload","all","TPY_json","string"),("kind","node","kind","string"),
+              ("capacity","node","capacity_j_k","double"),("g","edge","conductance_w_k","double"),
+              ("r","edge","resistance_k_w","double"),("mechanism","edge","mechanism","string"))
+        for ident,scope,name,typ in keys:ET.SubElement(root,"key",id=ident,**{"for":scope,"attr.name":name,"attr.type":typ})
+        g=ET.SubElement(root,"graph",id="TPY_thermal",edgedefault="undirected")
+        def item(element,key,value):ET.SubElement(element,"data",key=key).text=str(value)
+        item(g,"payload",json.dumps(data["metadata"],ensure_ascii=False,allow_nan=False))
+        index={n["id"]:"n"+str(i) for i,n in enumerate(data["nodes"])}
+        for n in data["nodes"]:
+            x=ET.SubElement(g,"node",id=index[n["id"]]);item(x,"payload",json.dumps(n,ensure_ascii=False))
+            item(x,"kind",n["kind"])
+            if "capacity_j_k" in n:item(x,"capacity",n["capacity_j_k"])
+        for e in data["edges"]:
+            x=ET.SubElement(g,"edge",id=e["id"],source=index[e["source"]],target=index[e["target"]],directed="true" if e.get("directed") else "false")
+            item(x,"payload",json.dumps(e,ensure_ascii=False));item(x,"g",e["conductance_w_k"]);item(x,"mechanism",e["mechanism"])
+            if e.get("resistance_k_w") is not None:item(x,"r",e["resistance_k_w"])
+        _atomic_write(path,ET.tostring(root,encoding="unicode",xml_declaration=True),overwrite)
+        return True
+
+    @staticmethod
+    def ExportToCSV(model,folder,level="thermal",overwrite=False):
+        """Export node and edge tables with stable IDs and nested JSON attributes."""
+        import io
+        graph=ThermalModel.Graph(model,level,True);folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
+        paths=[folder/"nodes.csv",folder/"edges.csv"]
+        if not overwrite and any(p.exists() for p in paths):raise FileExistsError("Thermal CSV output exists.")
+        for name,path in zip(("nodes","edges"),paths):
+            rows=graph[name];fields=list(dict.fromkeys(k for r in rows for k in r)) or ["id"]
+            f=io.StringIO();w=csv.DictWriter(f,fieldnames=fields);w.writeheader()
+            for row in rows:w.writerow({k:json.dumps(v,ensure_ascii=False) if isinstance(v,(list,dict)) else v for k,v in row.items()})
+            _atomic_write(path,f.getvalue(),overwrite)
+        return [str(x) for x in paths]
+
+    @staticmethod
+    def Matrices(model):
+        """Nominal graph matrices for downstream solvers (scheduled edges use nominal values).
+
+        Returns CSR L, capacity vector C, fixed-boundary coupling B and node IDs.
+        Balance: C dT/dt + L T = B T_boundary + gains.
+        """
+        ThermalModel.Validate(model)
+        network=_Network(model)
+        L,B=network.matrices(np.array([e["conductance_w_k"] for e in model["edges"]]))
+        return {"L":L,"C":network.cap.copy(),"B":B,"node_ids":network.unknown_ids,
+                "boundary_ids":network.boundary_ids,"units":{"L":"W/K","C":"J/K","B":"W/K"}}
+
+    @staticmethod
+    def ToPyG(model):
+        """Convert thermal graph features to optional torch_geometric Data.
+
+        One edge per direction for undirected conductive edges; directed edges
+        occur once. Dynamic schedule definitions remain in the JSON model.
+        """
+        import torch
+        from torch_geometric.data import Data
+        ThermalModel.Validate(model)
+        inds={n["id"]:i for i,n in enumerate(model["nodes"])}
+        edges=[];attrs=[];edge_ids=[]
+        for e in model["edges"]:
+            a,b=inds[e["source"]],inds[e["target"]]
+            for i,j in [(a,b)] if e.get("directed") else [(a,b),(b,a)]:
+                edges.append([i,j]);attrs.append([e["conductance_w_k"],float(e.get("directed",False))]);edge_ids.append(e["id"])
+        data=Data(x=torch.tensor([[n["capacity_j_k"],float("boundary" in n)] for n in model["nodes"]],dtype=torch.float64),
+                  edge_index=torch.tensor(edges,dtype=torch.long).reshape(-1,2).t().contiguous(),
+                  edge_attr=torch.tensor(attrs,dtype=torch.float64).reshape(-1,2))
+        data.node_ids=list(inds);data.edge_ids=edge_ids;return data
+
+    @staticmethod
+    def Run(model,weatherFilePath=None,weather=None,timestep=3600,warmupDays=7,
+            holidays=None, includeNodeResults=False, includeEdgeResults=False,
+            initialTemperatures=None, storeEvery=1, overheatingTemp=26., underheatingTemp=18.):
+        """Run the thermal graph using weather records or an EPW file.
+
+        One regular weather interval is held constant over subdivisions;
+        timestep must divide the input interval. Result is a dictionary of
+        interval-average loads, temperatures and exact integrated energy.
+        Heating/cooling are independent nonnegative thermal demands, not HVAC
+        electricity. Finite zone power limits can leave unmet temperature bounds.
+        """
+        ThermalModel.Validate(model)
+        if weather is None:
+            if weatherFilePath is None:raise ValueError("Supply weatherFilePath or weather.")
+            weather=ThermalModel.ReadEPW(weatherFilePath)
+        return _run(model,weather,timestep,warmupDays,holidays,includeNodeResults,includeEdgeResults,initialTemperatures,storeEvery,overheatingTemp,underheatingTemp)
+
+    @staticmethod
+    def ReadEPW(path,calendarYear=None):
+        """Parse hourly EPW in local standard time; reject missing critical weather data."""
+        with Path(path).open(encoding="utf-8-sig",errors="strict",newline="") as f:
+            reader=csv.reader(f);loc=next(reader)
+            if not loc or loc[0].strip().upper()!="LOCATION":raise ValueError("Invalid EPW LOCATION.")
+            for _ in range(7):next(reader)
+            raw=[r for r in reader if r]
+        if not raw:raise ValueError("EPW has no records.")
+        if calendarYear is None:calendarYear=2020 if any(int(r[1])==2 and int(r[2])==29 for r in raw) else 2001
+        records=[]
+        for r in raw:
+            if len(r)<22 or int(r[3]) not in range(1,25):raise ValueError("Invalid EPW weather record.")
+            t=dt.datetime(calendarYear,int(r[1]),int(r[2]),int(r[3])-1)
+            temp=_num(r[6],"EPW dry bulb",-90.,70.)
+            ghi,dni,dhi=(_num(r[i],"EPW radiation",0.,1500.) for i in (13,14,15))
+            wind=_num(r[21],"EPW wind",0.,100.)
+            records.append({"timestamp":t.isoformat(),"dry_bulb_c":temp,"ghi_w_m2":ghi,"dni_w_m2":dni,"dhi_w_m2":dhi,"wind_m_s":wind})
+        return {"location":{"name":loc[1],"latitude":float(loc[6]),"longitude":float(loc[7]),"timezone":float(loc[8]),"elevation_m":float(loc[9])},"interval_seconds":3600,"records":records,
+                "calendar_year":calendarYear,"time_basis":"local standard time; timestamp is interval start"}
+
+    @staticmethod
+    def Results(result, zoneID=None):
+        """Return the building summary or selected zone time series and summary."""
+        if zoneID is None:return result["building"]
+        return {"series":result["zones"][zoneID],"summary":result["zone_summary"][zoneID]}
+
+    @staticmethod
+    def ExportResultsToJSON(result,path,overwrite=False):
+        """Save complete simulation outputs with model hash and timestamps."""
+        if result.get("schema")!="TPY_ThermalResults":raise ValueError("Invalid thermal results.")
+        _atomic_write(path,json.dumps(result,ensure_ascii=False,allow_nan=False),overwrite)
+        return True
+
+    @staticmethod
+    def ExportResultsToCSV(result,path,overwrite=False):
+        """Export long-form zone time series (one row per timestamp and zone)."""
+        import io
+        f=io.StringIO();writer=csv.writer(f)
+        keys=list(next(iter(result["zones"].values())))
+        writer.writerow(["timestamp","zone_id",*keys])
+        for zid,series in result["zones"].items():
+            for i,t in enumerate(result["timestamps"]):writer.writerow([t,zid,*[series[k][i] for k in keys]])
+        _atomic_write(path,f.getvalue(),overwrite)
+        return True
+
+    @staticmethod
+    def Compare(result, reference, zoneID=None):
+        """Compare aligned native results with a reference series of thermal loads.
+
+        reference: dict with timestamps, heating_w, cooling_w, optional air_c;
+        units and time intervals must match. No timestamp interpolation.
+        """
+        target=result["building"]["series"] if zoneID is None else result["zones"][zoneID]
+        if list(reference["timestamps"])!=result["timestamps"]:raise ValueError("Reference timestamps differ.")
+        if result.get("store_every",1)!=1:raise ValueError("Compare requires every timestep.")
+        metrics={}
+        for key in ("heating_w","cooling_w","air_c"):
+            if key not in target or key not in reference:continue
+            x=np.asarray(target[key],float);y=np.asarray(reference[key],float)
+            if x.shape!=y.shape or not np.isfinite(x).all() or not np.isfinite(y).all():raise ValueError("Invalid reference series.")
+            err=x-y;rec={"mae":float(np.mean(np.abs(err))),"rmse":float(np.sqrt(np.mean(err**2))),"bias":float(np.mean(err))}
+            if key!="air_c":
+                scale=result["timestep_seconds"]/3.6e6
+                rec.update(model_kwh=float(x.sum()*scale),reference_kwh=float(y.sum()*scale),
+                           peak_model_w=float(x.max()),peak_reference_w=float(y.max()))
+            metrics[key]=rec
+        return metrics
+
+
+def _atomic_write(path,content,overwrite):
+    p=Path(path)
+    if p.exists() and not overwrite:raise FileExistsError(str(p))
+    p.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(dir=p.parent,prefix="."+p.name+".")
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8",newline="") as f:f.write(content)
+        os.replace(tmp,p)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+
+
+def _schedule(schedules, key, timestamp, holidays, default=1.):
+    if key is None:return default
+    s=schedules[key]
+    if timestamp.date().isoformat() in holidays or timestamp.strftime("%m-%d") in holidays:day=s["holiday"]
+    else:
+        day=s["default"]; weekday=(timestamp.weekday()+1)%7
+        for rule in s.get("rules",[]):
+            if rule["days"][weekday]:
+                day=rule["day"];break
+    minutes=timestamp.hour*60+timestamp.minute+timestamp.second/60
+    return float(day[1][bisect.bisect_right(day[0],minutes)-1])
+
+
+def _sun(timestamp,location,north):
+    """NOAA-style fractional-year solar approximation; ENU vector, local standard time."""
+    lat=math.radians(location["latitude"]);lon=location["longitude"];tz=location["timezone"]
+    hour=timestamp.hour+timestamp.minute/60+timestamp.second/3600
+    n=366 if __import__("calendar").isleap(timestamp.year) else 365
+    gamma=2*math.pi/n*(timestamp.timetuple().tm_yday-1+(hour-12)/24)
+    eq=229.18*(.000075+.001868*math.cos(gamma)-.032077*math.sin(gamma)-.014615*math.cos(2*gamma)-.040849*math.sin(2*gamma))
+    dec=.006918-.399912*math.cos(gamma)+.070257*math.sin(gamma)-.006758*math.cos(2*gamma)+.000907*math.sin(2*gamma)-.002697*math.cos(3*gamma)+.00148*math.sin(3*gamma)
+    ha=math.radians((hour*60+eq+4*lon-60*tz)/4-180)
+    east=-math.cos(dec)*math.sin(ha)
+    northc=math.cos(lat)*math.sin(dec)-math.sin(lat)*math.cos(dec)*math.cos(ha)
+    up=math.sin(lat)*math.sin(dec)+math.cos(lat)*math.cos(dec)*math.cos(ha)
+    # Positive northAxis is counter-clockwise from the model +Y towards true north.
+    a=math.radians(north)
+    return np.array([east*math.cos(a)-northc*math.sin(a),east*math.sin(a)+northc*math.cos(a),up])
+
+
+class _Network:
+    def __init__(self,model):
+        self.model=model
+        self.unknown=[n for n in model["nodes"] if "boundary" not in n]
+        self.boundary=[n for n in model["nodes"] if "boundary" in n]
+        self.unknown_ids=[n["id"] for n in self.unknown];self.boundary_ids=[n["id"] for n in self.boundary]
+        self.ui={n:i for i,n in enumerate(self.unknown_ids)};self.bi={n:i for i,n in enumerate(self.boundary_ids)}
+        self.cap=np.array([n["capacity_j_k"] for n in self.unknown],float)
+        self.air=np.array([self.ui[z["air_node"]] for z in model["zones"]],int)
+        self.zones=model["zones"];self.zidx={z["id"]:i for i,z in enumerate(self.zones)}
+        self.edges=model["edges"];self.g0=np.array([e["conductance_w_k"] for e in self.edges],float)
+        self.surface_index={s["id"]:i for i,s in enumerate(model["surfaces"])}
+        self.solar_surfaces=[s for s in model["surfaces"] if s["boundary"]=="outdoors"]
+        self.solar_index={s["id"]:i for i,s in enumerate(self.solar_surfaces)}
+        self.normals=np.asarray([s["normal"] for s in self.solar_surfaces]).reshape(-1,3)
+        self.shade=np.asarray([s.get("shade_factor",1.) for s in self.solar_surfaces])
+        self.boundary_object=[]
+        for n in self.boundary:
+            spec=n["boundary"];s=None
+            if spec["kind"]=="sol_air":s=self.solar_surfaces[self.solar_index[spec["surface_id"]]]
+            self.boundary_object.append((spec,s))
+        # Precompute fixed sparse assembly positions; only conductances vary.
+        self.lr=[];self.lc=[];self.le=[];self.lsign=[]
+        self.br=[];self.bc=[];self.be=[]
+        for i,e in enumerate(self.edges):
+            directions=[(e["source"],e["target"])]
+            if not e.get("directed"):directions.append((e["target"],e["source"]))
+            for src,dst in directions:
+                if dst not in self.ui:continue
+                d=self.ui[dst]
+                self.lr.append(d);self.lc.append(d);self.le.append(i);self.lsign.append(1.)
+                if src in self.ui:
+                    self.lr.append(d);self.lc.append(self.ui[src]);self.le.append(i);self.lsign.append(-1.)
+                else:
+                    self.br.append(d);self.bc.append(self.bi[src]);self.be.append(i)
+        self.le=np.asarray(self.le,int);self.be=np.asarray(self.be,int);self.lsign=np.asarray(self.lsign)
+        self.dynamic=[(i,self.zidx[e["dynamic"]["zone_id"]]) for i,e in enumerate(self.edges) if e.get("dynamic")]
+        self.gain_rad=[[(self.ui[key],w) for key,w in z["radiant_nodes"].items()] for z in self.zones]
+        self.solar_gain=[]
+        for i,s in enumerate(self.solar_surfaces):
+            if s["construction"]["kind"]=="glazing":
+                self.solar_gain.append((i,self.zidx[s["owners"][0]],s["area_m2"]*s["construction"]["shgc"]))
+
+    def matrices(self,g):
+        n=len(self.ui);nb=len(self.bi)
+        L=sparse.coo_matrix((self.lsign*g[self.le],(self.lr,self.lc)),shape=(n,n)).tocsr()
+        B=sparse.coo_matrix((g[self.be],(self.br,self.bc)),shape=(n,nb)).tocsr()
+        return L,B
+
+    def inputs(self,rec,mid,location,holidays,previous):
+        model=self.model;cfg=model["config"];sd=model["schedules"]
+        outside=float(rec["dry_bulb_c"]);wind=float(rec.get("wind_m_s",0.))
+        ghi=float(rec.get("ghi_w_m2",0.));dni=float(rec.get("dni_w_m2",0.));dhi=float(rec.get("dhi_w_m2",0.))
+        sun=_sun(mid,location,cfg["north_axis_degrees"]) if location is not None else np.array([0.,0.,0.])
+        if location is None and dni>0:raise ValueError("Solar direct irradiance requires weather latitude/longitude/timezone.")
+        if len(self.normals):
+            cos=np.maximum(0.,self.normals@sun) if sun[2]>0 else np.zeros(len(self.normals))
+            tilt=self.normals[:,2]
+            radiation=(dni*cos+dhi*(1+tilt)/2+ghi*cfg["albedo"]*(1-tilt)/2)*self.shade
+        else:radiation=np.zeros(0)
+        solar=np.zeros(len(self.zones))
+        for i,z,f in self.solar_gain:solar[z]+=radiation[i]*f
+        boundary=[]
+        for spec,s in self.boundary_object:
+            k=spec["kind"]
+            if k=="outdoor":v=outside
+            elif k=="ground":v=cfg["ground_temperature_c"][mid.month-1]
+            elif k=="constant":v=spec["temperature_c"]
+            else:v=outside+float(s["construction"].get("solar_absorptance",.6))*radiation[self.solar_index[s["id"]]]*.04
+            boundary.append(v)
+        gains=np.zeros(len(self.unknown));flows=np.zeros(len(self.zones));internal=np.zeros(len(self.zones));rejected=np.zeros(len(self.zones))
+        bands=[]
+        for i,z in enumerate(self.zones):
+            p=z["program"];a=z["floor_area_m2"];vol=z["volume_m3"]
+            def get(key,default=1.):return _schedule(sd,key,mid,holidays,default)
+            people=p.get("people",{});n=people.get("density",0.)*a*get(people.get("occupancy"))
+            activity=people.get("activity_w",120.) if people else 0.
+            pwr=n*get(people.get("activity"),activity)
+            sensible=1-people["latent"] if people.get("latent") is not None else cfg["sensible_people_fraction"]
+            qp=pwr*sensible
+            lights=p.get("lighting",{});ql=a*lights.get("watts",0.)*get(lights.get("schedule"))
+            light_rad=ql*(lights.get("radiant",0.)+lights.get("visible",0.))
+            light_conv=ql*(1-lights.get("radiant",0.)-lights.get("visible",0.)-lights.get("return_air",0.))
+            eq=p.get("equipment",{});qe=a*eq.get("watts",0.)*get(eq.get("schedule"))
+            eq_rad=qe*eq.get("radiant",0.);eq_conv=qe*(1-eq.get("radiant",0.)-eq.get("latent",0.)-eq.get("lost",0.))
+            rad=qp*people.get("radiant",0.)+light_rad+eq_rad
+            conv=qp*(1-people.get("radiant",0.))+light_conv+eq_conv
+            if min(rad,conv,n)<-1e-9:raise ValueError("Invalid sensible gain or negative schedule in "+z["id"])
+            total=rad+conv; internal[i]=total
+            route=z.get("gain_route",{"scheme":"physical"})
+            if route["scheme"]=="5R1C":
+                # Reference 50/50 internal gain split; ISO glazing leakage term
+                # is explicitly reported as rejected rather than lost silently.
+                q=.5*total+solar[i]
+                gains[self.air[i]]+=.5*total
+                gains[self.ui[z["mass_node"]]]+=route["mass_fraction"]*q
+                gains[self.ui[z["surface_node"]]]+=route["surface_fraction"]*q
+                rejected[i]=route["rejected_fraction"]*q
+            else:
+                gains[self.air[i]]+=conv
+                for node,w in self.gain_rad[i]:gains[node]+=w*(rad+solar[i])
+            vent=p.get("ventilation",{});infil=p.get("infiltration",{})
+            rates=[vent.get("per_person",0.)*n,vent.get("per_area",0.)*a,vent.get("per_zone",0.),vent.get("ach",0.)*vol/3600]
+            met=str(vent.get("method","Sum")).lower()
+            if met not in ("sum","maximum","max"):raise ValueError("Unsupported outdoor air method: "+met)
+            outdoor=(max(rates) if met!="sum" else sum(rates))*get(vent.get("schedule"))
+            c0,c1,c2,c3=infil.get("coefficients",[1.,0.,0.,0.])
+            inf=infil.get("flow",0.)*z.get("exposed_area_m2",0.)*get(infil.get("schedule"))*max(0.,c0+c1*abs(previous[self.air[i]]-outside)+c2*wind+c3*wind**2)
+            flows[i]=_AIR*(outdoor*(1-cfg.get("heat_recovery_efficiency",0.))+inf)
+            if z["conditioning"]["mode"]=="unconditioned":bands.append(None)
+            else:
+                lo=get(z.get("heating_schedule"),z["conditioning"]["heating"])
+                hi=get(z.get("cooling_schedule"),z["conditioning"]["cooling"])
+                if lo>=hi:raise ValueError("Invalid scheduled thermostat deadband.")
+                bands.append((lo,hi,z.get("max_heating_w"),z.get("max_cooling_w")))
+        g=self.g0.copy()
+        for edge,zone in self.dynamic:g[edge]=flows[zone]
+        return np.asarray(boundary),g,gains,bands,internal,solar,rejected
+
+
+def _solve(A,rhs,network,bands):
+    """Simultaneous active-set ideal-air thermostat solution.
+
+    Enforce free-floating or deadband-complementarity conditions, with optional
+    finite rate limits. Algebraic air nodes are solved with the dynamic nodes.
+    """
+    n=len(rhs)
+    active={};limited={};controlled={int(node):band for node,band in zip(network.air,bands) if band is not None}
+    for _ in range(4*len(controlled)+12):
+        b=rhs.copy()
+        for k,(q,mode) in limited.items():b[k]+=q
+        fixed=np.array(sorted(active),int)
+        free=np.ones(n,dtype=bool);free[fixed]=False
+        t=np.empty(n);t[fixed]=[active[k][0] for k in fixed]
+        if free.any():
+            v=b[free]-(A[free][:,fixed]@t[fixed] if len(fixed) else 0.)
+            try:t[free]=splu(A[free][:,free].tocsc()).solve(v)
+            except RuntimeError as exc:raise ValueError("Singular thermal network; check isolated nodes and capacities.") from exc
+        if not np.isfinite(t).all():raise ValueError("Nonfinite thermal solution.")
+        q=A@t-rhs
+        change=False
+        for k,band in controlled.items():
+            lo,hi,hmax,cmax=band
+            if k in active:
+                _,mode=active[k]
+                if (mode=="heat" and q[k]<-1e-7) or (mode=="cool" and q[k]>1e-7):
+                    active.pop(k);change=True
+                elif mode=="heat" and hmax is not None and q[k]>hmax+1e-7:
+                    active.pop(k);limited[k]=(hmax,"heat");change=True
+                elif mode=="cool" and cmax is not None and q[k]<-cmax-1e-7:
+                    active.pop(k);limited[k]=(-cmax,"cool");change=True
+            elif k in limited:
+                # A different zone may make the previous rate limit unnecessary.
+                if (limited[k][1]=="heat" and t[k]>lo+1e-7) or (limited[k][1]=="cool" and t[k]<hi-1e-7):
+                    limited.pop(k);change=True
+            elif t[k]<lo-1e-8:active[k]=(lo,"heat");change=True
+            elif t[k]>hi+1e-8:active[k]=(hi,"cool");change=True
+        if not change:
+            hvac=np.zeros(n)
+            for k in controlled:hvac[k]=q[k] if k in active else limited.get(k,(0.,None))[0]
+            residual=A@t-rhs-hvac
+            return t,hvac,float(np.max(np.abs(residual))),float(np.sum(residual))
+    raise RuntimeError("Thermostat active set did not converge.")
+
+
+def _run(model,weather,timestep,warmup_days,holidays,include_nodes,include_edges,initial,store_every,overheating_temp,underheating_temp):
+    overheating_temp=_num(overheating_temp,"overheating threshold");underheating_temp=_num(underheating_temp,"underheating threshold")
+    if underheating_temp>=overheating_temp:raise ValueError("Invalid comfort thresholds.")
+    timestep=_num(timestep,"timestep",1.);interval=_num(weather.get("interval_seconds",3600),"weather interval",1.)
+    if interval%timestep or int(timestep)!=timestep:raise ValueError("Integer timestep must divide the weather interval.")
+    sub=int(interval/timestep)
+    if not isinstance(warmup_days,int) or warmup_days<0 or not isinstance(store_every,int) or store_every<1:raise ValueError("Invalid warmupDays/storeEvery.")
+    records=weather["records"]
+    if not records:raise ValueError("Weather records are empty.")
+    times=[dt.datetime.fromisoformat(str(r["timestamp"])) for r in records]
+    if any(t.tzinfo is not None for t in times):raise ValueError("Weather timestamps must use naive local standard time.")
+    if any((b-a).total_seconds()!=interval for a,b in zip(times,times[1:])):raise ValueError("Weather must have regular consecutive timestamps.")
+    for r in records:
+        _num(r["dry_bulb_c"],"dry bulb",-100.,100.)
+        for key in ("ghi_w_m2","dni_w_m2","dhi_w_m2","wind_m_s"):_num(r.get(key,0.),key,0.)
+    net=_Network(model);cfg=model["config"];theta=_num(cfg.get("theta",1.),"integration theta",.5,1.)
+    previous=np.array([initial.get(n["id"],n["initial_temperature_c"]) if initial else n["initial_temperature_c"] for n in net.unknown],float)
+    if not np.isfinite(previous).all():raise ValueError("Invalid initial temperature.")
+    cd=net.cap/(theta*timestep);diag=sparse.diags(cd)
+    zone_series={z["id"]:{k:[] for k in ("air_c","radiant_c","operative_c","heating_w","cooling_w","internal_gains_w","solar_gains_w","rejected_gains_w","unmet_heating_c","unmet_cooling_c")} for z in net.zones}
+    summary={z["id"]:{"heating_kwh":0.,"cooling_kwh":0.,"peak_heating_w":0.,"peak_cooling_w":0.,"overheating_degree_hours":0.,"underheating_degree_hours":0.,"internal_gains_kwh":0.,"solar_gains_kwh":0.} for z in net.zones}
+    building={"heating_w":[],"cooling_w":[],"internal_gains_w":[],"solar_gains_w":[]}
+    timestamps=[];node_series={n["id"]:[] for n in model["nodes"]} if include_nodes else None
+    edge_series={e["id"]:[] for e in model["edges"]} if include_edges else None
+    maxres=0.;balance_wh=0.;peak_h=peak_c=0.;hset=set(holidays or [])
+    loc=weather.get("location")
+    if loc is not None:
+        for key,limit in (("latitude",90),("longitude",180),("timezone",14)):_num(loc[key],key,-limit,limit)
+    def step(rec,t,store,account):
+        nonlocal previous,maxres,balance_wh,peak_h,peak_c
+        mid=t+dt.timedelta(seconds=timestep/2)
+        bt,g,gain,bands,internal,solar,rejected=net.inputs(rec,mid,loc,hset,previous)
+        L,B=net.matrices(g);A=(L+diag).tocsr();rhs=cd*previous+B@bt+gain
+        temp,hvac,err,balance=_solve(A,rhs,net,bands)
+        next_temp=temp.copy()
+        dynamic=net.cap>0
+        next_temp[dynamic]=(temp[dynamic]-(1-theta)*previous[dynamic])/theta
+        previous=next_temp
+        if not account:return
+        maxres=max(maxres,err);balance_wh+=abs(balance)*timestep/3600
+        heat=np.maximum(hvac[net.air],0.);cool=np.maximum(-hvac[net.air],0.)
+        peak_h=max(peak_h,float(heat.sum()));peak_c=max(peak_c,float(cool.sum()))
+        scale=timestep/3.6e6
+        for i,z in enumerate(net.zones):
+            zid=z["id"];air=float(temp[net.air[i]]);rad=float(sum(temp[j]*w for j,w in net.gain_rad[i]))
+            lo,hi=(bands[i][0],bands[i][1]) if bands[i] else (air,air)
+            vals={"air_c":air,"radiant_c":rad,"operative_c":.5*(air+rad),"heating_w":float(heat[i]),"cooling_w":float(cool[i]),
+                  "internal_gains_w":float(internal[i]),"solar_gains_w":float(solar[i]),"rejected_gains_w":float(rejected[i]),
+                  "unmet_heating_c":max(0.,lo-air),"unmet_cooling_c":max(0.,air-hi)}
+            a=summary[zid];a["heating_kwh"]+=heat[i]*scale;a["cooling_kwh"]+=cool[i]*scale
+            a["peak_heating_w"]=max(a["peak_heating_w"],heat[i]);a["peak_cooling_w"]=max(a["peak_cooling_w"],cool[i])
+            a["overheating_degree_hours"]+=max(0.,air-overheating_temp)*timestep/3600
+            a["underheating_degree_hours"]+=max(0.,underheating_temp-air)*timestep/3600
+            a["internal_gains_kwh"]+=internal[i]*scale;a["solar_gains_kwh"]+=solar[i]*scale
+            if store:
+                for k,v in vals.items():zone_series[zid][k].append(v)
+        if store:
+            timestamps.append(t.isoformat())
+            for k,v in (("heating_w",heat.sum()),("cooling_w",cool.sum()),("internal_gains_w",internal.sum()),("solar_gains_w",solar.sum())):building[k].append(float(v))
+            if node_series is not None or edge_series is not None:
+                tv={**dict(zip(net.unknown_ids,temp)),**dict(zip(net.boundary_ids,bt))}
+                if node_series is not None:
+                    for k,v in tv.items():node_series[k].append(float(v))
+                if edge_series is not None:
+                    for e,h in zip(model["edges"],g):
+                        flow=h*(tv[e["source"]] if e.get("directed") else tv[e["source"]]-tv[e["target"]])
+                        edge_series[e["id"]].append(float(flow))
+    # Repeat the first available 24h (or shorter sequence) to warm storage.
+    warm_count=min(len(records),max(1,int(86400//interval)))
+    for _ in range(warmup_days):
+        for r,t in zip(records[:warm_count],times[:warm_count]):
+            for j in range(sub):step(r,t+dt.timedelta(seconds=j*timestep),False,False)
+    for i,(r,t) in enumerate(zip(records,times)):
+        for j in range(sub):
+            index=i*sub+j;step(r,t+dt.timedelta(seconds=j*timestep),index%store_every==0,True)
+    area=sum(z["floor_area_m2"] for z in net.zones if z.get("count_floor_area",True))
+    h=sum(a["heating_kwh"] for a in summary.values());c=sum(a["cooling_kwh"] for a in summary.values())
+    result={"schema":"TPY_ThermalResults","schema_version":1,"method":model["method"],
+            "model_hash":_hash(model),"timestamps":timestamps,"timestep_seconds":timestep,"store_every":store_every,
+            "zones":zone_series,"zone_summary":summary,"building":{"heating_kwh":h,"cooling_kwh":c,
+            "heating_kwh_m2":h/area if area else None,"cooling_kwh_m2":c/area if area else None,
+            "floor_area_m2":area,"peak_heating_w":peak_h,"peak_cooling_w":peak_c,"series":building},
+            "diagnostics":{"max_nodal_balance_residual_w":maxres,"accumulated_absolute_balance_residual_wh":balance_wh,
+                           "overheating_threshold_c":overheating_temp,"underheating_threshold_c":underheating_temp,
+                           "simulated_steps":len(records)*sub,"warmup_repetitions":warmup_days,
+                           "temperature_basis":"integration evaluation (midpoint for 5R1C, end for ElementRC and 7R2C)",
+                           "edge_flow_basis":"signed source-to-target heat exchange; directed airflow uses enthalpy relative to 0 C"},
+            "final_temperatures_c":dict(zip(net.unknown_ids,previous.tolist()))}
+    if node_series is not None:result["node_temperatures_c"]=node_series
+    if edge_series is not None:result["edge_heat_flow_w"]=edge_series
+    return _jsonable(result)
+
+
+def _topology_records(topology,tolerance):
+    from topologicpy.Topology import Topology
+    from topologicpy.Cell import Cell
+    from topologicpy.Face import Face
+    from topologicpy.Wire import Wire
+    from topologicpy.Vertex import Vertex
+    from topologicpy.EnergyModel import EnergyModel
+    from topologicpy.SpaceClassification import get_key
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    tol=_num(tolerance,"geometry tolerance",1e-10)
+    rooms=[topology] if Topology.IsInstance(topology,"Cell") else Topology.Cells(topology)
+    if not rooms:raise ValueError("Input has no closed cells.")
+    def ring(w):
+        return [Vertex.Coordinates(v,mantissa=12) for v in Wire.Vertices(w)]
+    def facepoints(f):return ring(Face.ExternalBoundary(f))
+    groups=defaultdict(list);zones=[];lowest=float("inf")
+    for room in rooms:
+        faces=Topology.Faces(room)
+        normals=EnergyModel._ExportFaceNormals(faces)
+        points=[facepoints(f) for f in faces]
+        d=EnergyModel._ExportDictionary(room)
+        zid=str(get_key(d,"tpy_id") or d.get("bim2bem_space_id") or "zone:"+_hash(sorted(_polygon_key(p,tol) for p in points)))
+        lowest=min(lowest,min(p[2] for ps in points for p in ps))
+        floor=sum(_polygon(p)[0]*(-n[2]) for p,n in zip(points,normals) if n[2]<-.707)
+        zones.append(dict(id=zid,name=str(get_key(d,"TPY_name") or zid),dictionary=d,
+                          floor_area_m2=floor,volume_m3=abs(Cell.Volume(room,mantissa=12)),
+                          centroid_m=Vertex.Coordinates(Topology.CenterOfMass(room),mantissa=12)))
+        for f,p,n in zip(faces,points,normals):
+            fd=EnergyModel._ExportDictionary(f);children={}
+            for w in Face.InternalBoundaries(f) or []:
+                pp=ring(w);children[_polygon_key(pp,tol)]=(pp,"opening",{})
+            for ap in Topology.ApertureTopologies(f) or []:
+                if not Topology.IsInstance(ap,"Face"):
+                    raise ValueError("Thermal opening must be planar Face geometry.")
+                pp=facepoints(ap);ad=EnergyModel._ExportDictionary(ap)
+                kind=str(ad.get("kind") or get_key(ad,"TPY_type") or "").lower()
+                kind=("opening" if EnergyModel._IsUnfilledOpening(kind) else
+                      "glass_door" if "door" in kind and ad.get("glazing_geometry") else
+                      "door" if "door" in kind else "skylight" if n[2]>.707 else "window")
+                children[_polygon_key(pp,tol)]=(pp,kind,ad)
+            groups[_polygon_key(p,tol)].append((zid,p,n,fd,children))
+    surfaces=[];review=[]
+    for key,owners in groups.items():
+        if len(owners)>2:raise ValueError("Nonmanifold thermal face: more than two rooms.")
+        z,p,n,d,children=owners[0];children=dict(children);normal=np.array(n)
+        source=_source(d);ids=[z]
+        if len(owners)==2:
+            z2,p2,n2,d2,c2=owners[1]
+            if z==z2 or np.dot(n,n2)>-.99:raise ValueError("Overlapping or inconsistent room faces.")
+            ids.append(z2);source["TPY_other_side"]=_source(d2)
+            for k,v in c2.items():
+                if k in children:
+                    a=children[k]
+                    if a[1]!=v[1] and a[1]!="opening" and v[1]!="opening":raise ValueError("Conflicting shared opening types.")
+                    if a[1]!="opening":continue
+                children[k]=v
+            boundary="interior"
+        else:
+            record=d.get("analytical_record",{})
+            if isinstance(record,str):
+                try:record=json.loads(record)
+                except ValueError:record={}
+            if not isinstance(record,dict):record={}
+            evidence=record.get("exposure",d.get("exposure","unknown"))
+            explicit_owners=record.get("owners",d.get("owners"))
+            if isinstance(explicit_owners,str):
+                try:explicit_owners=json.loads(explicit_owners)
+                except ValueError:explicit_owners=None
+            if str(evidence).lower() in ("interior","internal") or isinstance(explicit_owners,list) and len(explicit_owners)>1:
+                raise ValueError("Unmatched explicitly shared analytical surface.")
+            boundary=EnergyModel._ExteriorBoundaryCondition(d,lowest,[v[2] for v in p],n[2],tol,bool(children)).lower()
+            if str(evidence).lower() in ("unknown","","none"):review.append("surface:"+_hash(key))
+        sid="surface:"+_hash(key)
+        origin=np.array(p[0]);u=np.array(p[1])-origin;u/=np.linalg.norm(u);v=np.cross(normal,u)
+        def project(pp):
+            q=np.asarray(pp)-origin
+            if np.max(np.abs(q@normal))>tol*4:raise ValueError("Nonplanar host/opening: "+sid)
+            r=Polygon(np.column_stack([q@u,q@v]))
+            if not r.is_valid or r.area<=tol*tol:raise ValueError("Invalid polygon: "+sid)
+            return r
+        host=project(p);holes=[]
+        for ck,(pp,kind,ad) in children.items():
+            poly=project(pp)
+            if poly.difference(host.buffer(tol)).area>tol*tol:raise ValueError("Opening exceeds host: "+sid)
+            poly=poly.intersection(host);holes.append(poly)
+            surfaces.append(dict(id=sid+":opening:"+_hash(ck),owners=ids,area_m2=poly.area,
+                                 boundary=boundary,kind=kind,normal=n,centroid_m=np.mean(pp,axis=0).tolist(),TPY_source={**_source(ad),"TPY_host_surface_id":sid}))
+        union=unary_union(holes)
+        if sum(x.area for x in holes)-union.area>max(tol*tol,host.area*1e-8):
+            raise ValueError("Overlapping openings: "+sid)
+        area=host.area-union.area
+        kind="floor" if boundary=="interior" and abs(n[2])>.5 else _normal_role(n)
+        if area>tol*tol:surfaces.append(dict(id=sid,owners=ids,area_m2=area,boundary=boundary,kind=kind,normal=n,centroid_m=np.mean(p,axis=0).tolist(),TPY_source=source))
+    # Reject nonconformal overlapping opposite-facing exterior hosts rather
+    # than silently converting shared wall area to outdoor exposure.
+    unmatched=[items[0] for items in groups.values() if len(items)==1]
+    from shapely.strtree import STRtree
+    from shapely.geometry import box
+    bounds=[(np.min(x[1],axis=0),np.max(x[1],axis=0)) for x in unmatched]
+    if bounds:
+        tree=STRtree([box(lo[0]-tol,lo[1]-tol,hi[0]+tol,hi[1]+tol) for lo,hi in bounds])
+        for i,(z,p,n,d,c) in enumerate(unmatched):
+            lo,hi=bounds[i];origin=np.array(p[0]);normal=np.array(n)
+            u=np.array(p[1])-origin;u/=np.linalg.norm(u);v=np.cross(normal,u)
+            def proj(pp):
+                q=np.asarray(pp)-origin
+                return Polygon(np.column_stack([q@u,q@v]))
+            for j in tree.query(box(lo[0]-tol,lo[1]-tol,hi[0]+tol,hi[1]+tol)):
+                if j<=i:continue
+                z2,p2,n2,_,_=unmatched[j]
+                if z==z2 or np.dot(n,n2)>-.99 or np.max(np.abs((np.asarray(p2)-origin)@normal))>tol*4:continue
+                if proj(p).intersection(proj(p2)).area>max(tol*tol,1e-8):
+                    raise ValueError("Nonconformal shared face; reconcile or conform the cells before thermal conversion.")
+    return zones,surfaces,dict(cells=len(zones),interfaces=len(groups),
+        shared_interfaces=sum(len(x)==2 for x in groups.values()),
+        unresolved_exposure_surface_ids=review,exposure_policy="EnergyModel basal-floor fallback")
+
+
+def _openstudio_records(model):
+    from topologicpy.ThermalResources import optional,construction_record,ground_temperatures,space_program,schedule_record
+    def metadata(obj):
+        p=obj.additionalProperties();d={}
+        for k in p.featureNames():
+            for method in ("getFeatureAsString","getFeatureAsDouble","getFeatureAsInteger","getFeatureAsBoolean"):
+                v=optional(getattr(p,method)(k))
+                if v is not None:d[k]=v;break
+        return d
+    def points(obj,space):
+        return [[q.x(),q.y(),q.z()] for q in (space.transformation()*p for p in obj.vertices())]
+    zones=[];surfaces=[];schedules={};ids={};zone_handles=set()
+    spaces=list(model.getSpaces())
+    for sp in spaces:
+        tz=optional(sp.thermalZone());d=metadata(sp)
+        if tz is None:raise ValueError("Unzoned OpenStudio space: "+sp.nameString())
+        if str(tz.handle()) in zone_handles:raise ValueError("ByEnergyModel requires one space per thermal zone.")
+        zone_handles.add(str(tz.handle()))
+        if tz.multiplier()!=1 or sp.multiplier()!=1:raise ValueError("Space/zone multiplier unsupported.")
+        zid=str(d.get("tpy_id") or d.get("bim2bem_space_id") or sp.handle());ids[str(sp.handle())]=zid
+        prog=space_program(sp,schedules);d.setdefault("TPY_name",sp.nameString())
+        d.setdefault("TPY_type",prog["source_type"])
+        rec=dict(id=zid,name=sp.nameString(),floor_area_m2=sp.floorArea(),volume_m3=sp.volume(),
+                 dictionary=d,program=prog,program_name=prog["source_type"],count_floor_area=sp.partofTotalFloorArea())
+        thermostat=optional(tz.thermostatSetpointDualSetpoint())
+        if thermostat is None:rec["conditioning"]="unconditioned"
+        else:
+            heat=optional(thermostat.heatingSetpointTemperatureSchedule());cool=optional(thermostat.coolingSetpointTemperatureSchedule())
+            if heat is None or cool is None:raise ValueError("A dual-setpoint thermostat must have both schedules.")
+            rec["heating_schedule"]=schedule_record(heat,schedules,"temperature")
+            rec["cooling_schedule"]=schedule_record(cool,schedules,"temperature")
+            rec["conditioning"]={"mode":"conditioned","heating":schedules[rec["heating_schedule"]]["default"][1][0],
+                                 "cooling":schedules[rec["cooling_schedule"]]["default"][1][0]}
+        zones.append(rec)
+    visited=set();subvisited=set()
+    subkind={"fixedwindow":"window","operablewindow":"operable_window","door":"door",
+             "glassdoor":"glass_door","overheaddoor":"overhead_door","skylight":"skylight"}
+    def resource(obj):
+        c=optional(obj.construction())
+        if c is None:raise ValueError("Missing actual construction: "+obj.nameString())
+        return construction_record(c)
+    for sp in spaces:
+        zid=ids[str(sp.handle())]
+        for s in sp.surfaces():
+            sh=str(s.handle())
+            if sh in visited:continue
+            visited.add(sh);boundary=s.outsideBoundaryCondition().lower();adj=None
+            owners=[zid];src=metadata(s);other=None
+            if boundary=="surface":
+                other=optional(s.adjacentSurface())
+                if other is None:raise ValueError("Unmatched OpenStudio surface.")
+                asp=optional(other.space())
+                if asp is None:raise ValueError("Adjacent surface has no space.")
+                owners.append(ids[str(asp.handle())]);visited.add(str(other.handle()));boundary="interior"
+                if abs(s.grossArea()-other.grossArea())>1e-5:raise ValueError("Mismatched shared surface area.")
+                src["TPY_other_side"]=_source(metadata(other))
+            if boundary not in ("interior","outdoors","ground","adiabatic"):raise ValueError("Unsupported OpenStudio boundary: "+boundary)
+            p=points(s,sp);_,n=_polygon(p)
+            kind={"wall":"wall","floor":"floor","roofceiling":"roof"}.get(s.surfaceType().lower())
+            if kind is None:raise ValueError("Unsupported surface type.")
+            if boundary=="interior" and kind=="roof":kind="floor"
+            c=resource(s)
+            # Construction orientation follows first owner, reversed construction
+            # on the paired surface is checked for total resistance/capacity.
+            if other is not None:
+                c2=resource(other)
+                if c["kind"]!=c2["kind"] or any(not math.isclose(c.get(k,0.),c2.get(k,0.),rel_tol=1e-5,abs_tol=1e-5)
+                    for k in ("resistance_m2k_w","capacity_j_m2k","u_w_m2k")):
+                    raise ValueError("Contradictory constructions across shared surface.")
+                if abs(s.netArea()-other.netArea())>1e-5:raise ValueError("Mismatched shared net surface area.")
+            sid="surface:"+sh
+            if s.netArea()>1e-9:surfaces.append(dict(id=sid,owners=owners,area_m2=s.netArea(),boundary=boundary,
+                kind=kind,normal=n,construction=c,TPY_source={**src,"TPY_osm_handle":sh,"TPY_osm_name":s.nameString()}))
+            for sub in s.subSurfaces():
+                h=str(sub.handle())
+                if h in subvisited:continue
+                subvisited.add(h)
+                if other is not None:
+                    peer=optional(sub.adjacentSubSurface())
+                    if peer is None or abs(sub.grossArea()-peer.grossArea())>1e-5:raise ValueError("Unmatched shared OpenStudio opening.")
+                    subvisited.add(str(peer.handle()))
+                k=subkind.get(sub.subSurfaceType().lower())
+                if k is None:raise ValueError("Unsupported OpenStudio opening type: "+sub.subSurfaceType())
+                surfaces.append(dict(id="surface:"+h,owners=owners,area_m2=sub.grossArea(),boundary=boundary,
+                    kind=k,normal=n,construction=resource(sub),TPY_source={**metadata(sub),"TPY_osm_handle":h,"TPY_host_surface_id":sid}))
+    return zones,surfaces,schedules,ground_temperatures(model),model.getBuilding().northAxis()
