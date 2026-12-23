@@ -113,6 +113,12 @@ class Core:
     Cluster = _NamespaceProxy("Cluster")
     Grid = _NamespaceProxy("Grid")
 
+    # Optional kernel capabilities. Test with Core.HasAttribute before use.
+    IFCUtility = _NamespaceProxy("IFCUtility")
+    Lineage = _NamespaceProxy("Lineage")
+    NativeShape = _NamespaceProxy("NativeShape")
+    STEP = _NamespaceProxy("STEP")
+
     # Attribute/data namespaces.
     Dictionary = _NamespaceProxy("Dictionary")
     Aperture = _NamespaceProxy("Aperture")
@@ -212,6 +218,27 @@ class Core:
         if hasattr(backend, "RawModule"):
             return backend.RawModule()
         return backend
+
+    @staticmethod
+    def BackendName() -> str:
+        """
+        Returns a short lower-case name for the active backend: ``"pythonocc"``
+        for PythonOCC, otherwise the backend's own ``Name()``, ``BackendName()``
+        or class name.
+        """
+        backend = Core.Backend()
+        if type(backend).__module__.startswith("topologicpy.pythonocc_backend"):
+            return "pythonocc"
+        for attribute in ("Name", "BackendName"):
+            fn = getattr(backend, attribute, None)
+            if callable(fn):
+                try:
+                    name = fn()
+                except Exception:
+                    continue
+                if isinstance(name, str) and name:
+                    return name.lower()
+        return type(backend).__name__.lower()
 
     @staticmethod
     def Namespaces() -> List[str]:

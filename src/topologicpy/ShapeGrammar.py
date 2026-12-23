@@ -1297,8 +1297,8 @@ class ShapeGrammar:
             if not lineage:
                 return nullcontext()
             try:
-                from topologicpy.pythonocc_backend._csg_lineage import capture as lineage_capture
-                return lineage_capture(application, role_nodes, stage=current, sink=sink)
+                from topologicpy.Core import Core
+                return Core.Lineage.Capture(application, role_nodes, stage=current, sink=sink)
             except Exception:
                 return nullcontext()
 
@@ -1418,8 +1418,8 @@ class ShapeGrammar:
                 }
             else:
                 try:
-                    from topologicpy.pythonocc_backend._csg_lineage import materialise_record
-                    public = materialise_record(record)
+                    from topologicpy.Core import Core
+                    public = Core.Lineage.MaterialiseRecord(record)
                 except Exception:
                     public = {
                         key: value for key, value in record.items()

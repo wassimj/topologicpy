@@ -23,6 +23,20 @@ class Cluster(Topology):
             return 0
         return result
 
+    def DirectTopologies(self):
+        """Return the direct constituents, also for a Cluster loaded as a bare shape."""
+        direct = list(self.Topologies())
+        if not direct and self.shape is not None:
+            from OCC.Core.TopoDS import TopoDS_Iterator
+            iterator = TopoDS_Iterator(self.shape)
+            while iterator.More():
+                member = Topology.ByOcctShape(iterator.Value())
+                if member is None:
+                    raise RuntimeError("Cluster.Topologies: could not wrap a direct constituent.")
+                direct.append(member)
+                iterator.Next()
+        return direct
+
     def Vertices(self, hostTopology=None, vertices=None):
         result = []
         for topology in self.topologies:

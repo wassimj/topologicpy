@@ -10,7 +10,11 @@ from .dictionary import Dictionary
 from .edge import Edge, EdgeUtility
 from .face import Face, FaceUtility
 from .grid import Grid
+from .ifc import IFCUtility
+from .lineage import Lineage
+from .native_shape import NativeShape
 from .shell import Shell, ShellUtility
+from .step import STEP
 from .topology import Topology, TopologyUtility
 from .vertex import Vertex, VertexUtility
 from .wire import Wire, WireUtility
@@ -24,7 +28,7 @@ def namespaces():
     return [
         "Aperture", "Cell", "CellUtility", "CellComplex", "Cluster", "Context", "Dictionary",
         "DoubleAttribute", "Edge", "EdgeUtility", "Face", "FaceUtility",
-        "Grid", "IntAttribute", "ListAttribute", "Shell",
+        "Grid", "IFCUtility", "IntAttribute", "Lineage", "ListAttribute", "NativeShape", "STEP", "Shell",
         "ShellUtility", "StringAttribute", "Topology", "TopologyUtility",
         "Vertex", "VertexUtility", "Wire", "WireUtility",
     ]
@@ -44,8 +48,12 @@ _NAMESPACE_MAP = {
     "Face": Face,
     "FaceUtility": FaceUtility,
     "Grid": Grid,
+    "IFCUtility": IFCUtility,
     "IntAttribute": IntAttribute,
+    "Lineage": Lineage,
     "ListAttribute": ListAttribute,
+    "NativeShape": NativeShape,
+    "STEP": STEP,
     "Shell": Shell,
     "ShellUtility": ShellUtility,
     "StringAttribute": StringAttribute,
@@ -72,8 +80,12 @@ class PythonOCCBackend:
     Face = Face
     FaceUtility = FaceUtility
     Grid = Grid
+    IFCUtility = IFCUtility
     IntAttribute = IntAttribute
+    Lineage = Lineage
     ListAttribute = ListAttribute
+    NativeShape = NativeShape
+    STEP = STEP
     Shell = Shell
     ShellUtility = ShellUtility
     StringAttribute = StringAttribute

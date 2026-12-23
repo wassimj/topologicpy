@@ -592,71 +592,6 @@ def _candidate_brep_hash(topology):
     return value
 
 
-def _restore_legacy_singleton_complexes(shape, record):
-    """Restore unambiguous legacy Cell/CellComplex aliases in a Cluster.
-
-    Called only for a checksum-verified native PythonOCC archive. Keep the
-    exact existing solid occurrences; add only the missing containers.
-    The returned indices identify the old paths that need one extra level.
-    """
-    from OCC.Core.BRep import BRep_Builder
-    from OCC.Core.TopoDS import TopoDS_Iterator, TopoDS_Compound, TopoDS_CompSolid
-    from OCC.Core.TopAbs import TopAbs_COMPOUND, TopAbs_SOLID
-    from topologicpy.pythonocc_backend.occ_utils import is_valid_occ_solid
-
-    if shape.ShapeType() != TopAbs_COMPOUND:
-        return shape, frozenset()
-    # The legacy exporter wrote both dictionary records against one native
-    # solid. Require matching paths, checksums and metadata before migration.
-    aliases = {}
-    for entry in record.get('subtopologies', []):
-        if not isinstance(entry, dict):
-            continue
-        locator = entry.get('locator') or {}
-        if not isinstance(locator, dict):
-            continue
-        path = locator.get('nativePath')
-        kind = locator.get('type')
-        if (kind in ('cell', 'cellcomplex') and isinstance(path, list)
-                and len(path) == 1 and type(path[0]) is int and path[0] >= 0):
-            aliases.setdefault(path[0], {}).setdefault(kind, []).append(entry)
-    iterator = TopoDS_Iterator(shape, False, False)
-    children = []
-    while iterator.More():
-        children.append(iterator.Value())
-        iterator.Next()
-    indices = set()
-    for index, pair in aliases.items():
-        if index >= len(children) or children[index].ShapeType() != TopAbs_SOLID:
-            continue
-        cells, complexes = pair.get('cell', []), pair.get('cellcomplex', [])
-        if len(cells) != 1 or len(complexes) != 1:
-            continue
-        cell, complex_ = cells[0], complexes[0]
-        checksum = cell['locator'].get('brepSha256')
-        if (not isinstance(checksum, str) or len(checksum) != 64
-                or checksum != complex_['locator'].get('brepSha256')
-                or cell.get('dictionary') != complex_.get('dictionary')
-                or not is_valid_occ_solid(children[index])):
-            continue
-        indices.add(index)
-    if not indices:
-        return shape, frozenset()
-    builder = BRep_Builder()
-    rebuilt = TopoDS_Compound()
-    builder.MakeCompound(rebuilt)
-    for index, child in enumerate(children):
-        if index in indices:
-            container = TopoDS_CompSolid()
-            builder.MakeCompSolid(container)
-            builder.Add(container, child)
-            child = container
-        builder.Add(rebuilt, child)
-    rebuilt.Location(shape.Location())
-    rebuilt.Orientation(shape.Orientation())
-    return rebuilt, frozenset(indices)
-
-
 def _legacy_native_path(path, kind, indices):
     # A CellComplex locator still points to the original top-level slot.
     # Cell, face, shell, edge and vertex locators descend through the new
@@ -1028,7 +963,7 @@ class _ArchiveBuilder:
         record = {
             "id": object_id,
             "type": type_name,
-            "signature": {"type":type_name,"nativeBrepSha256":brep_hash} if type_name=='Cluster' and type(Core.Backend()).__module__.startswith('topologicpy.pythonocc_backend') else _signature(topology),
+            "signature": {"type":type_name,"nativeBrepSha256":brep_hash} if type_name=='Cluster' and Core.HasAttribute('NativeShape','ClusterByHierarchy') else _signature(topology),
             "geometry": {
                 "path": geometry_path,
                 "sha256": brep_hash,
@@ -1142,14 +1077,13 @@ class TPYCodec:
 
     @staticmethod
     def _IdentityBucket(topology):
-        # OCCT hashes ignore orientation, just like IsSame. A hash is only a
+        # The kernel's hash ignores orientation, just like IsSame. A hash is only a
         # bucket: every collision is still resolved by exact native identity.
-        from topologicpy.Topology import Topology
+        from topologicpy.Core import Core
         try:
-            native = Topology.OCCTShape(topology, silent=True)
-            if native is None or type(native).__module__.split('.')[0] not in ('OCC', 'OCP'):
+            if not Core.HasAttribute("NativeShape", "IdentityHash"):
                 return None
-            return hash(native)
+            return Core.NativeShape.IdentityHash(topology)
         except Exception:
             return None
 
@@ -1398,15 +1332,11 @@ class TPYCodec:
 
     @staticmethod
     def _NativeChildren(shape):
-        try:
-            from OCC.Core.TopoDS import TopoDS_Iterator
-        except ImportError:
-            from OCP.TopoDS import TopoDS_Iterator
-        iterator = TopoDS_Iterator(shape)
-        children = []
-        while iterator.More():
-            children.append(iterator.Value());iterator.Next()
-        return children
+        from topologicpy.Core import Core
+        if not Core.HasAttribute("NativeShape", "Children"):
+            # Callers treat this like a missing kernel and use portable locators.
+            raise ImportError("The active kernel does not expose its native shape hierarchy.")
+        return Core.NativeShape.Children(shape)
 
     @staticmethod
     def _NativePaths(topology):
@@ -2161,30 +2091,20 @@ class TPYCodec:
                     # A TPY archive already records the exact hierarchy: retain
                     # its compound containers and child faces without sewing.
                     legacy_singletons = frozenset()
-                    if record.get('type')=='Cluster' and type(Core.Backend()).__module__.startswith('topologicpy.pythonocc_backend'):
-                        from OCC.Core.TopAbs import TopAbs_COMPOUND
-                        def compound_wrapper(shape):
-                            if shape.ShapeType()!=TopAbs_COMPOUND:
-                                return Topology.ByOCCTShape(shape,silent=True)
-                            children=[compound_wrapper(child) for child in TPYCodec._NativeChildren(shape)]
-                            wrapper=Core.Cluster.ByTopologies(children,False)
-                            wrapper.shape=shape
-                            return wrapper
-                        from topologicpy.pythonocc_backend.topology import _shape_from_brep_text
-                        shape = _shape_from_brep_text(brep_text)
+                    if record.get('type')=='Cluster' and Core.HasAttribute('NativeShape','ClusterByHierarchy'):
+                        shape = Core.NativeShape.ByBREPString(brep_text)
                         if (isinstance(expected_hash, str)
                                 and manifest.get('producer', {}).get('backend') == 'PythonOCCBackend'):
-                            shape, legacy_singletons = _restore_legacy_singleton_complexes(shape, record)
-                        topology = compound_wrapper(shape)
+                            shape, legacy_singletons = Core.NativeShape.RestoreLegacySingletonComplexes(shape, record)
+                        topology = Core.NativeShape.ClusterByHierarchy(shape)
                         if isinstance(expected_hash,str):locator_cache[('verified_native_hierarchy',id(topology))]=topology
-                    elif (type(Core.Backend()).__module__.startswith('topologicpy.pythonocc_backend')
+                    elif (Core.HasAttribute('NativeShape', 'ByBREPString')
                           and manifest.get('producer', {}).get('backend') == 'PythonOCCBackend'):
                         # Native paths were recorded against the original OCCT
                         # hierarchy. Load the checksummed BREP without general
                         # importer promotion/sewing, and verify the wrapper
                         # retains that exact native root before trusting paths.
-                        from topologicpy.pythonocc_backend.topology import _shape_from_brep_text
-                        shape = _shape_from_brep_text(brep_text)
+                        shape = Core.NativeShape.ByBREPString(brep_text)
                         topology = Topology.ByOCCTShape(shape, silent=True)
                         wrapped_shape = (Topology.OCCTShape(topology, silent=True)
                                          if topology is not None else None)

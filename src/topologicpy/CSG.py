@@ -790,8 +790,8 @@ class CSG:
                 if type_l is not None and str(record.get("resultType", "")).lower() != type_l:
                     continue
                 try:
-                    from topologicpy.pythonocc_backend._csg_lineage import materialise_record
-                    output.append(materialise_record(record))
+                    from topologicpy.Core import Core
+                    output.append(Core.Lineage.MaterialiseRecord(record))
                 except Exception:
                     public_record = {
                         key: value
@@ -1207,8 +1207,8 @@ class CSG:
         if not enabled:
             return nullcontext()
         try:
-            from topologicpy.pythonocc_backend._csg_lineage import capture
-            return capture(operation_node, role_nodes, stage=stage, sink=sink)
+            from topologicpy.Core import Core
+            return Core.Lineage.Capture(operation_node, role_nodes, stage=stage, sink=sink)
         except Exception:
             return nullcontext()
 

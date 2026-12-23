@@ -33,9 +33,9 @@ def perform(source,operation,flag=True):
                                   'sourceRole':'source','operation':operation,'relation':'modified'})
     return target
 
-lineage=types.ModuleType('topologicpy.pythonocc_backend._csg_lineage')
-lineage.capture=capture; lineage.materialise_record=lambda r:dict(r)
-sys.modules[lineage.__name__]=lineage
+class Lineage:
+    Capture=staticmethod(capture)
+    MaterialiseRecord=staticmethod(lambda r:dict(r))
 class Utility:
     @staticmethod
     def Translate(t,x,y,z,flag): return perform(t,'Transform',flag)
@@ -45,6 +45,9 @@ class Utility:
     def Scale(t,origin,x,y,z,flag): return perform(t,'GTransform',flag)
 class FakeCore:
     TopologyUtility=Utility
+    Lineage=Lineage
+    @staticmethod
+    def HasAttribute(namespace,name): return hasattr(getattr(FakeCore,namespace,None),name)
     @staticmethod
     def InstanceCall(t,name): return getattr(t,name)()
 
