@@ -1048,7 +1048,7 @@ class ThermalModel:
     def Run(model,weatherFilePath=None,weather=None,timestep=3600,warmupDays=7,
             holidays=None, includeNodeResults=False, includeEdgeResults=False,
             initialTemperatures=None, storeEvery=1, overheatingTemp=26., underheatingTemp=18.,
-            includeDiagnostics=False):
+            includeDiagnostics=False, solver="auto"):
         """Run the thermal graph using weather records or an EPW file.
 
         One regular weather interval is held constant over subdivisions;
@@ -1058,12 +1058,15 @@ class ThermalModel:
         electricity. Finite zone power limits can leave unmet temperature bounds.
         includeDiagnostics adds hourly component flows and an integrated building
         energy balance without changing the numerical solution.
+        solver="auto" selects the exact cached independent or coupled network reduction when
+        eligible; solver="reference" retains the original sparse active-set path.
+        Detailed node, edge and component outputs use the reference path.
         """
         ThermalModel.Validate(model)
         if weather is None:
             if weatherFilePath is None:raise ValueError("Supply weatherFilePath or weather.")
             weather=ThermalModel.ReadEPW(weatherFilePath)
-        return _run(model,weather,timestep,warmupDays,holidays,includeNodeResults,includeEdgeResults,initialTemperatures,storeEvery,overheatingTemp,underheatingTemp,includeDiagnostics)
+        return _run(model,weather,timestep,warmupDays,holidays,includeNodeResults,includeEdgeResults,initialTemperatures,storeEvery,overheatingTemp,underheatingTemp,includeDiagnostics,solver)
 
     @staticmethod
     def ReadEPW(path,calendarYear=None):
@@ -1177,6 +1180,17 @@ def _sun(timestamp,location,north):
     return np.array([east*math.cos(a)-northc*math.sin(a),east*math.sin(a)+northc*math.cos(a),up])
 
 
+def _haydavies_sources(dni,dhi,up,day):
+    """Return circumsolar normal and residual isotropic horizontal irradiance.
+    Spencer extraterrestrial radiation, 1366.1 W/m2. Below the horizon
+    retain diffuse only. Use a one-degree denominator floor near sunset.
+    """
+    b=(2*np.pi/365.)*(np.asarray(day)-1.)
+    extra=1366.1*(1.00011+.034221*np.cos(b)+.00128*np.sin(b)+.000719*np.cos(2*b)+.000077*np.sin(2*b))
+    fraction=np.where(np.asarray(up)>0,np.clip(dni/extra,0.,1.),0.)
+    return dhi*fraction/np.maximum(up,.01745),dhi*(1.-fraction)
+
+
 class _Network:
     def __init__(self,model):
         self.model=model
@@ -1194,10 +1208,14 @@ class _Network:
         self.normals=np.asarray([s["normal"] for s in self.solar_surfaces]).reshape(-1,3)
         self.shade=np.asarray([s.get("shade_factor",1.) for s in self.solar_surfaces])
         self.boundary_object=[]
+        self.boundary_solar_factor=[]
         for n in self.boundary:
             spec=n["boundary"];s=None
             if spec["kind"]=="sol_air":s=self.solar_surfaces[self.solar_index[spec["surface_id"]]]
             self.boundary_object.append((spec,s))
+            self.boundary_solar_factor.append(
+                (float(s["construction"].get("solar_absorptance",.6)),_films(s["construction"],s["kind"],s["boundary"])[2])
+                if s is not None else (0.,0.))
         # Precompute fixed sparse assembly positions; only conductances vary.
         self.lr=[];self.lc=[];self.le=[];self.lsign=[]
         self.br=[];self.bc=[];self.be=[]
@@ -1220,6 +1238,8 @@ class _Network:
         for i,s in enumerate(self.solar_surfaces):
             if s["construction"]["kind"]=="glazing":
                 self.solar_gain.append((i,self.zidx[s["owners"][0]],s["area_m2"]*s["construction"]["shgc"]))
+        self.sky_model=model["config"].get("TPY_sky_model","isotropic")
+        if self.sky_model not in ("isotropic","haydavies"):raise ValueError("Unknown TPY_sky_model")
         self.angular=model["config"].get("glazing_model","legacy")=="angular"
         if self.angular and self.solar_gain:
             from topologicpy.ThermalGlazing import normal_properties,diffuse_properties
@@ -1242,7 +1262,7 @@ class _Network:
         B=sparse.coo_matrix((g[self.be],(self.br,self.bc)),shape=(n,nb)).tocsr()
         return L,B
 
-    def inputs(self,rec,mid,location,holidays,previous,diagnostics=False):
+    def solar_inputs(self,rec,mid,location):
         model=self.model;cfg=model["config"];sd=model["schedules"]
         outside=float(rec["dry_bulb_c"]);wind=float(rec.get("wind_m_s",0.))
         ghi=float(rec.get("ghi_w_m2",0.));dni=float(rec.get("dni_w_m2",0.));dhi=float(rec.get("dhi_w_m2",0.))
@@ -1250,6 +1270,10 @@ class _Network:
         if location is None and dni>0:raise ValueError("Solar direct irradiance requires weather latitude/longitude/timezone.")
         if len(self.normals):
             cos=np.maximum(0.,self.normals@sun) if sun[2]>0 else np.zeros(len(self.normals))
+            if self.sky_model=="haydavies":
+                if location is None:raise ValueError("Hay-Davies requires weather location")
+                circum,dhi=_haydavies_sources(dni,dhi,sun[2],mid.timetuple().tm_yday)
+                dni+=circum
             tilt=self.normals[:,2]
             radiation=(dni*cos+dhi*(1+tilt)/2+ghi*cfg["albedo"]*(1-tilt)/2)*self.shade
         else:radiation=np.zeros(0)
@@ -1270,26 +1294,44 @@ class _Network:
             inward=perzone(optical[:,2]*self.window_f)
             absconv=perzone(optical[:,2]*self.window_f*self.window_conv)
             incident=perzone(beam+sky+ground);reflected=perzone(optical[:,1]);outward=perzone(optical[:,2]*(1-self.window_f))
-            beam_trans=perzone(beam*tt);diffuse_trans=shortwave-beam_trans
+            beam_trans=perzone(float(rec.get("dni_w_m2",0.))*cos[ix]*self.shade[ix]*self.window_area*tt);diffuse_trans=shortwave-beam_trans
             solar=shortwave+inward
         else:
             for i,z,f in self.solar_gain:solar[z]+=radiation[i]*f
             shortwave=solar.copy()
+        return radiation,solar,shortwave,inward,absconv,incident,reflected,outward,beam_trans,diffuse_trans
+
+    def inputs(self,rec,mid,location,holidays,previous,diagnostics=False):
+        model=self.model;cfg=model["config"];sd=model["schedules"]
+        outside=float(rec["dry_bulb_c"]);wind=float(rec.get("wind_m_s",0.))
+        radiation,solar,shortwave,inward,absconv,incident,reflected,outward,beam_trans,diffuse_trans=self.solar_inputs(rec,mid,location)
         boundary=[]
-        for spec,s in self.boundary_object:
+        ground_temperature=None
+        for i,(spec,s) in enumerate(self.boundary_object):
             k=spec["kind"]
             if k=="outdoor":v=outside
-            elif k=="ground":v=_monthly_ground(cfg["ground_temperature_c"],mid,cfg.get("ground_interpolation","monthly"))
+            elif k=="ground":
+                if ground_temperature is None:
+                    ground_temperature=_monthly_ground(cfg["ground_temperature_c"],mid,cfg.get("ground_interpolation","monthly"))
+                v=ground_temperature
             elif k=="constant":v=spec["temperature_c"]
             else:
-                _,_,re=_films(s["construction"],s["kind"],s["boundary"])
-                v=outside+float(s["construction"].get("solar_absorptance",.6))*radiation[self.solar_index[s["id"]]]*re
+                # Preserve original product order to avoid changing numerical results.
+                absorptance,re=self.boundary_solar_factor[i]
+                v=outside+absorptance*radiation[self.solar_index[s["id"]]]*re
             boundary.append(v)
         gains=np.zeros(len(self.unknown));flows=np.zeros(len(self.zones));internal=np.zeros(len(self.zones));rejected=np.zeros(len(self.zones))
         bands=[];detail=[]
+        # Per-timestep cache only: shared schedules have identical date/time,
+        # holidays and fallback values for every zone. No persistence or state.
+        schedule_cache={}
+        def get(key,default=1.):
+            tag=(key,default)
+            if tag not in schedule_cache:
+                schedule_cache[tag]=_schedule(sd,key,mid,holidays,default)
+            return schedule_cache[tag]
         for i,z in enumerate(self.zones):
             p=z["program"];a=z["floor_area_m2"];vol=z["volume_m3"]
-            def get(key,default=1.):return _schedule(sd,key,mid,holidays,default)
             people=p.get("people",{});n=people.get("density",0.)*a*get(people.get("occupancy"))
             activity=people.get("activity_w",120.) if people else 0.
             pwr=n*get(people.get("activity"),activity)
@@ -1308,8 +1350,9 @@ class _Network:
             if route["scheme"]=="5R1C":
                 # Reference 50/50 internal gain split; ISO glazing leakage term
                 # is explicitly reported as rejected rather than lost silently.
-                q=.5*total+solar[i]-absconv[i]
-                gains[self.air[i]]+=.5*total+absconv[i]
+                physical=cfg.get("TPY_gain_split")=="physical"
+                q=(rad if physical else .5*total)+solar[i]-absconv[i]
+                gains[self.air[i]]+=(conv if physical else .5*total)+absconv[i]
                 gains[self.ui[z["mass_node"]]]+=route["mass_fraction"]*q
                 gains[self.ui[z["surface_node"]]]+=route["surface_fraction"]*q
                 rejected[i]=route["rejected_fraction"]*q
@@ -1398,7 +1441,512 @@ def _solve(A,rhs,network,bands):
     raise RuntimeError("Thermostat active set did not converge.")
 
 
-def _run(model,weather,timestep,warmup_days,holidays,include_nodes,include_edges,initial,store_every,overheating_temp,underheating_temp,include_diagnostics=False):
+class _IndependentSolver:
+    """Exact Schur elimination of non-air states for independent components.
+
+    For A = [[a, F], [E, D]], solve D*y = rhs_nonair once per step
+    and cache w = -D^-1 E (one column per connected component).
+    The air equation is scalar per component; solve thermostat bounds and power
+    limits simultaneously with the storage/surface states. Only boundary-to-air
+    conductances may vary. Never remove physical edges or alter integration.
+    """
+    @classmethod
+    def prepare(cls, net, cd):
+        if any(e.get("directed") for e in net.edges):
+            return None,"directed airflow requires general sparse solve"
+        air=net.air
+        if len(set(air))!=len(air):
+            return None,"air nodes are not unique"
+        airpos={int(u):i for i,u in enumerate(air)}
+        dynamic=[]
+        for edge,zone in net.dynamic:
+            e=net.edges[edge];a,b=e["source"],e["target"]
+            if b in net.bi:a,b=b,a
+            if a not in net.bi or b not in net.ui or net.ui[b] not in airpos:
+                return None,"dynamic conductance is not boundary-to-air"
+            dynamic.append((edge,airpos[net.ui[b]],net.bi[a],zone))
+        g0=net.g0.copy()
+        if dynamic:g0[[d[0] for d in dynamic]]=0.
+        L,B=net.matrices(g0)
+        A=(L+sparse.diags(cd)).tocsr()
+        A.eliminate_zeros()
+        count,labels=sparse.csgraph.connected_components(A,directed=False)
+        coupled=bool(np.any(np.bincount(labels[air],minlength=count)>1))
+        if coupled and (len(air)>256 or len(air)*len(cd)>2000000):
+            return None,"coupled reduction exceeds dense workspace limit"
+        nonair=np.setdiff1d(np.arange(len(cd)),air)
+        air_map=np.full(count,len(air),int);air_map[labels[air]]=np.arange(len(air))
+        try:
+            factor=splu(A[nonair][:,nonair].tocsc()) if len(nonair) else None
+        except RuntimeError:
+            return None,"static non-air block is singular"
+        E=A[nonair][:,air];F=A[air][:,nonair]
+        # Every non-air row belongs to at most one air component.
+        w=factor.solve(-np.asarray(E.sum(axis=1)).ravel()) if factor else np.empty(0)
+        schur=A.diagonal()[air]+F@w
+        if not np.isfinite(w).all() or not np.isfinite(schur).all():
+            return None,"nonfinite matrix reduction"
+        obj=cls()
+        obj.A=A;obj.B=B;obj.cd=cd;obj.air=air;obj.nonair=nonair
+        obj.factor=factor;obj.F=F;obj.w=w;obj.air_map=air_map[labels[nonair]]
+        obj.schur=schur;obj.g0=g0;obj.nz=len(air)
+        obj.de,obj.da,obj.db,obj.dz=(np.asarray(x,int) for x in zip(*dynamic)) if dynamic else (np.empty(0,int),)*4
+        obj.component_count=count
+        obj.coupled=coupled
+        if coupled:
+            # Preserve every interzone link, including shared storage states.
+            obj.response=factor.solve(-E.toarray()) if factor else np.empty((0,len(air)))
+            obj.reduced=A[air][:,air].toarray()+F@obj.response
+            if not np.isfinite(obj.reduced).all():return None,"ill-conditioned coupled reduction"
+        return obj,"one or zero air nodes per finite-node component"
+
+    def solve(self,net,previous,bt,gain,flow,bands):
+        nz=self.nz
+        dyn=flow[self.dz]
+        delta=np.bincount(self.da,weights=dyn,minlength=nz)
+        rhs=self.cd*previous+self.B@bt+gain
+        rhs[self.air]+=np.bincount(self.da,weights=dyn*bt[self.db],minlength=nz)
+        S=self.schur+delta
+        # Fall back on the original equations for numerical pathologies rather
+        # than clipping conductances or silently correcting a singular matrix.
+        def reference():
+            g=self.g0.copy();g[self.de]=dyn
+            L,B=net.matrices(g)
+            legacy_bands=[None if not np.isfinite(lo) else
+                (lo,hi,None if np.isinf(h) else h,None if np.isinf(c) else c)
+                for lo,hi,h,c in bands.T]
+            return (*_solve((L+sparse.diags(self.cd)).tocsr(),self.cd*previous+B@bt+gain,net,legacy_bands),True)
+        if np.any(S<=0.) or not np.isfinite(S).all():return reference()
+        y=self.factor.solve(rhs[self.nonair]) if self.factor else np.empty(0)
+        if self.coupled:
+            K=self.reduced.copy()
+            K.flat[::nz+1]+=delta
+            b=rhs[self.air]-self.F@y
+            lo,hi,hmax,cmax=bands
+            # Active constraints are solved simultaneously. Recompute all
+            # multipliers and release any constraint with the wrong sign.
+            mode=np.zeros(nz,dtype=np.int8)
+            for _ in range(4*nz+12):
+                fixed=np.abs(mode)==1
+                free=~fixed
+                ta=np.where(mode==1,lo,np.where(mode==-1,hi,0.))
+                q=np.where(mode==2,hmax,np.where(mode==-2,-cmax,0.))
+                try:
+                    if not fixed.any():ta=np.linalg.solve(K,b+q)
+                    elif free.any():
+                        ta[free]=np.linalg.solve(K[np.ix_(free,free)],(b+q-K@ta)[free])
+                except np.linalg.LinAlgError:return reference()
+                q[fixed]=(K@ta-b)[fixed]
+                new=mode.copy()
+                new[(mode==0)&(ta<lo-1e-8)]=1
+                new[(mode==0)&(ta>hi+1e-8)]=-1
+                new[(mode==1)&(q>hmax+1e-7)]=2
+                new[(mode==-1)&(q<-cmax-1e-7)]=-2
+                new[((mode==1)&(q< -1e-7))|((mode==-1)&(q>1e-7))|
+                    ((mode==2)&(ta>lo+1e-7))|((mode==-2)&(ta<hi-1e-7))]=0
+                if np.array_equal(mode,new):break
+                mode=new
+            else:return reference()
+            temp=np.empty_like(rhs);temp[self.air]=ta
+            temp[self.nonair]=y+np.einsum("ij,j->i",self.response,ta)
+            hvac=np.zeros_like(rhs);hvac[self.air]=q
+            residual=self.A@temp-rhs-hvac
+            residual[self.air]+=delta*ta
+            err=float(np.max(np.abs(residual)))
+            if not np.isfinite(err) or err>1e-5:return reference()
+            return temp,hvac,err,float(residual.sum()),False
+        free=(rhs[self.air]-self.F@y)/S
+        lo,hi,hmax,cmax=bands
+        target=np.where(free<lo-1e-8,lo,np.where(free>hi+1e-8,hi,free))
+        q=(target-free)*S
+        limited=(q>hmax+1e-7)|(q<-cmax-1e-7)
+        q=np.where(limited,np.clip(q,-cmax,hmax),q)
+        ta=np.where(limited,free+q/S,target)
+        temp=np.empty_like(rhs);temp[self.air]=ta
+        temp[self.nonair]=y+self.w*np.append(ta,0.)[self.air_map]
+        hvac=np.zeros_like(rhs);hvac[self.air]=q
+        residual=self.A@temp-rhs-hvac
+        residual[self.air]+=delta*ta
+        err=float(np.max(np.abs(residual)))
+        if not np.isfinite(temp).all() or not np.isfinite(hvac).all() or not math.isfinite(err) or err>1e-5:
+            return reference()
+        return temp,hvac,err,float(residual.sum()),False
+
+
+class _CompiledForcing:
+    """Cache schedule-dependent loads per local weekly/holiday profile.
+
+    The schedule law uses weekday, holiday and clock time only. Temperature-
+    and wind-dependent infiltration, sun, and ground are evaluated each step.
+    Cache is bounded and local to a run. No weather or schedule is resampled.
+    """
+    def __init__(self,net,location,holidays):
+        self.net=net;self.cfg=net.model["config"];self.sd=net.model["schedules"]
+        self.location=location;self.holidays=set(holidays or []);self.cache={}
+        self.nz=len(net.zones);self.nn=len(net.unknown)
+        kinds=[s["kind"] for s,_ in net.boundary_object]
+        self.out=np.array([i for i,k in enumerate(kinds) if k=="outdoor"],int)
+        self.ground=np.array([i for i,k in enumerate(kinds) if k=="ground"],int)
+        self.sol=np.array([i for i,k in enumerate(kinds) if k=="sol_air"],int)
+        self.solidx=np.array([net.solar_index[net.boundary_object[i][1]["id"]] for i in self.sol],int)
+        factors=np.asarray(net.boundary_solar_factor).reshape(-1,2)
+        self.absorptance=factors[self.sol,0];self.re=factors[self.sol,1]
+        self.bt=np.array([s["temperature_c"] if k=="constant" else 0. for k,(s,_) in zip(kinds,net.boundary_object)])
+        self.iso=np.array([i for i,z in enumerate(net.zones) if z.get("gain_route",{}).get("scheme")=="5R1C"],int)
+        self.phys=np.array([i for i in range(self.nz) if i not in set(self.iso)],int)
+        self.mass=np.array([net.ui[net.zones[i]["mass_node"]] for i in self.iso],int)
+        self.surface=np.array([net.ui[net.zones[i]["surface_node"]] for i in self.iso],int)
+        self.fractions=np.array([[net.zones[i]["gain_route"][k] for i in self.iso] for k in ("mass_fraction","surface_fraction","rejected_fraction")])
+        def indices(routes,selected):
+            pairs=[(node,i,w) for i in selected for node,w in routes[i]]
+            if not pairs:return np.empty(0,int),np.empty(0,int),np.empty(0)
+            n,z,w=zip(*pairs);return np.asarray(n,int),np.asarray(z,int),np.asarray(w,float)
+        self.rn,self.rz,self.rw=indices(net.gain_rad,self.phys)
+        self.sn,self.sz,self.sw=indices(net.gain_solar,self.phys)
+        self.tn,self.tz,self.tw=indices(net.gain_rad,range(self.nz))
+        self.infil_coeff=np.array([z["program"].get("infiltration",{}).get("coefficients",[1.,0.,0.,0.]) for z in net.zones],float).T
+        if self.infil_coeff.shape!=(4,self.nz):raise ValueError("Invalid infiltration coefficients.")
+
+    def schedule_loads(self,mid):
+        holiday=mid.date().isoformat() in self.holidays or mid.strftime("%m-%d") in self.holidays
+        tag=(holiday,mid.weekday(),mid.hour,mid.minute,mid.second)
+        if tag in self.cache:return self.cache[tag]
+        cfg=self.cfg;sd=self.sd
+        rad=[];conv=[];vent=[];inf=[];bands=[]
+        schedule_cache={}
+        def get(key,default=1.):
+            tag=(key,default)
+            if tag not in schedule_cache:schedule_cache[tag]=_schedule(sd,key,mid,self.holidays,default)
+            return schedule_cache[tag]
+        for z in self.net.zones:
+            p=z["program"];a=z["floor_area_m2"];vol=z["volume_m3"]
+            people=p.get("people",{});n=people.get("density",0.)*a*get(people.get("occupancy"))
+            activity=people.get("activity_w",120.) if people else 0.
+            pwr=n*get(people.get("activity"),activity)
+            sensible=1-people["latent"] if people.get("latent") is not None else cfg["sensible_people_fraction"]
+            qp=pwr*sensible
+            lights=p.get("lighting",{});ql=a*lights.get("watts",0.)*get(lights.get("schedule"))
+            light_rad=ql*(lights.get("radiant",0.)+lights.get("visible",0.))
+            light_conv=ql*(1-lights.get("radiant",0.)-lights.get("visible",0.)-lights.get("return_air",0.))
+            eq=p.get("equipment",{});qe=a*eq.get("watts",0.)*get(eq.get("schedule"))
+            eq_rad=qe*eq.get("radiant",0.);eq_conv=qe*(1-eq.get("radiant",0.)-eq.get("latent",0.)-eq.get("lost",0.))
+            r=qp*people.get("radiant",0.)+light_rad+eq_rad
+            c=qp*(1-people.get("radiant",0.))+light_conv+eq_conv
+            if min(r,c,n)<-1e-9:raise ValueError("Invalid sensible gain or negative schedule in "+z["id"])
+            rad.append(r);conv.append(c)
+            v=p.get("ventilation",{});i=p.get("infiltration",{})
+            person_basis=v.get("person_basis","scheduled")
+            vent_people=n if person_basis=="scheduled" else people.get("density",0.)*a
+            rates=[v.get("per_person",0.)*vent_people,v.get("per_area",0.)*a,v.get("per_zone",0.),v.get("ach",0.)*vol/3600]
+            met=str(v.get("method","Sum")).lower()
+            if met not in ("sum","maximum","max"):raise ValueError("Unsupported outdoor air method: "+met)
+            outdoor=(max(rates) if met!="sum" else sum(rates))*get(v.get("schedule"))
+            vent.append(outdoor*(1-cfg.get("heat_recovery_efficiency",0.)))
+            inf.append(i.get("flow",0.)*z.get("exposed_area_m2",0.)*get(i.get("schedule")))
+            if z["conditioning"]["mode"]=="unconditioned":bands.append((-np.inf,np.inf,np.inf,np.inf))
+            else:
+                lo=get(z.get("heating_schedule"),z["conditioning"]["heating"])
+                hi=get(z.get("cooling_schedule"),z["conditioning"]["cooling"])
+                if lo>=hi:raise ValueError("Invalid scheduled thermostat deadband.")
+                h,c=z.get("max_heating_w"),z.get("max_cooling_w")
+                if any(v is not None and v<0 for v in (h,c)):raise ValueError("Negative HVAC capacity.")
+                bands.append((lo,hi,np.inf if h is None else h,np.inf if c is None else c))
+        value=(*map(np.asarray,(rad,conv,vent,inf)),np.asarray(bands).T)
+        if len(self.cache)>=4096:self.cache.clear()
+        self.cache[tag]=value
+        return value
+
+    def inputs(self,rec,mid,previous):
+        net=self.net;cfg=self.cfg
+        outside=float(rec["dry_bulb_c"]);wind=float(rec.get("wind_m_s",0.))
+        radiation,solar,shortwave,inward,absconv,*_=net.solar_inputs(rec,mid,self.location)
+        bt=self.bt.copy();bt[self.out]=outside
+        if len(self.ground):bt[self.ground]=_monthly_ground(cfg["ground_temperature_c"],mid,cfg.get("ground_interpolation","monthly"))
+        bt[self.sol]=outside+self.absorptance*radiation[self.solidx]*self.re
+        rad,conv,vent,inf,bands=self.schedule_loads(mid)
+        total=rad+conv
+        a,b,c,d=self.infil_coeff
+        flow=_AIR*(vent+inf*np.maximum(0.,a+b*np.abs(previous[net.air]-outside)+c*wind+d*wind**2))
+        gain=np.zeros(self.nn);rejected=np.zeros(self.nz)
+        i=self.iso
+        if len(i):
+            physical=cfg.get("TPY_gain_split")=="physical"
+            q=(rad[i] if physical else .5*total[i])+solar[i]-absconv[i]
+            # np.add.at preserves multiple contributions to a node.
+            np.add.at(gain,net.air[i],(conv[i] if physical else .5*total[i])+absconv[i])
+            np.add.at(gain,self.mass,self.fractions[0]*q)
+            np.add.at(gain,self.surface,self.fractions[1]*q)
+            rejected[i]=self.fractions[2]*q
+        p=self.phys
+        if len(p):
+            np.add.at(gain,net.air[p],conv[p]+absconv[p])
+            if cfg.get("solar_model")=="surface":
+                np.add.at(gain,self.rn,self.rw*(rad+inward-absconv)[self.rz])
+                np.add.at(gain,self.sn,self.sw*shortwave[self.sz])
+            else:np.add.at(gain,self.rn,self.rw*(rad+solar-absconv)[self.rz])
+        return bt,gain,flow,bands,total,solar,rejected,vent
+
+
+def _sun_many(times,location,north):
+    """Vectorised evaluation of the same NOAA-style equations as _sun."""
+    import calendar
+    hour=np.array([t.hour+t.minute/60+t.second/3600 for t in times])
+    day=np.array([t.timetuple().tm_yday for t in times])
+    year=np.array([366 if calendar.isleap(t.year) else 365 for t in times])
+    gamma=2*np.pi/year*(day-1+(hour-12)/24)
+    eq=229.18*(.000075+.001868*np.cos(gamma)-.032077*np.sin(gamma)-.014615*np.cos(2*gamma)-.040849*np.sin(2*gamma))
+    dec=.006918-.399912*np.cos(gamma)+.070257*np.sin(gamma)-.006758*np.cos(2*gamma)+.000907*np.sin(2*gamma)-.002697*np.cos(3*gamma)+.00148*np.sin(3*gamma)
+    lat=math.radians(location["latitude"]);a=math.radians(north)
+    ha=np.radians((hour*60+eq+4*location["longitude"]-60*location["timezone"])/4-180)
+    east=-np.cos(dec)*np.sin(ha)
+    northc=math.cos(lat)*np.sin(dec)-math.sin(lat)*np.cos(dec)*np.cos(ha)
+    up=math.sin(lat)*np.sin(dec)+math.cos(lat)*np.cos(dec)*np.cos(ha)
+    return np.column_stack((east*math.cos(a)-northc*math.sin(a),east*math.sin(a)+northc*math.cos(a),up))
+
+
+def _single_zone_trajectory(f,solver,records,times,previous,theta):
+    """Optional small-network batch forcing and scalar thermostat recurrence.
+
+    Only one zone, at most eight finite states, and no temperature-dependent
+    infiltration. All exogenous forcings are evaluated on the same timestamps.
+    No empirical coefficients. Check the original nodal equations afterwards;
+    if the batch is ill-conditioned, return None and use the general hot path.
+    """
+    if f.nz!=1 or f.nn>8 or np.any(f.infil_coeff[1]!=0.):return None
+    n=len(times)
+    # Bound the batch size, including the surface-by-time optical arrays.
+    net=f.net;cfg=f.cfg
+    if n*max(1,len(net.normals),len(net.boundary))>2_000_000:return None
+    outside=np.array([r["dry_bulb_c"] for r in records],float)
+    wind=np.array([r.get("wind_m_s",0.) for r in records],float)
+    ghi,dni,dhi=(np.array([r.get(k,0.) for r in records],float) for k in ("ghi_w_m2","dni_w_m2","dhi_w_m2"))
+    if f.location is None:
+        if np.any(dni>0.):raise ValueError("Solar direct irradiance requires weather latitude/longitude/timezone.")
+        sun=np.zeros((n,3))
+    else:sun=_sun_many(times,f.location,cfg["north_axis_degrees"])
+    cos=np.maximum(0.,sun@net.normals.T);cos[sun[:,2]<=0.]=0.
+    if net.sky_model=="haydavies":
+        if f.location is None:raise ValueError("Hay-Davies requires weather location")
+        circum,dhi=_haydavies_sources(dni,dhi,sun[:,2],[t.timetuple().tm_yday for t in times])
+        dni+=circum
+    tilt=net.normals[:,2]
+    radiation=(dni[:,None]*cos+dhi[:,None]*(1+tilt)/2+ghi[:,None]*cfg["albedo"]*(1-tilt)/2)*net.shade
+    solar=np.zeros(n);shortwave=np.zeros(n);inward=np.zeros(n);absconv=np.zeros(n)
+    if net.angular and net.solar_gain:
+        from topologicpy.ThermalGlazing import angular_properties
+        ix=net.window_indices
+        beam=dni[:,None]*cos[:,ix]*net.shade[ix]*net.window_area
+        sky=dhi[:,None]*(1+tilt[ix])/2*net.shade[ix]*net.window_area
+        ground=ghi[:,None]*cfg["albedo"]*(1-tilt[ix])/2*net.shade[ix]*net.window_area
+        tt,rr,aa=angular_properties(cos[:,ix],net.window_t,net.window_r,net.window_clear)
+        optical=beam[:,:,None]*np.stack((tt,rr,aa),axis=-1)+sky[:,:,None]*net.window_sky+ground[:,:,None]*net.window_ground
+        shortwave=optical[:,:,0].sum(axis=1)
+        inward=(optical[:,:,2]*net.window_f).sum(axis=1)
+        absconv=(optical[:,:,2]*net.window_f*net.window_conv).sum(axis=1)
+        solar=shortwave+inward
+    else:
+        for i,z,w in net.solar_gain:solar+=radiation[:,i]*w
+        shortwave=solar.copy()
+    bt=np.broadcast_to(f.bt,(n,len(f.bt))).copy();bt[:,f.out]=outside[:,None]
+    if len(f.ground):
+        bt[:,f.ground]=np.asarray([_monthly_ground(cfg["ground_temperature_c"],t,cfg.get("ground_interpolation","monthly")) for t in times])[:,None]
+    bt[:,f.sol]=outside[:,None]+f.absorptance*radiation[:,f.solidx]*f.re
+    profiles=[f.schedule_loads(t) for t in times]
+    rad,conv,vent,inf=(np.array([p[i][0] for p in profiles]) for i in range(4))
+    bands=np.array([p[4][:,0] for p in profiles])
+    a,_,c,d=f.infil_coeff[:,0]
+    flow=_AIR*(vent+inf*np.maximum(0.,a+c*wind+d*wind**2))
+    total=rad+conv;gain=np.zeros((n,f.nn));rejected=np.zeros(n)
+    if len(f.iso):
+        physical=cfg.get("TPY_gain_split")=="physical"
+        q=(rad if physical else .5*total)+solar-absconv
+        gain[:,net.air[0]]+=(conv if physical else .5*total)+absconv
+        gain[:,f.mass[0]]+=f.fractions[0,0]*q
+        gain[:,f.surface[0]]+=f.fractions[1,0]*q
+        rejected=f.fractions[2,0]*q
+    else:
+        gain[:,net.air[0]]+=conv+absconv
+        if cfg.get("solar_model")=="surface":
+            for node,w in zip(f.rn,f.rw):gain[:,node]+=w*(rad+inward-absconv)
+            for node,w in zip(f.sn,f.sw):gain[:,node]+=w*shortwave
+        else:
+            for node,w in zip(f.rn,f.rw):gain[:,node]+=w*(rad+solar-absconv)
+    rhs=(solver.B@bt.T).T+gain
+    delta=flow*len(solver.de)
+    rhs[:,solver.air[0]]+=(flow[:,None]*bt[:,solver.db]).sum(axis=1)
+    S=solver.schur[0]+delta
+    if np.any(S<=0.) or not np.isfinite(S).all():return None
+    ai=int(solver.air[0]);ix=solver.nonair;m=len(ix)
+    if m:
+        Dinv=solver.factor.solve(np.eye(m))
+        H=Dinv*solver.cd[ix]
+        y0=rhs[:,ix]@Dinv.T
+        F=solver.F.toarray()[0];num=rhs[:,ai]-y0@F
+        coeff=-F@H
+    else:
+        H=np.empty((0,0));y0=np.empty((n,0));num=rhs[:,ai];coeff=np.empty(0)
+    # Precompute all scalar coefficients in Python form, avoiding small NumPy
+    # operations and allocations for every hour of a single-room simulation.
+    H=H.tolist();coeff=coeff.tolist();w=solver.w.tolist()
+    state=previous.tolist();prev_air=state[ai];state=[state[i] for i in ix]
+    cd_air=float(solver.cd[ai]);dynamic_air=bool(net.cap[ai]>0)
+    dynamic=[bool(net.cap[i]>0) for i in ix]
+    results=np.empty((n,f.nn));endstates=np.empty_like(results);loads=np.empty(n)
+    # Nodes with no air in their component have zero response w. Eligibility
+    # still permits their storage trajectory, as in the general Schur path.
+    if m==2:
+        x0,x1=state;h00,h01=H[0];h10,h11=H[1];c0,c1=coeff;w0,w1=w
+        i0,i1=ix.tolist();d0,d1=dynamic
+        for k,(base,den,(lo,hi,hmax,cmax),(b0,b1)) in enumerate(zip(num.tolist(),S.tolist(),bands.tolist(),y0.tolist())):
+            free=(base+cd_air*prev_air+c0*x0+c1*x1)/den
+            target=lo if free<lo-1e-8 else hi if free>hi+1e-8 else free
+            q=(target-free)*den
+            if q>hmax+1e-7:q=hmax;target=free+q/den
+            elif q<-cmax-1e-7:q=-cmax;target=free+q/den
+            y1=b1+h10*x0+h11*x1+w1*target
+            y0k=b0+h00*x0+h01*x1+w0*target
+            results[k,ai]=target;results[k,i0]=y0k;results[k,i1]=y1;loads[k]=q
+            prev_air=(target-(1-theta)*prev_air)/theta if dynamic_air else target
+            x0=(y0k-(1-theta)*x0)/theta if d0 else y0k
+            x1=(y1-(1-theta)*x1)/theta if d1 else y1
+            endstates[k,ai]=prev_air;endstates[k,i0]=x0;endstates[k,i1]=x1
+    else:
+        for k,(base,den,band,ybase) in enumerate(zip(num.tolist(),S.tolist(),bands.tolist(),y0.tolist())):
+            free=(base+cd_air*prev_air+sum(c*x for c,x in zip(coeff,state)))/den
+            lo,hi,hmax,cmax=band
+            target=lo if free<lo-1e-8 else hi if free>hi+1e-8 else free
+            q=(target-free)*den
+            if q>hmax+1e-7:q=hmax;target=free+q/den
+            elif q<-cmax-1e-7:q=-cmax;target=free+q/den
+            y=[b+sum(c*x for c,x in zip(row,state))+wi*target for b,row,wi in zip(ybase,H,w)]
+            results[k,ai]=target;results[k,ix]=y;loads[k]=q
+            prev_air=(target-(1-theta)*prev_air)/theta if dynamic_air else target
+            state=[(x-(1-theta)*p)/theta if d else x for x,p,d in zip(y,state,dynamic)]
+            endstates[k,ai]=prev_air;endstates[k,ix]=state
+    prior=np.vstack((previous,endstates[:-1]))
+    residual=(solver.A@results.T).T-rhs-solver.cd*prior
+    residual[:,ai]+=delta*results[:,ai]-loads
+    if not np.isfinite(results).all() or not np.isfinite(residual).all() or np.max(np.abs(residual))>1e-5:return None
+    return results,loads,total,solar,rejected,vent,bands,outside,endstates[-1],residual
+
+
+def _run_independent(model,net,solver,weather,times,timestep,sub,warmup_days,holidays,
+                     previous,theta,store_every,overheating_temp,underheating_temp):
+    """Compact NumPy storage; return exactly the legacy list/dictionary schema."""
+    records=weather["records"];loc=weather.get("location")
+    if loc is not None:
+        for key,limit in (("latitude",90),("longitude",180),("timezone",14)):_num(loc[key],key,-limit,limit)
+    f=_CompiledForcing(net,loc,holidays)
+    nz=len(net.zones);steps=len(records)*sub;nstore=(steps+store_every-1)//store_every
+    keys=("air_c","radiant_c","operative_c","heating_w","cooling_w","internal_gains_w","solar_gains_w",
+          "rejected_gains_w","unmet_heating_c","unmet_cooling_c","supply_heating_w","supply_cooling_w",
+          "zone_heating_proxy_w","zone_cooling_proxy_w","ventilation_heating_transfer_w","ventilation_cooling_transfer_w")
+    load_keys=keys[10:];bkeys=("heating_w","cooling_w","internal_gains_w","solar_gains_w")+load_keys
+    energy_keys=("heating_kwh","cooling_kwh","internal_gains_kwh","solar_gains_kwh")+tuple(k[:-2]+"_kwh" for k in load_keys)
+    peak_keys=("peak_heating_w","peak_cooling_w")+tuple("peak_"+k for k in load_keys)
+    # Preallocated contiguous numeric series avoid millions of Python objects
+    # and the recursive JSON traversal; convert once at the API boundary.
+    values=np.empty((len(keys),nz,nstore));bvalues=np.empty((len(bkeys),nstore))
+    energies=np.zeros((len(energy_keys),nz));peaks=np.zeros((len(peak_keys),nz))
+    comfort=np.zeros((2,nz));benergies=np.zeros(len(load_keys));bpeaks=np.zeros(len(bkeys))
+    timestamps=[];maxres=balance_wh=0.;fallback_steps=0
+    dynamic=net.cap>0;scale=timestep/3.6e6;hour=timestep/3600.
+    half=dt.timedelta(seconds=timestep/2)
+    def step(rec,t,index=None):
+        nonlocal previous,maxres,balance_wh,fallback_steps
+        mid=t+half
+        if f.cfg.get("TPY_repeat_december") and mid.year==2008 and mid.month==12:mid=mid.replace(year=2009)
+        bt,gain,flow,bands,internal,solar,rejected,vent=f.inputs(rec,mid,previous)
+        temp,hvac,err,balance,fallback=solver.solve(net,previous,bt,gain,flow,bands)
+        fallback_steps+=int(fallback)
+        if theta==1.:previous=temp
+        else:
+            nxt=temp.copy();nxt[dynamic]=(temp[dynamic]-(1-theta)*previous[dynamic])/theta;previous=nxt
+        if index is None:return
+        maxres=max(maxres,err);balance_wh+=abs(balance)*hour
+        air=temp[net.air];rad=np.bincount(f.tz,weights=temp[f.tn]*f.tw,minlength=nz)
+        q=hvac[net.air];heat=np.maximum(q,0.);cool=np.maximum(-q,0.)
+        v=_AIR*vent*(air-float(rec["dry_bulb_c"]));zone_net=q-v
+        loads=np.stack((heat,cool,np.maximum(zone_net,0.),np.maximum(-zone_net,0.),np.maximum(v,0.),np.maximum(-v,0.)))
+        integrated=np.vstack((heat,cool,internal,solar,loads));energies[:]+=integrated*scale
+        np.maximum(peaks,np.vstack((heat,cool,loads)),out=peaks)
+        comfort[0]+=np.maximum(air-overheating_temp,0.)*hour
+        comfort[1]+=np.maximum(underheating_temp-air,0.)*hour
+        b=np.r_[heat.sum(),cool.sum(),internal.sum(),solar.sum(),loads.sum(axis=1)]
+        benergies[:]+=b[4:]*scale;np.maximum(bpeaks,b,out=bpeaks)
+        if index%store_every==0:
+            j=index//store_every
+            timestamps.append(t.isoformat())
+            values[:,:,j]=np.vstack((air,rad,.5*(air+rad),heat,cool,internal,solar,rejected,
+                                     np.maximum(bands[0]-air,0.),np.maximum(air-bands[1],0.),loads))
+            bvalues[:,j]=b
+    warm_count=min(len(records),max(1,int(86400//weather.get("interval_seconds",3600))))
+    batch=None
+    if nz==1 and f.nn<=8 and f.infil_coeff[1,0]==0.:
+        sequence_count=(warm_count*warmup_days+len(records))*sub
+        if sequence_count*max(1,len(net.normals),len(net.boundary))<=2_000_000:
+            sequence=list(zip(records[:warm_count],times[:warm_count]))*warmup_days+list(zip(records,times))
+            expanded=[(rec,t+dt.timedelta(seconds=j*timestep)) for rec,t in sequence for j in range(sub)]
+            mids=[t+half for _,t in expanded]
+            if f.cfg.get("TPY_repeat_december"):mids=[t.replace(year=2009) if t.year==2008 and t.month==12 else t for t in mids]
+            batch=_single_zone_trajectory(f,solver,[r for r,_ in expanded],mids,previous,theta)
+    if batch is None:
+        for _ in range(warmup_days):
+            for rec,t in zip(records[:warm_count],times[:warm_count]):
+                for j in range(sub):step(rec,t+dt.timedelta(seconds=j*timestep))
+        for i,(rec,t) in enumerate(zip(records,times)):
+            for j in range(sub):step(rec,t+dt.timedelta(seconds=j*timestep),i*sub+j)
+    else:
+        temp,q,internal,solar,rejected,vent,bands,outside,previous,residual=batch
+        offset=warm_count*warmup_days*sub
+        temp,q,internal,solar,rejected,vent,bands,outside,residual=(x[offset:] for x in (temp,q,internal,solar,rejected,vent,bands,outside,residual))
+        maxres=float(np.max(np.abs(residual)));balance_wh=float(np.abs(residual.sum(axis=1)).sum()*hour)
+        air=temp[:,net.air[0]];rad=(temp[:,f.tn]*f.tw).sum(axis=1)
+        heat=np.maximum(q,0.);cool=np.maximum(-q,0.)
+        v=_AIR*vent*(air-outside);zone_net=q-v
+        loads=np.stack((heat,cool,np.maximum(zone_net,0.),np.maximum(-zone_net,0.),np.maximum(v,0.),np.maximum(-v,0.)))
+        integrated=np.vstack((heat,cool,internal,solar,loads))
+        energies[:,0]=integrated.sum(axis=1)*scale
+        peaks[:,0]=np.vstack((heat,cool,loads)).max(axis=1)
+        comfort[:,0]=[np.maximum(air-overheating_temp,0.).sum()*hour,np.maximum(underheating_temp-air,0.).sum()*hour]
+        b=np.vstack((heat,cool,internal,solar,loads));benergies[:]=loads.sum(axis=1)*scale;bpeaks[:]=b.max(axis=1)
+        values[:,0,:]=np.vstack((air,rad,.5*(air+rad),heat,cool,internal,solar,rejected,
+                                  np.maximum(bands[:,0]-air,0.),np.maximum(air-bands[:,1],0.),loads))[:,::store_every]
+        bvalues[:]=b[:,::store_every]
+        timestamps=[t.isoformat() for _,t in expanded[offset::store_every]]
+    zone_series={z["id"]:{k:values[m,i].tolist() for m,k in enumerate(keys)} for i,z in enumerate(net.zones)}
+    summary={}
+    for i,z in enumerate(net.zones):
+        summary[z["id"]]={**dict(zip(energy_keys,energies[:,i].tolist())),**dict(zip(peak_keys,peaks[:,i].tolist())),
+                          "overheating_degree_hours":float(comfort[0,i]),"underheating_degree_hours":float(comfort[1,i])}
+    area=sum(z["floor_area_m2"] for z in net.zones if z.get("count_floor_area",True))
+    h=sum(a["heating_kwh"] for a in summary.values());c=sum(a["cooling_kwh"] for a in summary.values())
+    building={"heating_kwh":h,"cooling_kwh":c,"heating_kwh_m2":h/area if area else None,"cooling_kwh_m2":c/area if area else None,
+              "floor_area_m2":area,"peak_heating_w":float(bpeaks[0]),"peak_cooling_w":float(bpeaks[1]),
+              "series":dict(zip(bkeys,bvalues.tolist()))}
+    building.update(dict(zip((k[:-2]+"_kwh" for k in load_keys),benergies.tolist())))
+    building.update(dict(zip(("peak_"+k for k in load_keys),bpeaks[4:].tolist())))
+    return {"schema":"TPY_ThermalResults","schema_version":1,"method":model["method"],"model_hash":_hash(model),
+        "timestamps":timestamps,"timestep_seconds":timestep,"store_every":store_every,"zones":zone_series,
+        "zone_summary":summary,"building":building,
+        "diagnostics":{"max_nodal_balance_residual_w":maxres,"accumulated_absolute_balance_residual_wh":balance_wh,
+                       "overheating_threshold_c":overheating_temp,"underheating_threshold_c":underheating_temp,
+                       "simulated_steps":steps,"warmup_repetitions":warmup_days,
+                       "temperature_basis":f"integration evaluation, theta={theta}",
+                       "edge_flow_basis":"signed source-to-target heat exchange; directed airflow uses enthalpy relative to 0 C",
+                       "solver_strategy":"coupled_schur" if solver.coupled else "independent_schur",
+                       "solver_reason":"multiple room air nodes in a finite component" if solver.coupled else "one or zero air nodes per finite-node component",
+                       "sparse_fallback_steps":fallback_steps,"finite_components":solver.component_count,
+                       "single_zone_batch":batch is not None},
+        "final_temperatures_c":dict(zip(net.unknown_ids,previous.tolist())),
+        "load_basis":{"supply":"Legacy heating_w/cooling_w aliases; ideal sensible net HVAC balance including modeled mechanical OA.",
+          "zone_proxy":"Algebraic net supply minus signed mechanical OA sensible demand, split per zone before summation. Not a simulated zone coil output.",
+          "ventilation_transfer":"Signed effective mechanical OA sensible demand split into positive heating/cooling transfer; not actual coil consumption.",
+          "identity":"supply heating - supply cooling = zone proxy heating - zone proxy cooling + ventilation heating transfer - ventilation cooling transfer"}}
+
+
+def _run(model,weather,timestep,warmup_days,holidays,include_nodes,include_edges,initial,store_every,overheating_temp,underheating_temp,include_diagnostics=False,solver="auto"):
+    if solver not in ("auto","reference"):raise ValueError("solver must be auto or reference.")
     overheating_temp=_num(overheating_temp,"overheating threshold");underheating_temp=_num(underheating_temp,"underheating threshold")
     if underheating_temp>=overheating_temp:raise ValueError("Invalid comfort thresholds.")
     timestep=_num(timestep,"timestep",1.);interval=_num(weather.get("interval_seconds",3600),"weather interval",1.)
@@ -1417,6 +1965,15 @@ def _run(model,weather,timestep,warmup_days,holidays,include_nodes,include_edges
     previous=np.array([initial.get(n["id"],n["initial_temperature_c"]) if initial else n["initial_temperature_c"] for n in net.unknown],float)
     if not np.isfinite(previous).all():raise ValueError("Invalid initial temperature.")
     cd=net.cap/(theta*timestep);diag=sparse.diags(cd)
+    # Choose from actual finite-node graph connectivity, not config.coupled.
+    # A prescribed boundary shared by many rooms does not couple their states.
+    fast=None
+    fallback="reference requested" if solver=="reference" else "detailed outputs requested"
+    if solver=="auto" and not (include_nodes or include_edges or include_diagnostics):
+        fast,fallback=_IndependentSolver.prepare(net,cd)
+    if fast is not None:
+        return _run_independent(model,net,fast,weather,times,timestep,sub,warmup_days,
+                                holidays,previous,theta,store_every,overheating_temp,underheating_temp)
     zone_series={z["id"]:{k:[] for k in ("air_c","radiant_c","operative_c","heating_w","cooling_w","internal_gains_w","solar_gains_w","rejected_gains_w","unmet_heating_c","unmet_cooling_c")} for z in net.zones}
     summary={z["id"]:{"heating_kwh":0.,"cooling_kwh":0.,"peak_heating_w":0.,"peak_cooling_w":0.,"overheating_degree_hours":0.,"underheating_degree_hours":0.,"internal_gains_kwh":0.,"solar_gains_kwh":0.} for z in net.zones}
     building={"heating_w":[],"cooling_w":[],"internal_gains_w":[],"solar_gains_w":[]}
@@ -1450,6 +2007,7 @@ def _run(model,weather,timestep,warmup_days,holidays,include_nodes,include_edges
     def step(rec,t,store,account):
         nonlocal previous,maxres,balance_wh,peak_h,peak_c
         mid=t+dt.timedelta(seconds=timestep/2)
+        if cfg.get("TPY_repeat_december") and mid.year==2008 and mid.month==12:mid=mid.replace(year=2009)
         bt,g,gain,bands,internal,solar,rejected,detail=net.inputs(rec,mid,loc,hset,previous,account)
         L,B=net.matrices(g);A=(L+diag).tocsr();rhs=cd*previous+B@bt+gain
         temp,hvac,err,balance=_solve(A,rhs,net,bands)
@@ -1571,7 +2129,7 @@ def _run(model,weather,timestep,warmup_days,holidays,include_nodes,include_edges
             "diagnostics":{"max_nodal_balance_residual_w":maxres,"accumulated_absolute_balance_residual_wh":balance_wh,
                            "overheating_threshold_c":overheating_temp,"underheating_threshold_c":underheating_temp,
                            "simulated_steps":len(records)*sub,"warmup_repetitions":warmup_days,
-                           "temperature_basis":"integration evaluation (midpoint for 5R1C, end for ElementRC and 7R2C)",
+                           "temperature_basis":f"integration evaluation, theta={theta}",
                            "edge_flow_basis":"signed source-to-target heat exchange; directed airflow uses enthalpy relative to 0 C"},
             "final_temperatures_c":dict(zip(net.unknown_ids,previous.tolist()))}
     result["building"].update(load_totals)
@@ -1586,6 +2144,8 @@ def _run(model,weather,timestep,warmup_days,holidays,include_nodes,include_edges
             "building_integrals":component_integrals,
             "sign_convention":"positive transfer into graph; positive storage change is stored heat; kWh signed",
             "scope":"Every integrated timestep; series use storeEvery. Ventilation and infiltration split is evaluated from actual scheduled flow and air temperature; outdoor envelope includes sol-air. No unique shared partition zone storage attribution."}
+    result["diagnostics"]["solver_strategy"]="sparse_reference"
+    result["diagnostics"]["solver_reason"]=fallback
     if node_series is not None:result["node_temperatures_c"]=node_series
     if edge_series is not None:result["edge_heat_flow_w"]=edge_series
     return _jsonable(result)
