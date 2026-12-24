@@ -42,13 +42,9 @@ jobs:
       branchname: ${{ github.head_ref || github.ref_name }}
 
   build-docs:
-    runs-on: ${{ matrix.os }}
-    name: Generate Documentation using Sphinx${{ matrix.os == 'ubuntu-26.04' && ' on Ubuntu 26.04' || '' }}
+    runs-on: ubuntu-24.04
+    name: Generate Documentation using Sphinx
     needs: [prepare-build-info]
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-26.04]
     steps:
       - uses: actions/checkout@v6
       - name: Create PythonOCC documentation environment
@@ -60,7 +56,7 @@ jobs:
             pythonocc-core=8.0.1
             pip
           cache-environment: true
-          cache-environment-key: ${{ matrix.os }}-docs-pythonocc8.0.1
+          cache-environment-key: ubuntu-24.04-docs-pythonocc8.0.1
           cache-downloads: true
       - name: Set project version from git tag/readable name
         run: echo "__version__ = '${{ needs.prepare-build-info.outputs.anyversion }}'" > src/topologicpy/version.py
@@ -89,19 +85,14 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v6
         with:
-          # Deploy only the 24.04 artifact; keep the 26.04 build for inspection.
-          name: ${{ matrix.os == 'ubuntu-24.04' && 'docs' || 'docs-ubuntu-26.04' }}
+          name: docs
           path: docs/build/html/
           if-no-files-found: error
 
   build:
-    runs-on: ${{ matrix.os }}
-    name: Build Universal Wheel${{ matrix.os == 'ubuntu-26.04' && ' on Ubuntu 26.04' || '' }}
+    runs-on: ubuntu-24.04
+    name: Build Universal Wheel
     needs: [prepare-build-info]
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-26.04]
     steps:
       - uses: actions/checkout@v6
       - name: Set up Python
@@ -122,8 +113,6 @@ jobs:
         run: |
           ls -R dist/
       - name: Upload universal wheel artifact (py3, any platform)
-        # The 26.04 build validates packaging; publish the canonical 24.04 wheel.
-        if: matrix.os == 'ubuntu-24.04'
         uses: actions/upload-artifact@v6
         with:
           name: topologicpy-${{ needs.prepare-build-info.outputs.anyversion }}-py3-none-any.whl
