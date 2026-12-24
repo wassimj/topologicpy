@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "default_space_type": "IndustrialWarehouse | Warehouse",
+  "mapping": {
+    "Warehouse": "IndustrialWarehouse | Warehouse",
+    "Workshop": "IndustrialWarehouse | Workshop",
+    "Office": "IndustrialWarehouse | Office",
+    "MeetingRoom": "IndustrialWarehouse | MeetingRoom",
+    "Parking": "IndustrialWarehouse | Parking",
+    "Corridor": "IndustrialWarehouse | Corridor",
+    "Stair": "IndustrialWarehouse | Stair",
+    "Lobby": "IndustrialWarehouse | Lobby",
+    "Restroom": "IndustrialWarehouse | Restroom",
+    "Storage": "IndustrialWarehouse | Storage",
+    "MechanicalRoom": "IndustrialWarehouse | MechanicalRoom",
+    "ElectricalRoom": "IndustrialWarehouse | ElectricalRoom",
+    "ITRoom": "IndustrialWarehouse | ITRoom",
+    "BreakRoom": "IndustrialWarehouse | BreakRoom"
+  },
+  "template": "OSMTemplate-IndustrialWarehouse-3.11.0.osm",
+  "notes": "Generic design/load seed. No regulatory compliance claim."
+}

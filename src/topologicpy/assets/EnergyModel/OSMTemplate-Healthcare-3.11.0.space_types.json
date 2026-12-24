@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "default_space_type": "Healthcare | ConsultationRoom",
+  "mapping": {
+    "PatientRoom": "Healthcare | PatientRoom",
+    "OperatingTheatre": "Healthcare | OperatingTheatre",
+    "ConsultationRoom": "Healthcare | ConsultationRoom",
+    "WaitingRoom": "Healthcare | WaitingRoom",
+    "NursesStation": "Healthcare | NursesStation",
+    "Laboratory": "Healthcare | Laboratory",
+    "Office": "Healthcare | Office",
+    "MeetingRoom": "Healthcare | MeetingRoom",
+    "Laundry": "Healthcare | Laundry",
+    "Restaurant": "Healthcare | Restaurant",
+    "CommercialKitchen": "Healthcare | CommercialKitchen",
+    "Corridor": "Healthcare | Corridor",
+    "Stair": "Healthcare | Stair",
+    "Lobby": "Healthcare | Lobby",
+    "Restroom": "Healthcare | Restroom",
+    "Storage": "Healthcare | Storage",
+    "MechanicalRoom": "Healthcare | MechanicalRoom",
+    "ElectricalRoom": "Healthcare | ElectricalRoom",
+    "ITRoom": "Healthcare | ITRoom",
+    "BreakRoom": "Healthcare | BreakRoom"
+  },
+  "template": "OSMTemplate-Healthcare-3.11.0.osm",
+  "notes": "Generic design/load seed. No regulatory compliance claim."
+}

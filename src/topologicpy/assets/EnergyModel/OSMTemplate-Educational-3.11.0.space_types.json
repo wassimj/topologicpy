@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "default_space_type": "Educational | Classroom",
+  "mapping": {
+    "Classroom": "Educational | Classroom",
+    "LectureTheatre": "Educational | LectureTheatre",
+    "Studio": "Educational | Studio",
+    "Library": "Educational | Library",
+    "Laboratory": "Educational | Laboratory",
+    "Gymnasium": "Educational | Gymnasium",
+    "Office": "Educational | Office",
+    "MeetingRoom": "Educational | MeetingRoom",
+    "Atrium": "Educational | Atrium",
+    "Corridor": "Educational | Corridor",
+    "Stair": "Educational | Stair",
+    "Lobby": "Educational | Lobby",
+    "Restroom": "Educational | Restroom",
+    "Storage": "Educational | Storage",
+    "MechanicalRoom": "Educational | MechanicalRoom",
+    "ElectricalRoom": "Educational | ElectricalRoom",
+    "ITRoom": "Educational | ITRoom",
+    "BreakRoom": "Educational | BreakRoom"
+  },
+  "template": "OSMTemplate-Educational-3.11.0.osm",
+  "notes": "Generic design/load seed. No regulatory compliance claim."
+}

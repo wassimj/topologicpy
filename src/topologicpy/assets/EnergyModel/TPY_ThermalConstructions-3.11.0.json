@@ -1,0 +1,5240 @@
+{
+  "schema_version": 1,
+  "source_sdk": "3.11.0",
+  "archetypes": {
+    "Educational": {
+      "template": "OSMTemplate-Educational-3.11.0.osm",
+      "source_sha256": "b50b9b890e657a649acc4f02fabf8a9f2902528a3069e09047e05aaf4d3b420c",
+      "construction_set": "Office Building Common Construction Set",
+      "roles": {
+        "outdoors_wall": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+        "outdoors_floor": "Office Insulated Exposed Floor",
+        "outdoors_roof": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+        "interior_wall": "000 Interior Wall",
+        "interior_floor": "000 Interior Floor",
+        "interior_roof": "000 Interior Ceiling",
+        "ground_wall": "Office Insulated Ground Wall",
+        "ground_floor": "Office Insulated Ground Slab",
+        "ground_roof": "Office Insulated Ground Roof",
+        "outdoors_window": "Office Exterior Window",
+        "outdoors_operable_window": "Office Exterior Window",
+        "outdoors_door": "000 Exterior Door",
+        "outdoors_glass_door": "Office Exterior Glazed Door",
+        "outdoors_overhead_door": "000 Exterior Door",
+        "outdoors_skylight": "Office Skylight",
+        "interior_window": "000 Interior Window",
+        "interior_operable_window": "000 Interior Window",
+        "interior_door": "000 Interior Door",
+        "interior_glass_door": "000 Interior Window",
+        "interior_overhead_door": "000 Interior Door",
+        "interior_skylight": "000 Interior Window"
+      },
+      "constructions": {
+        "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8": {
+          "name": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "MAT-SHEATH",
+              "kind": "massless",
+              "resistance_m2k_w": 0.3626,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Wall Insulation [39]",
+              "kind": "solid",
+              "thickness_m": 0.1184,
+              "conductivity_w_mk": 0.045,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 2.631111111111111,
+              "capacity_j_m2k": 26255.4368,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "1/2IN Gypsum",
+              "kind": "solid",
+              "thickness_m": 0.0127,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 784.9,
+              "specific_heat_j_kgk": 830.0,
+              "resistance_m2k_w": 0.079375,
+              "capacity_j_m2k": 8273.6309,
+              "solar_absorptance": 0.92,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.073086111111111,
+          "capacity_j_m2k": 34529.0677,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Exposed Floor": {
+          "name": "Office Insulated Exposed Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5": {
+          "name": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Roof Membrane",
+              "kind": "solid",
+              "thickness_m": 0.0095,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 1121.29,
+              "specific_heat_j_kgk": 1460.0,
+              "resistance_m2k_w": 0.059375,
+              "capacity_j_m2k": 15552.292300000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Roof Insulation [21]",
+              "kind": "solid",
+              "thickness_m": 0.2105,
+              "conductivity_w_mk": 0.049,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 4.295918367346938,
+              "capacity_j_m2k": 46678.795999999995,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Metal Decking",
+              "kind": "solid",
+              "thickness_m": 0.0015,
+              "conductivity_w_mk": 45.006,
+              "density_kg_m3": 7680.0,
+              "specific_heat_j_kgk": 418.4,
+              "resistance_m2k_w": 3.3328889481402484e-05,
+              "capacity_j_m2k": 4819.968,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 4.355326696236419,
+          "capacity_j_m2k": 67051.0563,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Wall": {
+          "name": "000 Interior Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 F04 Wall air space resistance",
+              "kind": "air_gap",
+              "resistance_m2k_w": 0.15,
+              "capacity_j_m2k": 0.0
+            },
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.38749999999999996,
+          "capacity_j_m2k": 33136.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Floor": {
+          "name": "000 Interior Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Ceiling": {
+          "name": "000 Interior Ceiling",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Wall": {
+          "name": "Office Insulated Ground Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.535714285714285,
+          "capacity_j_m2k": 309690.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Slab": {
+          "name": "Office Insulated Ground Slab",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Roof": {
+          "name": "Office Insulated Ground Roof",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.575714285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Window": {
+          "name": "Office Exterior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Window Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 1.8,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Exterior Door": {
+          "name": "000 Exterior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 F08 Metal surface",
+              "kind": "solid",
+              "thickness_m": 0.0008,
+              "conductivity_w_mk": 45.28,
+              "density_kg_m3": 7824.0,
+              "specific_heat_j_kgk": 500.0,
+              "resistance_m2k_w": 1.76678445229682e-05,
+              "capacity_j_m2k": 3129.6,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 I01 25mm insulation board",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.03,
+              "density_kg_m3": 43.0,
+              "specific_heat_j_kgk": 1210.0,
+              "resistance_m2k_w": 0.8466666666666667,
+              "capacity_j_m2k": 1321.5620000000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.8466843345111896,
+          "capacity_j_m2k": 4451.162,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Glazed Door": {
+          "name": "Office Exterior Glazed Door",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Glazed Door Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "Office Skylight": {
+          "name": "Office Skylight",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Skylight Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.35,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Window": {
+          "name": "000 Interior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "000 Clear 3mm",
+              "kind": "standard_glazing",
+              "resistance_m2k_w": 0.003333333333333333,
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "solar_transmittance": 0.837,
+          "optical_basis": "direct normal transmittance; no SHGC inferred",
+          "resistance_m2k_w": 0.003333333333333333,
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Door": {
+          "name": "000 Interior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G05 25mm wood",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.15,
+              "density_kg_m3": 608.0,
+              "specific_heat_j_kgk": 1630.0,
+              "resistance_m2k_w": 0.16933333333333334,
+              "capacity_j_m2k": 25172.415999999997,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.16933333333333334,
+          "capacity_j_m2k": 25172.415999999997,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        }
+      },
+      "ground_temperature_c": [
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0
+      ]
+    },
+    "Healthcare": {
+      "template": "OSMTemplate-Healthcare-3.11.0.osm",
+      "source_sha256": "5530378f9e4bab9c7fe4596ba6c086d667b168185f0a3f3338b8dd30f259ebda",
+      "construction_set": "Office Building Common Construction Set",
+      "roles": {
+        "outdoors_wall": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+        "outdoors_floor": "Office Insulated Exposed Floor",
+        "outdoors_roof": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+        "interior_wall": "000 Interior Wall",
+        "interior_floor": "000 Interior Floor",
+        "interior_roof": "000 Interior Ceiling",
+        "ground_wall": "Office Insulated Ground Wall",
+        "ground_floor": "Office Insulated Ground Slab",
+        "ground_roof": "Office Insulated Ground Roof",
+        "outdoors_window": "Office Exterior Window",
+        "outdoors_operable_window": "Office Exterior Window",
+        "outdoors_door": "000 Exterior Door",
+        "outdoors_glass_door": "Office Exterior Glazed Door",
+        "outdoors_overhead_door": "000 Exterior Door",
+        "outdoors_skylight": "Office Skylight",
+        "interior_window": "000 Interior Window",
+        "interior_operable_window": "000 Interior Window",
+        "interior_door": "000 Interior Door",
+        "interior_glass_door": "000 Interior Window",
+        "interior_overhead_door": "000 Interior Door",
+        "interior_skylight": "000 Interior Window"
+      },
+      "constructions": {
+        "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8": {
+          "name": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "MAT-SHEATH",
+              "kind": "massless",
+              "resistance_m2k_w": 0.3626,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Wall Insulation [39]",
+              "kind": "solid",
+              "thickness_m": 0.1184,
+              "conductivity_w_mk": 0.045,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 2.631111111111111,
+              "capacity_j_m2k": 26255.4368,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "1/2IN Gypsum",
+              "kind": "solid",
+              "thickness_m": 0.0127,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 784.9,
+              "specific_heat_j_kgk": 830.0,
+              "resistance_m2k_w": 0.079375,
+              "capacity_j_m2k": 8273.6309,
+              "solar_absorptance": 0.92,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.073086111111111,
+          "capacity_j_m2k": 34529.0677,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Exposed Floor": {
+          "name": "Office Insulated Exposed Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5": {
+          "name": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Roof Membrane",
+              "kind": "solid",
+              "thickness_m": 0.0095,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 1121.29,
+              "specific_heat_j_kgk": 1460.0,
+              "resistance_m2k_w": 0.059375,
+              "capacity_j_m2k": 15552.292300000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Roof Insulation [21]",
+              "kind": "solid",
+              "thickness_m": 0.2105,
+              "conductivity_w_mk": 0.049,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 4.295918367346938,
+              "capacity_j_m2k": 46678.795999999995,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Metal Decking",
+              "kind": "solid",
+              "thickness_m": 0.0015,
+              "conductivity_w_mk": 45.006,
+              "density_kg_m3": 7680.0,
+              "specific_heat_j_kgk": 418.4,
+              "resistance_m2k_w": 3.3328889481402484e-05,
+              "capacity_j_m2k": 4819.968,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 4.355326696236419,
+          "capacity_j_m2k": 67051.0563,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Wall": {
+          "name": "000 Interior Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 F04 Wall air space resistance",
+              "kind": "air_gap",
+              "resistance_m2k_w": 0.15,
+              "capacity_j_m2k": 0.0
+            },
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.38749999999999996,
+          "capacity_j_m2k": 33136.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Floor": {
+          "name": "000 Interior Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Ceiling": {
+          "name": "000 Interior Ceiling",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Wall": {
+          "name": "Office Insulated Ground Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.535714285714285,
+          "capacity_j_m2k": 309690.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Slab": {
+          "name": "Office Insulated Ground Slab",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Roof": {
+          "name": "Office Insulated Ground Roof",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.575714285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Window": {
+          "name": "Office Exterior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Window Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 1.8,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Exterior Door": {
+          "name": "000 Exterior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 F08 Metal surface",
+              "kind": "solid",
+              "thickness_m": 0.0008,
+              "conductivity_w_mk": 45.28,
+              "density_kg_m3": 7824.0,
+              "specific_heat_j_kgk": 500.0,
+              "resistance_m2k_w": 1.76678445229682e-05,
+              "capacity_j_m2k": 3129.6,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 I01 25mm insulation board",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.03,
+              "density_kg_m3": 43.0,
+              "specific_heat_j_kgk": 1210.0,
+              "resistance_m2k_w": 0.8466666666666667,
+              "capacity_j_m2k": 1321.5620000000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.8466843345111896,
+          "capacity_j_m2k": 4451.162,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Glazed Door": {
+          "name": "Office Exterior Glazed Door",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Glazed Door Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "Office Skylight": {
+          "name": "Office Skylight",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Skylight Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.35,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Window": {
+          "name": "000 Interior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "000 Clear 3mm",
+              "kind": "standard_glazing",
+              "resistance_m2k_w": 0.003333333333333333,
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "solar_transmittance": 0.837,
+          "optical_basis": "direct normal transmittance; no SHGC inferred",
+          "resistance_m2k_w": 0.003333333333333333,
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Door": {
+          "name": "000 Interior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G05 25mm wood",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.15,
+              "density_kg_m3": 608.0,
+              "specific_heat_j_kgk": 1630.0,
+              "resistance_m2k_w": 0.16933333333333334,
+              "capacity_j_m2k": 25172.415999999997,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.16933333333333334,
+          "capacity_j_m2k": 25172.415999999997,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        }
+      },
+      "ground_temperature_c": [
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0
+      ]
+    },
+    "Hotel": {
+      "template": "OSMTemplate-Hotel-3.11.0.osm",
+      "source_sha256": "508ad257f57af0302c9395381e2149c780c024aa35949cd6063886a267ffb39f",
+      "construction_set": "Office Building Common Construction Set",
+      "roles": {
+        "outdoors_wall": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+        "outdoors_floor": "Office Insulated Exposed Floor",
+        "outdoors_roof": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+        "interior_wall": "000 Interior Wall",
+        "interior_floor": "000 Interior Floor",
+        "interior_roof": "000 Interior Ceiling",
+        "ground_wall": "Office Insulated Ground Wall",
+        "ground_floor": "Office Insulated Ground Slab",
+        "ground_roof": "Office Insulated Ground Roof",
+        "outdoors_window": "Office Exterior Window",
+        "outdoors_operable_window": "Office Exterior Window",
+        "outdoors_door": "000 Exterior Door",
+        "outdoors_glass_door": "Office Exterior Glazed Door",
+        "outdoors_overhead_door": "000 Exterior Door",
+        "outdoors_skylight": "Office Skylight",
+        "interior_window": "000 Interior Window",
+        "interior_operable_window": "000 Interior Window",
+        "interior_door": "000 Interior Door",
+        "interior_glass_door": "000 Interior Window",
+        "interior_overhead_door": "000 Interior Door",
+        "interior_skylight": "000 Interior Window"
+      },
+      "constructions": {
+        "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8": {
+          "name": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "MAT-SHEATH",
+              "kind": "massless",
+              "resistance_m2k_w": 0.3626,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Wall Insulation [39]",
+              "kind": "solid",
+              "thickness_m": 0.1184,
+              "conductivity_w_mk": 0.045,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 2.631111111111111,
+              "capacity_j_m2k": 26255.4368,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "1/2IN Gypsum",
+              "kind": "solid",
+              "thickness_m": 0.0127,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 784.9,
+              "specific_heat_j_kgk": 830.0,
+              "resistance_m2k_w": 0.079375,
+              "capacity_j_m2k": 8273.6309,
+              "solar_absorptance": 0.92,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.073086111111111,
+          "capacity_j_m2k": 34529.0677,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Exposed Floor": {
+          "name": "Office Insulated Exposed Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5": {
+          "name": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Roof Membrane",
+              "kind": "solid",
+              "thickness_m": 0.0095,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 1121.29,
+              "specific_heat_j_kgk": 1460.0,
+              "resistance_m2k_w": 0.059375,
+              "capacity_j_m2k": 15552.292300000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Roof Insulation [21]",
+              "kind": "solid",
+              "thickness_m": 0.2105,
+              "conductivity_w_mk": 0.049,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 4.295918367346938,
+              "capacity_j_m2k": 46678.795999999995,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Metal Decking",
+              "kind": "solid",
+              "thickness_m": 0.0015,
+              "conductivity_w_mk": 45.006,
+              "density_kg_m3": 7680.0,
+              "specific_heat_j_kgk": 418.4,
+              "resistance_m2k_w": 3.3328889481402484e-05,
+              "capacity_j_m2k": 4819.968,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 4.355326696236419,
+          "capacity_j_m2k": 67051.0563,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Wall": {
+          "name": "000 Interior Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 F04 Wall air space resistance",
+              "kind": "air_gap",
+              "resistance_m2k_w": 0.15,
+              "capacity_j_m2k": 0.0
+            },
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.38749999999999996,
+          "capacity_j_m2k": 33136.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Floor": {
+          "name": "000 Interior Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Ceiling": {
+          "name": "000 Interior Ceiling",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Wall": {
+          "name": "Office Insulated Ground Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.535714285714285,
+          "capacity_j_m2k": 309690.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Slab": {
+          "name": "Office Insulated Ground Slab",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Roof": {
+          "name": "Office Insulated Ground Roof",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.575714285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Window": {
+          "name": "Office Exterior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Window Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 1.8,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Exterior Door": {
+          "name": "000 Exterior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 F08 Metal surface",
+              "kind": "solid",
+              "thickness_m": 0.0008,
+              "conductivity_w_mk": 45.28,
+              "density_kg_m3": 7824.0,
+              "specific_heat_j_kgk": 500.0,
+              "resistance_m2k_w": 1.76678445229682e-05,
+              "capacity_j_m2k": 3129.6,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 I01 25mm insulation board",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.03,
+              "density_kg_m3": 43.0,
+              "specific_heat_j_kgk": 1210.0,
+              "resistance_m2k_w": 0.8466666666666667,
+              "capacity_j_m2k": 1321.5620000000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.8466843345111896,
+          "capacity_j_m2k": 4451.162,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Glazed Door": {
+          "name": "Office Exterior Glazed Door",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Glazed Door Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "Office Skylight": {
+          "name": "Office Skylight",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Skylight Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.35,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Window": {
+          "name": "000 Interior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "000 Clear 3mm",
+              "kind": "standard_glazing",
+              "resistance_m2k_w": 0.003333333333333333,
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "solar_transmittance": 0.837,
+          "optical_basis": "direct normal transmittance; no SHGC inferred",
+          "resistance_m2k_w": 0.003333333333333333,
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Door": {
+          "name": "000 Interior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G05 25mm wood",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.15,
+              "density_kg_m3": 608.0,
+              "specific_heat_j_kgk": 1630.0,
+              "resistance_m2k_w": 0.16933333333333334,
+              "capacity_j_m2k": 25172.415999999997,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.16933333333333334,
+          "capacity_j_m2k": 25172.415999999997,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        }
+      },
+      "ground_temperature_c": [
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0
+      ]
+    },
+    "IndustrialWarehouse": {
+      "template": "OSMTemplate-IndustrialWarehouse-3.11.0.osm",
+      "source_sha256": "56995b77bba7695c9acb6ec7ec0d08d89f2cf494ef9538d2bf94300a78f9150a",
+      "construction_set": "Office Building Common Construction Set",
+      "roles": {
+        "outdoors_wall": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+        "outdoors_floor": "Office Insulated Exposed Floor",
+        "outdoors_roof": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+        "interior_wall": "000 Interior Wall",
+        "interior_floor": "000 Interior Floor",
+        "interior_roof": "000 Interior Ceiling",
+        "ground_wall": "Office Insulated Ground Wall",
+        "ground_floor": "Office Insulated Ground Slab",
+        "ground_roof": "Office Insulated Ground Roof",
+        "outdoors_window": "Office Exterior Window",
+        "outdoors_operable_window": "Office Exterior Window",
+        "outdoors_door": "000 Exterior Door",
+        "outdoors_glass_door": "Office Exterior Glazed Door",
+        "outdoors_overhead_door": "000 Exterior Door",
+        "outdoors_skylight": "Office Skylight",
+        "interior_window": "000 Interior Window",
+        "interior_operable_window": "000 Interior Window",
+        "interior_door": "000 Interior Door",
+        "interior_glass_door": "000 Interior Window",
+        "interior_overhead_door": "000 Interior Door",
+        "interior_skylight": "000 Interior Window"
+      },
+      "constructions": {
+        "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8": {
+          "name": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "MAT-SHEATH",
+              "kind": "massless",
+              "resistance_m2k_w": 0.3626,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Wall Insulation [39]",
+              "kind": "solid",
+              "thickness_m": 0.1184,
+              "conductivity_w_mk": 0.045,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 2.631111111111111,
+              "capacity_j_m2k": 26255.4368,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "1/2IN Gypsum",
+              "kind": "solid",
+              "thickness_m": 0.0127,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 784.9,
+              "specific_heat_j_kgk": 830.0,
+              "resistance_m2k_w": 0.079375,
+              "capacity_j_m2k": 8273.6309,
+              "solar_absorptance": 0.92,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.073086111111111,
+          "capacity_j_m2k": 34529.0677,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Exposed Floor": {
+          "name": "Office Insulated Exposed Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5": {
+          "name": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Roof Membrane",
+              "kind": "solid",
+              "thickness_m": 0.0095,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 1121.29,
+              "specific_heat_j_kgk": 1460.0,
+              "resistance_m2k_w": 0.059375,
+              "capacity_j_m2k": 15552.292300000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Roof Insulation [21]",
+              "kind": "solid",
+              "thickness_m": 0.2105,
+              "conductivity_w_mk": 0.049,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 4.295918367346938,
+              "capacity_j_m2k": 46678.795999999995,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Metal Decking",
+              "kind": "solid",
+              "thickness_m": 0.0015,
+              "conductivity_w_mk": 45.006,
+              "density_kg_m3": 7680.0,
+              "specific_heat_j_kgk": 418.4,
+              "resistance_m2k_w": 3.3328889481402484e-05,
+              "capacity_j_m2k": 4819.968,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 4.355326696236419,
+          "capacity_j_m2k": 67051.0563,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Wall": {
+          "name": "000 Interior Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 F04 Wall air space resistance",
+              "kind": "air_gap",
+              "resistance_m2k_w": 0.15,
+              "capacity_j_m2k": 0.0
+            },
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.38749999999999996,
+          "capacity_j_m2k": 33136.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Floor": {
+          "name": "000 Interior Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Ceiling": {
+          "name": "000 Interior Ceiling",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Wall": {
+          "name": "Office Insulated Ground Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.535714285714285,
+          "capacity_j_m2k": 309690.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Slab": {
+          "name": "Office Insulated Ground Slab",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Roof": {
+          "name": "Office Insulated Ground Roof",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.575714285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Window": {
+          "name": "Office Exterior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Window Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 1.8,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Exterior Door": {
+          "name": "000 Exterior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 F08 Metal surface",
+              "kind": "solid",
+              "thickness_m": 0.0008,
+              "conductivity_w_mk": 45.28,
+              "density_kg_m3": 7824.0,
+              "specific_heat_j_kgk": 500.0,
+              "resistance_m2k_w": 1.76678445229682e-05,
+              "capacity_j_m2k": 3129.6,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 I01 25mm insulation board",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.03,
+              "density_kg_m3": 43.0,
+              "specific_heat_j_kgk": 1210.0,
+              "resistance_m2k_w": 0.8466666666666667,
+              "capacity_j_m2k": 1321.5620000000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.8466843345111896,
+          "capacity_j_m2k": 4451.162,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Glazed Door": {
+          "name": "Office Exterior Glazed Door",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Glazed Door Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "Office Skylight": {
+          "name": "Office Skylight",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Skylight Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.35,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Window": {
+          "name": "000 Interior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "000 Clear 3mm",
+              "kind": "standard_glazing",
+              "resistance_m2k_w": 0.003333333333333333,
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "solar_transmittance": 0.837,
+          "optical_basis": "direct normal transmittance; no SHGC inferred",
+          "resistance_m2k_w": 0.003333333333333333,
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Door": {
+          "name": "000 Interior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G05 25mm wood",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.15,
+              "density_kg_m3": 608.0,
+              "specific_heat_j_kgk": 1630.0,
+              "resistance_m2k_w": 0.16933333333333334,
+              "capacity_j_m2k": 25172.415999999997,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.16933333333333334,
+          "capacity_j_m2k": 25172.415999999997,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        }
+      },
+      "ground_temperature_c": [
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0
+      ]
+    },
+    "MixedUse": {
+      "template": "OSMTemplate-MixedUse-3.11.0.osm",
+      "source_sha256": "d5ed6feeba3b515df5c68f85b2bcb3c524234bf425b793d27e570820f3fe9396",
+      "construction_set": "Office Building Common Construction Set",
+      "roles": {
+        "outdoors_wall": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+        "outdoors_floor": "Office Insulated Exposed Floor",
+        "outdoors_roof": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+        "interior_wall": "000 Interior Wall",
+        "interior_floor": "000 Interior Floor",
+        "interior_roof": "000 Interior Ceiling",
+        "ground_wall": "Office Insulated Ground Wall",
+        "ground_floor": "Office Insulated Ground Slab",
+        "ground_roof": "Office Insulated Ground Roof",
+        "outdoors_window": "Office Exterior Window",
+        "outdoors_operable_window": "Office Exterior Window",
+        "outdoors_door": "000 Exterior Door",
+        "outdoors_glass_door": "Office Exterior Glazed Door",
+        "outdoors_overhead_door": "000 Exterior Door",
+        "outdoors_skylight": "Office Skylight",
+        "interior_window": "000 Interior Window",
+        "interior_operable_window": "000 Interior Window",
+        "interior_door": "000 Interior Door",
+        "interior_glass_door": "000 Interior Window",
+        "interior_overhead_door": "000 Interior Door",
+        "interior_skylight": "000 Interior Window"
+      },
+      "constructions": {
+        "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8": {
+          "name": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "MAT-SHEATH",
+              "kind": "massless",
+              "resistance_m2k_w": 0.3626,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Wall Insulation [39]",
+              "kind": "solid",
+              "thickness_m": 0.1184,
+              "conductivity_w_mk": 0.045,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 2.631111111111111,
+              "capacity_j_m2k": 26255.4368,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "1/2IN Gypsum",
+              "kind": "solid",
+              "thickness_m": 0.0127,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 784.9,
+              "specific_heat_j_kgk": 830.0,
+              "resistance_m2k_w": 0.079375,
+              "capacity_j_m2k": 8273.6309,
+              "solar_absorptance": 0.92,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.073086111111111,
+          "capacity_j_m2k": 34529.0677,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Exposed Floor": {
+          "name": "Office Insulated Exposed Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5": {
+          "name": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Roof Membrane",
+              "kind": "solid",
+              "thickness_m": 0.0095,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 1121.29,
+              "specific_heat_j_kgk": 1460.0,
+              "resistance_m2k_w": 0.059375,
+              "capacity_j_m2k": 15552.292300000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Roof Insulation [21]",
+              "kind": "solid",
+              "thickness_m": 0.2105,
+              "conductivity_w_mk": 0.049,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 4.295918367346938,
+              "capacity_j_m2k": 46678.795999999995,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Metal Decking",
+              "kind": "solid",
+              "thickness_m": 0.0015,
+              "conductivity_w_mk": 45.006,
+              "density_kg_m3": 7680.0,
+              "specific_heat_j_kgk": 418.4,
+              "resistance_m2k_w": 3.3328889481402484e-05,
+              "capacity_j_m2k": 4819.968,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 4.355326696236419,
+          "capacity_j_m2k": 67051.0563,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Wall": {
+          "name": "000 Interior Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 F04 Wall air space resistance",
+              "kind": "air_gap",
+              "resistance_m2k_w": 0.15,
+              "capacity_j_m2k": 0.0
+            },
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.38749999999999996,
+          "capacity_j_m2k": 33136.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Floor": {
+          "name": "000 Interior Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Ceiling": {
+          "name": "000 Interior Ceiling",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Wall": {
+          "name": "Office Insulated Ground Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.535714285714285,
+          "capacity_j_m2k": 309690.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Slab": {
+          "name": "Office Insulated Ground Slab",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Roof": {
+          "name": "Office Insulated Ground Roof",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.575714285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Window": {
+          "name": "Office Exterior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Window Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 1.8,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Exterior Door": {
+          "name": "000 Exterior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 F08 Metal surface",
+              "kind": "solid",
+              "thickness_m": 0.0008,
+              "conductivity_w_mk": 45.28,
+              "density_kg_m3": 7824.0,
+              "specific_heat_j_kgk": 500.0,
+              "resistance_m2k_w": 1.76678445229682e-05,
+              "capacity_j_m2k": 3129.6,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 I01 25mm insulation board",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.03,
+              "density_kg_m3": 43.0,
+              "specific_heat_j_kgk": 1210.0,
+              "resistance_m2k_w": 0.8466666666666667,
+              "capacity_j_m2k": 1321.5620000000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.8466843345111896,
+          "capacity_j_m2k": 4451.162,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Glazed Door": {
+          "name": "Office Exterior Glazed Door",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Glazed Door Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "Office Skylight": {
+          "name": "Office Skylight",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Skylight Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.35,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Window": {
+          "name": "000 Interior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "000 Clear 3mm",
+              "kind": "standard_glazing",
+              "resistance_m2k_w": 0.003333333333333333,
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "solar_transmittance": 0.837,
+          "optical_basis": "direct normal transmittance; no SHGC inferred",
+          "resistance_m2k_w": 0.003333333333333333,
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Door": {
+          "name": "000 Interior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G05 25mm wood",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.15,
+              "density_kg_m3": 608.0,
+              "specific_heat_j_kgk": 1630.0,
+              "resistance_m2k_w": 0.16933333333333334,
+              "capacity_j_m2k": 25172.415999999997,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.16933333333333334,
+          "capacity_j_m2k": 25172.415999999997,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        }
+      },
+      "ground_temperature_c": [
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0
+      ]
+    },
+    "OfficeBuilding": {
+      "template": "OSMTemplate-OfficeBuilding-3.11.0.osm",
+      "source_sha256": "7dda72b569dffcc41e5a37394ac0bf660f74bb02e5b269331cbc514920cad28d",
+      "construction_set": "Office Building Common Construction Set",
+      "roles": {
+        "outdoors_wall": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+        "outdoors_floor": "Office Insulated Exposed Floor",
+        "outdoors_roof": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+        "interior_wall": "000 Interior Wall",
+        "interior_floor": "000 Interior Floor",
+        "interior_roof": "000 Interior Ceiling",
+        "ground_wall": "Office Insulated Ground Wall",
+        "ground_floor": "Office Insulated Ground Slab",
+        "ground_roof": "Office Insulated Ground Roof",
+        "outdoors_window": "Office Exterior Window",
+        "outdoors_operable_window": "Office Exterior Window",
+        "outdoors_door": "000 Exterior Door",
+        "outdoors_glass_door": "Office Exterior Glazed Door",
+        "outdoors_overhead_door": "000 Exterior Door",
+        "outdoors_skylight": "Office Skylight",
+        "interior_window": "000 Interior Window",
+        "interior_operable_window": "000 Interior Window",
+        "interior_door": "000 Interior Door",
+        "interior_glass_door": "000 Interior Window",
+        "interior_overhead_door": "000 Interior Door",
+        "interior_skylight": "000 Interior Window"
+      },
+      "constructions": {
+        "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8": {
+          "name": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "MAT-SHEATH",
+              "kind": "massless",
+              "resistance_m2k_w": 0.3626,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Wall Insulation [39]",
+              "kind": "solid",
+              "thickness_m": 0.1184,
+              "conductivity_w_mk": 0.045,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 2.631111111111111,
+              "capacity_j_m2k": 26255.4368,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "1/2IN Gypsum",
+              "kind": "solid",
+              "thickness_m": 0.0127,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 784.9,
+              "specific_heat_j_kgk": 830.0,
+              "resistance_m2k_w": 0.079375,
+              "capacity_j_m2k": 8273.6309,
+              "solar_absorptance": 0.92,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.073086111111111,
+          "capacity_j_m2k": 34529.0677,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Exposed Floor": {
+          "name": "Office Insulated Exposed Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5": {
+          "name": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Roof Membrane",
+              "kind": "solid",
+              "thickness_m": 0.0095,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 1121.29,
+              "specific_heat_j_kgk": 1460.0,
+              "resistance_m2k_w": 0.059375,
+              "capacity_j_m2k": 15552.292300000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Roof Insulation [21]",
+              "kind": "solid",
+              "thickness_m": 0.2105,
+              "conductivity_w_mk": 0.049,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 4.295918367346938,
+              "capacity_j_m2k": 46678.795999999995,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Metal Decking",
+              "kind": "solid",
+              "thickness_m": 0.0015,
+              "conductivity_w_mk": 45.006,
+              "density_kg_m3": 7680.0,
+              "specific_heat_j_kgk": 418.4,
+              "resistance_m2k_w": 3.3328889481402484e-05,
+              "capacity_j_m2k": 4819.968,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 4.355326696236419,
+          "capacity_j_m2k": 67051.0563,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Wall": {
+          "name": "000 Interior Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 F04 Wall air space resistance",
+              "kind": "air_gap",
+              "resistance_m2k_w": 0.15,
+              "capacity_j_m2k": 0.0
+            },
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.38749999999999996,
+          "capacity_j_m2k": 33136.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Floor": {
+          "name": "000 Interior Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Ceiling": {
+          "name": "000 Interior Ceiling",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Wall": {
+          "name": "Office Insulated Ground Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.535714285714285,
+          "capacity_j_m2k": 309690.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Slab": {
+          "name": "Office Insulated Ground Slab",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Roof": {
+          "name": "Office Insulated Ground Roof",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.575714285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Window": {
+          "name": "Office Exterior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Window Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 1.8,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Exterior Door": {
+          "name": "000 Exterior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 F08 Metal surface",
+              "kind": "solid",
+              "thickness_m": 0.0008,
+              "conductivity_w_mk": 45.28,
+              "density_kg_m3": 7824.0,
+              "specific_heat_j_kgk": 500.0,
+              "resistance_m2k_w": 1.76678445229682e-05,
+              "capacity_j_m2k": 3129.6,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 I01 25mm insulation board",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.03,
+              "density_kg_m3": 43.0,
+              "specific_heat_j_kgk": 1210.0,
+              "resistance_m2k_w": 0.8466666666666667,
+              "capacity_j_m2k": 1321.5620000000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.8466843345111896,
+          "capacity_j_m2k": 4451.162,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Glazed Door": {
+          "name": "Office Exterior Glazed Door",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Glazed Door Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "Office Skylight": {
+          "name": "Office Skylight",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Skylight Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.35,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Window": {
+          "name": "000 Interior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "000 Clear 3mm",
+              "kind": "standard_glazing",
+              "resistance_m2k_w": 0.003333333333333333,
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "solar_transmittance": 0.837,
+          "optical_basis": "direct normal transmittance; no SHGC inferred",
+          "resistance_m2k_w": 0.003333333333333333,
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Door": {
+          "name": "000 Interior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G05 25mm wood",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.15,
+              "density_kg_m3": 608.0,
+              "specific_heat_j_kgk": 1630.0,
+              "resistance_m2k_w": 0.16933333333333334,
+              "capacity_j_m2k": 25172.415999999997,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.16933333333333334,
+          "capacity_j_m2k": 25172.415999999997,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        }
+      },
+      "ground_temperature_c": [
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0
+      ]
+    },
+    "Residential": {
+      "template": "OSMTemplate-Residential-3.11.0.osm",
+      "source_sha256": "0d1e3a4f8d94ef54e3b95fac1ff238358aea74e120beb0931f48b3953c44da45",
+      "construction_set": "Residential Default Construction Set",
+      "roles": {
+        "outdoors_wall": "Exterior Wall Construction",
+        "outdoors_floor": "Exposed Exterior Floor Construction",
+        "outdoors_roof": "Roof Construction",
+        "interior_wall": "Interior Partition Construction",
+        "interior_floor": "Interior Floor Ceiling Construction",
+        "interior_roof": "Interior Floor Ceiling Construction",
+        "ground_wall": "Below Grade Wall Construction",
+        "ground_floor": "Ground Floor Construction",
+        "ground_roof": "Ground Contact Roof Construction",
+        "outdoors_window": "Window Construction",
+        "outdoors_operable_window": "Window Construction",
+        "outdoors_door": "Exterior Door Construction",
+        "outdoors_glass_door": "Glazed Exterior Door Construction",
+        "outdoors_overhead_door": "Exterior Overhead Door Construction",
+        "outdoors_skylight": "Skylight Construction",
+        "interior_window": "Interior Glazing Construction",
+        "interior_operable_window": "Interior Glazing Construction",
+        "interior_door": "Interior Door Construction",
+        "interior_glass_door": "Interior Glazing Construction",
+        "interior_overhead_door": "Interior Door Construction",
+        "interior_skylight": "Interior Glazing Construction"
+      },
+      "constructions": {
+        "Exterior Wall Construction": {
+          "name": "Exterior Wall Construction",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Facing brick 102 mm",
+              "kind": "solid",
+              "thickness_m": 0.102,
+              "conductivity_w_mk": 0.77,
+              "density_kg_m3": 1700.0,
+              "specific_heat_j_kgk": 800.0,
+              "resistance_m2k_w": 0.13246753246753246,
+              "capacity_j_m2k": 138719.99999999997,
+              "solar_absorptance": 0.65,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Mineral wool 120 mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.036,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1030.0,
+              "resistance_m2k_w": 3.3333333333333335,
+              "capacity_j_m2k": 4326.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Lightweight block 100 mm",
+              "kind": "solid",
+              "thickness_m": 0.1,
+              "conductivity_w_mk": 0.45,
+              "density_kg_m3": 1100.0,
+              "specific_heat_j_kgk": 1000.0,
+              "resistance_m2k_w": 0.22222222222222224,
+              "capacity_j_m2k": 110000.0,
+              "solar_absorptance": 0.6,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Gypsum board 13 mm",
+              "kind": "solid",
+              "thickness_m": 0.013,
+              "conductivity_w_mk": 0.25,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.052,
+              "capacity_j_m2k": 11336.0,
+              "solar_absorptance": 0.35,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.7400230880230882,
+          "capacity_j_m2k": 264382.0,
+          "solar_absorptance": 0.65,
+          "emissivity": 0.9
+        },
+        "Exposed Exterior Floor Construction": {
+          "name": "Exposed Exterior Floor Construction",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Gypsum board 13 mm",
+              "kind": "solid",
+              "thickness_m": 0.013,
+              "conductivity_w_mk": 0.25,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.052,
+              "capacity_j_m2k": 11336.0,
+              "solar_absorptance": 0.35,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Mineral wool 180 mm",
+              "kind": "solid",
+              "thickness_m": 0.18,
+              "conductivity_w_mk": 0.036,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1030.0,
+              "resistance_m2k_w": 5.0,
+              "capacity_j_m2k": 6489.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Timber sheathing 18 mm",
+              "kind": "solid",
+              "thickness_m": 0.018,
+              "conductivity_w_mk": 0.13,
+              "density_kg_m3": 550.0,
+              "specific_heat_j_kgk": 1600.0,
+              "resistance_m2k_w": 0.13846153846153844,
+              "capacity_j_m2k": 15839.999999999998,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Cement screed 50 mm",
+              "kind": "solid",
+              "thickness_m": 0.05,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2000.0,
+              "specific_heat_j_kgk": 900.0,
+              "resistance_m2k_w": 0.03571428571428572,
+              "capacity_j_m2k": 90000.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Timber finish 15 mm",
+              "kind": "solid",
+              "thickness_m": 0.015,
+              "conductivity_w_mk": 0.14,
+              "density_kg_m3": 600.0,
+              "specific_heat_j_kgk": 1600.0,
+              "resistance_m2k_w": 0.10714285714285712,
+              "capacity_j_m2k": 14400.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 5.333318681318682,
+          "capacity_j_m2k": 138065.0,
+          "solar_absorptance": 0.35,
+          "emissivity": 0.9
+        },
+        "Roof Construction": {
+          "name": "Roof Construction",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Roof covering 15 mm",
+              "kind": "solid",
+              "thickness_m": 0.015,
+              "conductivity_w_mk": 0.84,
+              "density_kg_m3": 1900.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.017857142857142856,
+              "capacity_j_m2k": 23940.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Timber sheathing 18 mm",
+              "kind": "solid",
+              "thickness_m": 0.018,
+              "conductivity_w_mk": 0.13,
+              "density_kg_m3": 550.0,
+              "specific_heat_j_kgk": 1600.0,
+              "resistance_m2k_w": 0.13846153846153844,
+              "capacity_j_m2k": 15839.999999999998,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Mineral wool 180 mm",
+              "kind": "solid",
+              "thickness_m": 0.18,
+              "conductivity_w_mk": 0.036,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1030.0,
+              "resistance_m2k_w": 5.0,
+              "capacity_j_m2k": 6489.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Gypsum board 13 mm",
+              "kind": "solid",
+              "thickness_m": 0.013,
+              "conductivity_w_mk": 0.25,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.052,
+              "capacity_j_m2k": 11336.0,
+              "solar_absorptance": 0.35,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 5.208318681318682,
+          "capacity_j_m2k": 57605.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Interior Partition Construction": {
+          "name": "Interior Partition Construction",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Gypsum board 13 mm",
+              "kind": "solid",
+              "thickness_m": 0.013,
+              "conductivity_w_mk": 0.25,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.052,
+              "capacity_j_m2k": 11336.0,
+              "solar_absorptance": 0.35,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Mineral wool acoustic cavity 75 mm",
+              "kind": "solid",
+              "thickness_m": 0.075,
+              "conductivity_w_mk": 0.04,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1030.0,
+              "resistance_m2k_w": 1.875,
+              "capacity_j_m2k": 2703.75,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Gypsum board 13 mm",
+              "kind": "solid",
+              "thickness_m": 0.013,
+              "conductivity_w_mk": 0.25,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.052,
+              "capacity_j_m2k": 11336.0,
+              "solar_absorptance": 0.35,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 1.979,
+          "capacity_j_m2k": 25375.75,
+          "solar_absorptance": 0.35,
+          "emissivity": 0.9
+        },
+        "Interior Floor Ceiling Construction": {
+          "name": "Interior Floor Ceiling Construction",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Gypsum board 13 mm",
+              "kind": "solid",
+              "thickness_m": 0.013,
+              "conductivity_w_mk": 0.25,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.052,
+              "capacity_j_m2k": 11336.0,
+              "solar_absorptance": 0.35,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Mineral wool floor acoustic layer 50 mm",
+              "kind": "solid",
+              "thickness_m": 0.05,
+              "conductivity_w_mk": 0.04,
+              "density_kg_m3": 65.0,
+              "specific_heat_j_kgk": 1030.0,
+              "resistance_m2k_w": 1.25,
+              "capacity_j_m2k": 3347.5,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Concrete slab 150 mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2200.0,
+              "specific_heat_j_kgk": 900.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 297000.0,
+              "solar_absorptance": 0.6,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Mineral wool floor acoustic layer 50 mm",
+              "kind": "solid",
+              "thickness_m": 0.05,
+              "conductivity_w_mk": 0.04,
+              "density_kg_m3": 65.0,
+              "specific_heat_j_kgk": 1030.0,
+              "resistance_m2k_w": 1.25,
+              "capacity_j_m2k": 3347.5,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Gypsum board 13 mm",
+              "kind": "solid",
+              "thickness_m": 0.013,
+              "conductivity_w_mk": 0.25,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.052,
+              "capacity_j_m2k": 11336.0,
+              "solar_absorptance": 0.35,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 2.7111428571428573,
+          "capacity_j_m2k": 326367.0,
+          "solar_absorptance": 0.35,
+          "emissivity": 0.9
+        },
+        "Below Grade Wall Construction": {
+          "name": "Below Grade Wall Construction",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Rigid insulation 120 mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.032,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.75,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.6,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Below grade concrete 200 mm",
+              "kind": "solid",
+              "thickness_m": 0.2,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2200.0,
+              "specific_heat_j_kgk": 900.0,
+              "resistance_m2k_w": 0.14285714285714288,
+              "capacity_j_m2k": 396000.0,
+              "solar_absorptance": 0.6,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Gypsum board 13 mm",
+              "kind": "solid",
+              "thickness_m": 0.013,
+              "conductivity_w_mk": 0.25,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.052,
+              "capacity_j_m2k": 11336.0,
+              "solar_absorptance": 0.35,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.944857142857143,
+          "capacity_j_m2k": 413426.0,
+          "solar_absorptance": 0.6,
+          "emissivity": 0.9
+        },
+        "Ground Floor Construction": {
+          "name": "Ground Floor Construction",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Concrete slab 150 mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2200.0,
+              "specific_heat_j_kgk": 900.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 297000.0,
+              "solar_absorptance": 0.6,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Rigid insulation 100 mm",
+              "kind": "solid",
+              "thickness_m": 0.1,
+              "conductivity_w_mk": 0.032,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.125,
+              "capacity_j_m2k": 5075.0,
+              "solar_absorptance": 0.6,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Cement screed 50 mm",
+              "kind": "solid",
+              "thickness_m": 0.05,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2000.0,
+              "specific_heat_j_kgk": 900.0,
+              "resistance_m2k_w": 0.03571428571428572,
+              "capacity_j_m2k": 90000.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Timber finish 15 mm",
+              "kind": "solid",
+              "thickness_m": 0.015,
+              "conductivity_w_mk": 0.14,
+              "density_kg_m3": 600.0,
+              "specific_heat_j_kgk": 1600.0,
+              "resistance_m2k_w": 0.10714285714285712,
+              "capacity_j_m2k": 14400.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.375,
+          "capacity_j_m2k": 406475.0,
+          "solar_absorptance": 0.6,
+          "emissivity": 0.9
+        },
+        "Ground Contact Roof Construction": {
+          "name": "Ground Contact Roof Construction",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Below grade concrete 200 mm",
+              "kind": "solid",
+              "thickness_m": 0.2,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2200.0,
+              "specific_heat_j_kgk": 900.0,
+              "resistance_m2k_w": 0.14285714285714288,
+              "capacity_j_m2k": 396000.0,
+              "solar_absorptance": 0.6,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Rigid insulation 120 mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.032,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.75,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.6,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Cement screed 50 mm",
+              "kind": "solid",
+              "thickness_m": 0.05,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2000.0,
+              "specific_heat_j_kgk": 900.0,
+              "resistance_m2k_w": 0.03571428571428572,
+              "capacity_j_m2k": 90000.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Gypsum board 13 mm",
+              "kind": "solid",
+              "thickness_m": 0.013,
+              "conductivity_w_mk": 0.25,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.052,
+              "capacity_j_m2k": 11336.0,
+              "solar_absorptance": 0.35,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.9805714285714284,
+          "capacity_j_m2k": 503426.0,
+          "solar_absorptance": 0.6,
+          "emissivity": 0.9
+        },
+        "Window Construction": {
+          "name": "Window Construction",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Residential Double Glazing",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 1.6,
+          "shgc": 0.5,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "Exterior Door Construction": {
+          "name": "Exterior Door Construction",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Door timber skin 6 mm",
+              "kind": "solid",
+              "thickness_m": 0.006,
+              "conductivity_w_mk": 0.18,
+              "density_kg_m3": 600.0,
+              "specific_heat_j_kgk": 1200.0,
+              "resistance_m2k_w": 0.03333333333333333,
+              "capacity_j_m2k": 4320.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Door insulated core 20 mm",
+              "kind": "solid",
+              "thickness_m": 0.02,
+              "conductivity_w_mk": 0.036,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 0.5555555555555556,
+              "capacity_j_m2k": 1015.0000000000001,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Door timber skin 6 mm",
+              "kind": "solid",
+              "thickness_m": 0.006,
+              "conductivity_w_mk": 0.18,
+              "density_kg_m3": 600.0,
+              "specific_heat_j_kgk": 1200.0,
+              "resistance_m2k_w": 0.03333333333333333,
+              "capacity_j_m2k": 4320.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.6222222222222222,
+          "capacity_j_m2k": 9655.0,
+          "solar_absorptance": 0.55,
+          "emissivity": 0.9
+        },
+        "Glazed Exterior Door Construction": {
+          "name": "Glazed Exterior Door Construction",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Glazed Exterior Door System",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 1.8,
+          "shgc": 0.45,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "Exterior Overhead Door Construction": {
+          "name": "Exterior Overhead Door Construction",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Door timber skin 6 mm",
+              "kind": "solid",
+              "thickness_m": 0.006,
+              "conductivity_w_mk": 0.18,
+              "density_kg_m3": 600.0,
+              "specific_heat_j_kgk": 1200.0,
+              "resistance_m2k_w": 0.03333333333333333,
+              "capacity_j_m2k": 4320.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Door insulated core 20 mm",
+              "kind": "solid",
+              "thickness_m": 0.02,
+              "conductivity_w_mk": 0.036,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 0.5555555555555556,
+              "capacity_j_m2k": 1015.0000000000001,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Door timber skin 6 mm",
+              "kind": "solid",
+              "thickness_m": 0.006,
+              "conductivity_w_mk": 0.18,
+              "density_kg_m3": 600.0,
+              "specific_heat_j_kgk": 1200.0,
+              "resistance_m2k_w": 0.03333333333333333,
+              "capacity_j_m2k": 4320.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.6222222222222222,
+          "capacity_j_m2k": 9655.0,
+          "solar_absorptance": 0.55,
+          "emissivity": 0.9
+        },
+        "Skylight Construction": {
+          "name": "Skylight Construction",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Roof Glazing System",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 1.8,
+          "shgc": 0.4,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "Interior Glazing Construction": {
+          "name": "Interior Glazing Construction",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Interior Glazing System",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 5.6,
+          "shgc": 0.78,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "Interior Door Construction": {
+          "name": "Interior Door Construction",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Interior solid timber door 40 mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 0.18,
+              "density_kg_m3": 600.0,
+              "specific_heat_j_kgk": 1200.0,
+              "resistance_m2k_w": 0.22222222222222224,
+              "capacity_j_m2k": 28800.0,
+              "solar_absorptance": 0.55,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.22222222222222224,
+          "capacity_j_m2k": 28800.0,
+          "solar_absorptance": 0.55,
+          "emissivity": 0.9
+        }
+      },
+      "ground_temperature_c": [
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0
+      ]
+    },
+    "Restaurant": {
+      "template": "OSMTemplate-Restaurant-3.11.0.osm",
+      "source_sha256": "cc5f8cc2bd5dc276713614a143db3a8377537c27ede8cc56029001a511905962",
+      "construction_set": "Office Building Common Construction Set",
+      "roles": {
+        "outdoors_wall": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+        "outdoors_floor": "Office Insulated Exposed Floor",
+        "outdoors_roof": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+        "interior_wall": "000 Interior Wall",
+        "interior_floor": "000 Interior Floor",
+        "interior_roof": "000 Interior Ceiling",
+        "ground_wall": "Office Insulated Ground Wall",
+        "ground_floor": "Office Insulated Ground Slab",
+        "ground_roof": "Office Insulated Ground Roof",
+        "outdoors_window": "Office Exterior Window",
+        "outdoors_operable_window": "Office Exterior Window",
+        "outdoors_door": "000 Exterior Door",
+        "outdoors_glass_door": "Office Exterior Glazed Door",
+        "outdoors_overhead_door": "000 Exterior Door",
+        "outdoors_skylight": "Office Skylight",
+        "interior_window": "000 Interior Window",
+        "interior_operable_window": "000 Interior Window",
+        "interior_door": "000 Interior Door",
+        "interior_glass_door": "000 Interior Window",
+        "interior_overhead_door": "000 Interior Door",
+        "interior_skylight": "000 Interior Window"
+      },
+      "constructions": {
+        "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8": {
+          "name": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "MAT-SHEATH",
+              "kind": "massless",
+              "resistance_m2k_w": 0.3626,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Wall Insulation [39]",
+              "kind": "solid",
+              "thickness_m": 0.1184,
+              "conductivity_w_mk": 0.045,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 2.631111111111111,
+              "capacity_j_m2k": 26255.4368,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "1/2IN Gypsum",
+              "kind": "solid",
+              "thickness_m": 0.0127,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 784.9,
+              "specific_heat_j_kgk": 830.0,
+              "resistance_m2k_w": 0.079375,
+              "capacity_j_m2k": 8273.6309,
+              "solar_absorptance": 0.92,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.073086111111111,
+          "capacity_j_m2k": 34529.0677,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Exposed Floor": {
+          "name": "Office Insulated Exposed Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5": {
+          "name": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Roof Membrane",
+              "kind": "solid",
+              "thickness_m": 0.0095,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 1121.29,
+              "specific_heat_j_kgk": 1460.0,
+              "resistance_m2k_w": 0.059375,
+              "capacity_j_m2k": 15552.292300000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Roof Insulation [21]",
+              "kind": "solid",
+              "thickness_m": 0.2105,
+              "conductivity_w_mk": 0.049,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 4.295918367346938,
+              "capacity_j_m2k": 46678.795999999995,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Metal Decking",
+              "kind": "solid",
+              "thickness_m": 0.0015,
+              "conductivity_w_mk": 45.006,
+              "density_kg_m3": 7680.0,
+              "specific_heat_j_kgk": 418.4,
+              "resistance_m2k_w": 3.3328889481402484e-05,
+              "capacity_j_m2k": 4819.968,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 4.355326696236419,
+          "capacity_j_m2k": 67051.0563,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Wall": {
+          "name": "000 Interior Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 F04 Wall air space resistance",
+              "kind": "air_gap",
+              "resistance_m2k_w": 0.15,
+              "capacity_j_m2k": 0.0
+            },
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.38749999999999996,
+          "capacity_j_m2k": 33136.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Floor": {
+          "name": "000 Interior Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Ceiling": {
+          "name": "000 Interior Ceiling",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Wall": {
+          "name": "Office Insulated Ground Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.535714285714285,
+          "capacity_j_m2k": 309690.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Slab": {
+          "name": "Office Insulated Ground Slab",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Roof": {
+          "name": "Office Insulated Ground Roof",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.575714285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Window": {
+          "name": "Office Exterior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Window Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 1.8,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Exterior Door": {
+          "name": "000 Exterior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 F08 Metal surface",
+              "kind": "solid",
+              "thickness_m": 0.0008,
+              "conductivity_w_mk": 45.28,
+              "density_kg_m3": 7824.0,
+              "specific_heat_j_kgk": 500.0,
+              "resistance_m2k_w": 1.76678445229682e-05,
+              "capacity_j_m2k": 3129.6,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 I01 25mm insulation board",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.03,
+              "density_kg_m3": 43.0,
+              "specific_heat_j_kgk": 1210.0,
+              "resistance_m2k_w": 0.8466666666666667,
+              "capacity_j_m2k": 1321.5620000000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.8466843345111896,
+          "capacity_j_m2k": 4451.162,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Glazed Door": {
+          "name": "Office Exterior Glazed Door",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Glazed Door Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "Office Skylight": {
+          "name": "Office Skylight",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Skylight Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.35,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Window": {
+          "name": "000 Interior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "000 Clear 3mm",
+              "kind": "standard_glazing",
+              "resistance_m2k_w": 0.003333333333333333,
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "solar_transmittance": 0.837,
+          "optical_basis": "direct normal transmittance; no SHGC inferred",
+          "resistance_m2k_w": 0.003333333333333333,
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Door": {
+          "name": "000 Interior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G05 25mm wood",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.15,
+              "density_kg_m3": 608.0,
+              "specific_heat_j_kgk": 1630.0,
+              "resistance_m2k_w": 0.16933333333333334,
+              "capacity_j_m2k": 25172.415999999997,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.16933333333333334,
+          "capacity_j_m2k": 25172.415999999997,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        }
+      },
+      "ground_temperature_c": [
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0
+      ]
+    },
+    "Retail": {
+      "template": "OSMTemplate-Retail-3.11.0.osm",
+      "source_sha256": "f0682830370cf68dc5f1d63e7d96b7995ea5babde3f1798a70812db852f0c496",
+      "construction_set": "Office Building Common Construction Set",
+      "roles": {
+        "outdoors_wall": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+        "outdoors_floor": "Office Insulated Exposed Floor",
+        "outdoors_roof": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+        "interior_wall": "000 Interior Wall",
+        "interior_floor": "000 Interior Floor",
+        "interior_roof": "000 Interior Ceiling",
+        "ground_wall": "Office Insulated Ground Wall",
+        "ground_floor": "Office Insulated Ground Slab",
+        "ground_roof": "Office Insulated Ground Roof",
+        "outdoors_window": "Office Exterior Window",
+        "outdoors_operable_window": "Office Exterior Window",
+        "outdoors_door": "000 Exterior Door",
+        "outdoors_glass_door": "Office Exterior Glazed Door",
+        "outdoors_overhead_door": "000 Exterior Door",
+        "outdoors_skylight": "Office Skylight",
+        "interior_window": "000 Interior Window",
+        "interior_operable_window": "000 Interior Window",
+        "interior_door": "000 Interior Door",
+        "interior_glass_door": "000 Interior Window",
+        "interior_overhead_door": "000 Interior Door",
+        "interior_skylight": "000 Interior Window"
+      },
+      "constructions": {
+        "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8": {
+          "name": "ASHRAE 189.1-2009 ExtWall SteelFrame ClimateZone 4-8",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "MAT-SHEATH",
+              "kind": "massless",
+              "resistance_m2k_w": 0.3626,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Wall Insulation [39]",
+              "kind": "solid",
+              "thickness_m": 0.1184,
+              "conductivity_w_mk": 0.045,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 2.631111111111111,
+              "capacity_j_m2k": 26255.4368,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "1/2IN Gypsum",
+              "kind": "solid",
+              "thickness_m": 0.0127,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 784.9,
+              "specific_heat_j_kgk": 830.0,
+              "resistance_m2k_w": 0.079375,
+              "capacity_j_m2k": 8273.6309,
+              "solar_absorptance": 0.92,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.073086111111111,
+          "capacity_j_m2k": 34529.0677,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Exposed Floor": {
+          "name": "Office Insulated Exposed Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5": {
+          "name": "ASHRAE 189.1-2009 ExtRoof IEAD ClimateZone 2-5",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Roof Membrane",
+              "kind": "solid",
+              "thickness_m": 0.0095,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 1121.29,
+              "specific_heat_j_kgk": 1460.0,
+              "resistance_m2k_w": 0.059375,
+              "capacity_j_m2k": 15552.292300000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Roof Insulation [21]",
+              "kind": "solid",
+              "thickness_m": 0.2105,
+              "conductivity_w_mk": 0.049,
+              "density_kg_m3": 265.0,
+              "specific_heat_j_kgk": 836.8,
+              "resistance_m2k_w": 4.295918367346938,
+              "capacity_j_m2k": 46678.795999999995,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Metal Decking",
+              "kind": "solid",
+              "thickness_m": 0.0015,
+              "conductivity_w_mk": 45.006,
+              "density_kg_m3": 7680.0,
+              "specific_heat_j_kgk": 418.4,
+              "resistance_m2k_w": 3.3328889481402484e-05,
+              "capacity_j_m2k": 4819.968,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 4.355326696236419,
+          "capacity_j_m2k": 67051.0563,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Wall": {
+          "name": "000 Interior Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 F04 Wall air space resistance",
+              "kind": "air_gap",
+              "resistance_m2k_w": 0.15,
+              "capacity_j_m2k": 0.0
+            },
+            {
+              "name": "000 G01a 19mm gypsum board",
+              "kind": "solid",
+              "thickness_m": 0.019,
+              "conductivity_w_mk": 0.16,
+              "density_kg_m3": 800.0,
+              "specific_heat_j_kgk": 1090.0,
+              "resistance_m2k_w": 0.11875,
+              "capacity_j_m2k": 16568.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.38749999999999996,
+          "capacity_j_m2k": 33136.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Floor": {
+          "name": "000 Interior Floor",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "000 Interior Ceiling": {
+          "name": "000 Interior Ceiling",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.18714285714285717,
+          "capacity_j_m2k": 424560.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Wall": {
+          "name": "Office Insulated Ground Wall",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.535714285714285,
+          "capacity_j_m2k": 309690.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Slab": {
+          "name": "Office Insulated Ground Slab",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "CP02 CARPET PAD",
+              "kind": "massless",
+              "resistance_m2k_w": 0.2165,
+              "capacity_j_m2k": 0.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.792214285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Insulated Ground Roof": {
+          "name": "Office Insulated Ground Roof",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "Office floor rigid insulation 120mm",
+              "kind": "solid",
+              "thickness_m": 0.12,
+              "conductivity_w_mk": 0.035,
+              "density_kg_m3": 35.0,
+              "specific_heat_j_kgk": 1450.0,
+              "resistance_m2k_w": 3.428571428571428,
+              "capacity_j_m2k": 6090.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office reinforced concrete 150mm",
+              "kind": "solid",
+              "thickness_m": 0.15,
+              "conductivity_w_mk": 1.4,
+              "density_kg_m3": 2300.0,
+              "specific_heat_j_kgk": 880.0,
+              "resistance_m2k_w": 0.10714285714285715,
+              "capacity_j_m2k": 303600.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "Office mineral screed 40mm",
+              "kind": "solid",
+              "thickness_m": 0.04,
+              "conductivity_w_mk": 1.0,
+              "density_kg_m3": 1800.0,
+              "specific_heat_j_kgk": 840.0,
+              "resistance_m2k_w": 0.04,
+              "capacity_j_m2k": 60480.0,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 3.575714285714285,
+          "capacity_j_m2k": 370170.0,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Window": {
+          "name": "Office Exterior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Window Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 1.8,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Exterior Door": {
+          "name": "000 Exterior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 F08 Metal surface",
+              "kind": "solid",
+              "thickness_m": 0.0008,
+              "conductivity_w_mk": 45.28,
+              "density_kg_m3": 7824.0,
+              "specific_heat_j_kgk": 500.0,
+              "resistance_m2k_w": 1.76678445229682e-05,
+              "capacity_j_m2k": 3129.6,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            },
+            {
+              "name": "000 I01 25mm insulation board",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.03,
+              "density_kg_m3": 43.0,
+              "specific_heat_j_kgk": 1210.0,
+              "resistance_m2k_w": 0.8466666666666667,
+              "capacity_j_m2k": 1321.5620000000001,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.8466843345111896,
+          "capacity_j_m2k": 4451.162,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        },
+        "Office Exterior Glazed Door": {
+          "name": "Office Exterior Glazed Door",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Exterior Glazed Door Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.38,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "Office Skylight": {
+          "name": "Office Skylight",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "Office Skylight Performance",
+              "kind": "simple_glazing",
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "u_w_m2k": 2.0,
+          "shgc": 0.35,
+          "optical_basis": "whole-unit simple glazing",
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Window": {
+          "name": "000 Interior Window",
+          "kind": "glazing",
+          "layers": [
+            {
+              "name": "000 Clear 3mm",
+              "kind": "standard_glazing",
+              "resistance_m2k_w": 0.003333333333333333,
+              "capacity_j_m2k": 0.0
+            }
+          ],
+          "solar_transmittance": 0.837,
+          "optical_basis": "direct normal transmittance; no SHGC inferred",
+          "resistance_m2k_w": 0.003333333333333333,
+          "capacity_j_m2k": 0.0
+        },
+        "000 Interior Door": {
+          "name": "000 Interior Door",
+          "kind": "opaque",
+          "layers": [
+            {
+              "name": "000 G05 25mm wood",
+              "kind": "solid",
+              "thickness_m": 0.0254,
+              "conductivity_w_mk": 0.15,
+              "density_kg_m3": 608.0,
+              "specific_heat_j_kgk": 1630.0,
+              "resistance_m2k_w": 0.16933333333333334,
+              "capacity_j_m2k": 25172.415999999997,
+              "solar_absorptance": 0.7,
+              "emissivity": 0.9
+            }
+          ],
+          "resistance_m2k_w": 0.16933333333333334,
+          "capacity_j_m2k": 25172.415999999997,
+          "solar_absorptance": 0.7,
+          "emissivity": 0.9
+        }
+      },
+      "ground_temperature_c": [
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0,
+        18.0
+      ]
+    }
+  }
+}

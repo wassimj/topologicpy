@@ -1,0 +1,310 @@
+[
+  {
+    "id": "01",
+    "path": "01_Foundations/01_vertices_edges.ipynb",
+    "title": "Vertices, edges and tolerances",
+    "deps": "Core",
+    "sources": "01_basics; ACADIA23_Day1"
+  },
+  {
+    "id": "02",
+    "path": "01_Foundations/02_topological_hierarchy.ipynb",
+    "title": "The topological hierarchy",
+    "deps": "Core",
+    "sources": "02_geometry_and_construction; 03_topological_queries"
+  },
+  {
+    "id": "03",
+    "path": "01_Foundations/03_cellcomplex.ipynb",
+    "title": "CellComplex and shared topology",
+    "deps": "Core",
+    "sources": "ACADIA23_Day1; Building_Tower; CombinatorialSubComponents"
+  },
+  {
+    "id": "04",
+    "path": "01_Foundations/04_dictionaries.ipynb",
+    "title": "Dictionaries and semantic metadata",
+    "deps": "Core",
+    "sources": "04_dictionaries; ACADIA23_GML_D02_Topologicpy_Tutorial"
+  },
+  {
+    "id": "05",
+    "path": "01_Foundations/05_visualisation.ipynb",
+    "title": "Visualisation and communication",
+    "deps": "Core",
+    "sources": "05_visualisation; mesh_plot"
+  },
+  {
+    "id": "06",
+    "path": "02_Geometry_and_Modeling/06_profiles_openings.ipynb",
+    "title": "Profiles, holes and offsets",
+    "deps": "Core",
+    "sources": "FaceByOffsetArea; WireByHoleArea; WireByOffset_VariableOffsets; Chessboard"
+  },
+  {
+    "id": "07",
+    "path": "02_Geometry_and_Modeling/07_apertures.ipynb",
+    "title": "Apertures and host associations",
+    "deps": "Core",
+    "sources": "EnergyModel; RDF_BOT_Export; Chessboard"
+  },
+  {
+    "id": "08",
+    "path": "02_Geometry_and_Modeling/08_transforms_booleans.ipynb",
+    "title": "Transformations and Boolean modelling",
+    "deps": "Core",
+    "sources": "CSG; AlignVertices; 02_geometry_and_construction; 08_spatial_analysis"
+  },
+  {
+    "id": "09",
+    "path": "02_Geometry_and_Modeling/09_csg_expression.ipynb",
+    "title": "Constructive solid geometry expression graphs",
+    "deps": "Core",
+    "sources": "CSG; Provenance"
+  },
+  {
+    "id": "10",
+    "path": "02_Geometry_and_Modeling/10_mesh.ipynb",
+    "title": "Triangulation and mesh data",
+    "deps": "Core",
+    "sources": "06_meshing; ExportToGLB; mesh_plot"
+  },
+  {
+    "id": "11",
+    "path": "02_Geometry_and_Modeling/11_maximal_edges_faces.ipynb",
+    "title": "Maximal edges and faces",
+    "deps": "Core",
+    "sources": "PPTA_Analytical_Demonstrations; Edge_Face_Metrics"
+  },
+  {
+    "id": "12",
+    "path": "02_Geometry_and_Modeling/12_maximal_cells.ipynb",
+    "title": "Semantic aggregation of cells",
+    "deps": "Core",
+    "sources": "PPTA_Analytical_Demonstrations; PPTA_Timber_Framing_Provenance"
+  },
+  {
+    "id": "13",
+    "path": "02_Geometry_and_Modeling/13_maximal_wires_shells.ipynb",
+    "title": "Maximal wires and shells",
+    "deps": "Core",
+    "sources": "PPTA_Analytical_Demonstrations; ShellByDisjointFaces"
+  },
+  {
+    "id": "14",
+    "path": "02_Geometry_and_Modeling/14_provenance.ipynb",
+    "title": "Contents and procedural provenance",
+    "deps": "Core",
+    "sources": "Provenance; PPTA_Timber_Framing_Provenance"
+  },
+  {
+    "id": "15",
+    "path": "03_Spatial_Analysis/15_spatial_metrics.ipynb",
+    "title": "Spatial metrics and containment",
+    "deps": "Core",
+    "sources": "08_spatial_analysis; Edge_Face_Metrics; MEP"
+  },
+  {
+    "id": "16",
+    "path": "03_Spatial_Analysis/16_bvh_clash.ipynb",
+    "title": "Spatial indexing and clash detection",
+    "deps": "Core",
+    "sources": "BVH; MEP01; MEP02; Semantic_MEP_Space_Coordination_Reasoner"
+  },
+  {
+    "id": "17",
+    "path": "03_Spatial_Analysis/17_isovists.ipynb",
+    "title": "Isovists and visual access",
+    "deps": "Core",
+    "sources": "Isovist_Metrics; Isovist_Metrics.fixed; Space_Syntax_Gallery"
+  },
+  {
+    "id": "18",
+    "path": "03_Spatial_Analysis/18_clustering.ipynb",
+    "title": "Spatial clustering",
+    "deps": "Core",
+    "sources": "Clustering; Unsupervised_Learning"
+  },
+  {
+    "id": "19",
+    "path": "04_Graphs_and_Networks/19_tgraph_basics.ipynb",
+    "title": "TGraph fundamentals",
+    "deps": "Core",
+    "sources": "09_graphs_and_networks; GraphViz; Pyvis; AdjacentVerticesByCompassDirection"
+  },
+  {
+    "id": "20",
+    "path": "04_Graphs_and_Networks/20_graph_from_topology.ipynb",
+    "title": "Graphs from spatial topology",
+    "deps": "Core",
+    "sources": "Building_Tower; Outposts_Graph; ACADIA23_GML_D02_Topologicpy_Tutorial"
+  },
+  {
+    "id": "21",
+    "path": "04_Graphs_and_Networks/21_shortest_paths.ipynb",
+    "title": "Weighted and directed routing",
+    "deps": "Core",
+    "sources": "Shortest_Paths_With_Capacities; StreetNetworkAnalysis; BVH"
+  },
+  {
+    "id": "22",
+    "path": "04_Graphs_and_Networks/22_centrality.ipynb",
+    "title": "Centrality, depth and space syntax",
+    "deps": "Core",
+    "sources": "13_space_syntax; Betweenness_Centrality; pagerank; StreetNetworkAnalysis"
+  },
+  {
+    "id": "23",
+    "path": "04_Graphs_and_Networks/23_graph_abstraction.ipynb",
+    "title": "Graph abstraction: paths, line and quotient graphs",
+    "deps": "Core",
+    "sources": "LineGraph; QuotientGraph; Graph_Partition; PPTA_Analytical_Demonstrations"
+  },
+  {
+    "id": "24",
+    "path": "04_Graphs_and_Networks/24_graph_structure.ipynb",
+    "title": "Connectivity, bridges and graph matching",
+    "deps": "Core",
+    "sources": "Graph_Bridges_Cuts; GraphIsomrphismMatching; SubgraphMatching; GraphBooleans"
+  },
+  {
+    "id": "25",
+    "path": "04_Graphs_and_Networks/25_visibility_networks.ipynb",
+    "title": "Visibility, axial and segment networks",
+    "deps": "Core",
+    "sources": "Space_Syntax_Gallery; Space_Syntax_Gallery_2; StreetNetworkAnalysis"
+  },
+  {
+    "id": "26",
+    "path": "05_Interoperability_and_BIM/26_topology_exchange.ipynb",
+    "title": "Topology exchange: JSON and TPY",
+    "deps": "Core",
+    "sources": "10_data_exchange; ExportToGLB"
+  },
+  {
+    "id": "27",
+    "path": "05_Interoperability_and_BIM/27_cad_import.ipynb",
+    "title": "CAD and vector document import",
+    "deps": "Core + PDF/DXF extras",
+    "sources": "PDF_Import; WireByOffset_VariableOffsets; Space_Syntax_Gallery"
+  },
+  {
+    "id": "28",
+    "path": "05_Interoperability_and_BIM/28_ifc_geometry.ipynb",
+    "title": "IFC inspection and geometry extraction",
+    "deps": "Core",
+    "sources": "12_ifc_and_bim; GraphByIFCPath; IFC4-RV-Exporter"
+  },
+  {
+    "id": "29",
+    "path": "05_Interoperability_and_BIM/29_ifc_graph.ipynb",
+    "title": "IFC semantic graphs",
+    "deps": "Core",
+    "sources": "GraphByIFCPath; IFC_SpatialRelationshipsGraph; IFC_Explainable_Semantic_Building_Graph_Tutorial; GQL"
+  },
+  {
+    "id": "30",
+    "path": "05_Interoperability_and_BIM/30_ifc_analytical.ipynb",
+    "title": "IFC to analytical spatial models",
+    "deps": "Core + user IFC",
+    "sources": "EnergyModel; IFC_Healing_Semantic_Relationships; IFC_SpatialRelationshipsGraph"
+  },
+  {
+    "id": "31",
+    "path": "05_Interoperability_and_BIM/31_energy_exchange.ipynb",
+    "title": "Analytical geometry to energy models",
+    "deps": "Core + OpenStudio",
+    "sources": "14_energy_analysis; EnergyModel"
+  },
+  {
+    "id": "32",
+    "path": "05_Interoperability_and_BIM/32_honeybee.ipynb",
+    "title": "Honeybee and HBJSON exchange",
+    "deps": "Core + honeybee-core + honeybee-energy",
+    "sources": "import_HBJSON; EnergyModel"
+  },
+  {
+    "id": "33",
+    "path": "06_Semantics_and_AI/33_rdf_graph.ipynb",
+    "title": "Graph databases and RDF",
+    "deps": "Core + rdflib",
+    "sources": "11_graph_databases; RDF_BOT_Export; RDF_BOT_Import; Neo4j; Kuzu; NEO4J_House_Export"
+  },
+  {
+    "id": "34",
+    "path": "06_Semantics_and_AI/34_gql.ipynb",
+    "title": "Querying property graphs with GQL",
+    "deps": "Core",
+    "sources": "GQL; GraphRAG01; GraphRAG02; GraphRAG03"
+  },
+  {
+    "id": "35",
+    "path": "06_Semantics_and_AI/35_ontology_reasoning.ipynb",
+    "title": "RDF ontology and reasoning",
+    "deps": "Core + rdflib",
+    "sources": "TopologicPy_Reasoner_Demo; IFC_Explainable_Semantic_Building_Graph_Tutorial; Semantic_MEP_Space_Coordination_Reasoner"
+  },
+  {
+    "id": "36",
+    "path": "06_Semantics_and_AI/36_llm.ipynb",
+    "title": "Language models and structured output",
+    "deps": "Core + optional OpenAI SDK/API key",
+    "sources": "GraphRAG01; GraphRAG02; GraphRAG03; GraphRAGTopologicPy_POC-3_Claude"
+  },
+  {
+    "id": "37",
+    "path": "06_Semantics_and_AI/37_ann.ipynb",
+    "title": "Artificial neural networks with ANN",
+    "deps": "Core + torch",
+    "sources": "ANN-new"
+  },
+  {
+    "id": "38",
+    "path": "06_Semantics_and_AI/38_graph_ml.ipynb",
+    "title": "Graph machine learning with TGraph and PyG",
+    "deps": "Core + torch + torch-geometric",
+    "sources": "15_graph_machine_learning; ACADIA23_BGR_TrainingValidationTesting; DGL-Classification-CSV; DGL-Classification-DGCNN; PyG-new; PyG_BGR_Classification; dataset-testing-PyG-local"
+  },
+  {
+    "id": "39",
+    "path": "06_Semantics_and_AI/39_pyg_runner.ipynb",
+    "title": "TopologicPy PyG: dataset and training workflow",
+    "deps": "Core + torch + torch-geometric",
+    "sources": "PyG-new; PyG_BGR_Classification; dataset-testing-PyG-local; ACADIA23_GraphCSVImport"
+  },
+  {
+    "id": "40",
+    "path": "07_Design_Workflows/40_parametric_optimisation.ipynb",
+    "title": "Parametric design and optimisation",
+    "deps": "Core",
+    "sources": "07_parametric_design; GA; MSD; MSD02; ANN-new"
+  },
+  {
+    "id": "41",
+    "path": "07_Design_Workflows/41_parametric_building.ipynb",
+    "title": "Parametric multi-storey building",
+    "deps": "Core",
+    "sources": "Building_Tower; ACADIA23_BuildingGenerator; Roof; PPTA_Timber_Framing_Sequence"
+  },
+  {
+    "id": "42",
+    "path": "07_Design_Workflows/42_shape_grammar.ipynb",
+    "title": "Shape grammars and rule application",
+    "deps": "Core",
+    "sources": "ShapeGrammar_WithProvenance_Tutorial; GraphGrammars"
+  },
+  {
+    "id": "43",
+    "path": "07_Design_Workflows/43_construction_representations.ipynb",
+    "title": "Construction from maximal geometry",
+    "deps": "Core",
+    "sources": "PPTA_Timber_Framing_Sequence; PPTA_Timber_Framing_Provenance; PPTA_Analytical_Demonstrations"
+  },
+  {
+    "id": "44",
+    "path": "07_Design_Workflows/44_integrated_workflow.ipynb",
+    "title": "Capstone: spatial model to analysis and exchange",
+    "deps": "Core",
+    "sources": "16_integrated_workflow; Building_Tower; PPTA_Analytical_Demonstrations"
+  }
+]

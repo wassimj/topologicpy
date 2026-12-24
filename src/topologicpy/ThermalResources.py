@@ -191,7 +191,7 @@ def schedule_record(schedule, schedules, kind="fractional"):
     return key
 
 
-def space_program(space,schedules):
+def space_program(space,schedules,include_ventilation=True):
     """Resolve actual Space/SpaceType loads for the supported audited seed schema."""
     st=optional(space.spaceType())
     out={"source_type":st.nameString() if st is not None else space.nameString()}
@@ -234,8 +234,8 @@ def space_program(space,schedules):
         out["infiltration"]=dict(flow=density(x,"flowperExteriorSurfaceArea"),schedule=ref(x.schedule()),
             coefficients=[x.constantTermCoefficient(),x.temperatureTermCoefficient(),
                           x.velocityTermCoefficient(),x.velocitySquaredTermCoefficient()])
-    x=optional(space.designSpecificationOutdoorAir())
-    if x is None and st is not None:x=optional(st.designSpecificationOutdoorAir())
+    x=optional(space.designSpecificationOutdoorAir()) if include_ventilation else None
+    if include_ventilation and x is None and st is not None:x=optional(st.designSpecificationOutdoorAir())
     if x is not None:
         out["ventilation"]=dict(method=x.outdoorAirMethod(),per_person=x.outdoorAirFlowperPerson(),
             per_area=x.outdoorAirFlowperFloorArea(),per_zone=x.outdoorAirFlowRate(),

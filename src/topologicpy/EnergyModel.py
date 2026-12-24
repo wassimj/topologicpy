@@ -503,7 +503,9 @@ class EnergyModel:
                 returnReport: bool = False,
                 spaceTypeAliases: dict = None,
                 spaceClassificationMap: dict = None,
-                additionalTemplatePaths: list = None):
+                additionalTemplatePaths: list = None,
+                idealLoadsMode: str = "explicit",
+                ventilationPersonBasis: str = "scheduled"):
         """
             Creates an EnergyModel from the input topology and parameters.
 
@@ -577,6 +579,13 @@ class EnergyModel:
             Geometry-free OSM libraries from which missing space types and their
             dependent loads/schedules are cloned. Primary envelope set retained;
             ambiguous duplicate categories require an explicit mapping.
+        idealLoadsMode : str, optional
+            "explicit" (default) creates a sensible unlimited ZoneHVACIdealLoadsAirSystem
+            with the space-type outdoor air specification, no recovery, economizer
+            or humidity control. "implicit" preserves the previous template behavior.
+        ventilationPersonBasis : str, optional
+            "scheduled" (default) uses occupancy-scheduled per-person ventilation;
+            "design" uses design population. Applies to explicit systems only.
 
         Returns
         -------
@@ -584,6 +593,13 @@ class EnergyModel:
             The created OSM model, optionally paired with an assignment report.
 
         """
+        if idealLoadsMode not in ("explicit", "implicit"):
+            raise ValueError("idealLoadsMode must be explicit or implicit.")
+        if ventilationPersonBasis not in ("scheduled", "design"):
+            raise ValueError("ventilationPersonBasis must be scheduled or design.")
+        if idealLoadsMode == "implicit" and ventilationPersonBasis != "scheduled":
+            raise ValueError("ventilationPersonBasis is only configurable for explicit ideal loads.")
+        from topologicpy.IdealLoads import configure
         geometry_mantissa = max(12, int(mantissa))
         if spaceNameKey in ("TPY_name","TOPOLOGIC_name"):
             spaceNameKey = nameKey
@@ -1212,7 +1228,7 @@ class EnergyModel:
             osThermalZone.setName(osSpaceName + "_THERMAL_ZONE")
             policy=assignment["conditioning"]
             conditioned=policy["mode"]!="unconditioned"
-            osThermalZone.setUseIdealAirLoads(conditioned)
+            osThermalZone.setUseIdealAirLoads(conditioned and idealLoadsMode == "implicit")
             if cellVolume is not None:
                 try:
                     osThermalZone.setVolume(cellVolume)
@@ -1222,6 +1238,10 @@ class EnergyModel:
                 osThermalZone.setThermostatSetpointDualSetpoint(thermostat_for(policy["heating"],policy["cooling"]))
             osThermalZone.additionalProperties().setFeature("TPY_conditioning",policy["mode"])
             osSpace.setThermalZone(osThermalZone)
+            if conditioned and idealLoadsMode == "explicit":
+                system = configure(osModel, osThermalZone, osSpace, person_basis=ventilationPersonBasis)
+                assignment["ideal_loads_system"] = system.nameString()
+            assignment["ideal_loads_mode"] = idealLoadsMode if conditioned else "unconditioned"
 
             osSpaces.append(osSpace)
 
@@ -1317,12 +1337,25 @@ class EnergyModel:
             record["floor_area_m2"]=float(space.floorArea())
             space.additionalProperties().setFeature("TPY_spaceAssignment",json.dumps(record,ensure_ascii=False,sort_keys=True))
         assignment_report=summarize(assignments)
-        assignment_report.update(default_space_type=defaultSpaceType,template=os.path.basename(str(osModelPath)),
+        assignment_report.update(ideal_loads_mode=idealLoadsMode, ventilation_person_basis=ventilationPersonBasis,
+                                 default_space_type=defaultSpaceType,template=os.path.basename(str(osModelPath)),
                                  additional_templates=[os.path.basename(str(x)) for x in additionalTemplatePaths or []])
         osModel.getBuilding().additionalProperties().setFeature("TPY_spaceClassificationReport",
             json.dumps(assignment_report,ensure_ascii=False,sort_keys=True))
         osModel.purgeUnusedResourceObjects()
         return (osModel,assignment_report) if returnReport else osModel
+
+    @staticmethod
+    def ExplicitIdealLoads(model, ventilationPersonBasis="scheduled", returnReport=False):
+        """Return a clone with legacy implicit ideal loads made explicit.
+
+        Existing explicit systems are validated and preserved; unsupported HVAC,
+        multiple spaces per zone and unsupported controls raise ValueError.
+        The input OSM is never modified.
+        """
+        from topologicpy.IdealLoads import migrate
+        result, report = migrate(model, ventilationPersonBasis)
+        return (result, report) if returnReport else result
 
     @staticmethod
     def ColumnNames(model, reportName, tableName):

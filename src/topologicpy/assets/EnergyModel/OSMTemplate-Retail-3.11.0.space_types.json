@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "default_space_type": "Retail | Retail",
+  "mapping": {
+    "Retail": "Retail | Retail",
+    "Office": "Retail | Office",
+    "MeetingRoom": "Retail | MeetingRoom",
+    "Parking": "Retail | Parking",
+    "Corridor": "Retail | Corridor",
+    "Stair": "Retail | Stair",
+    "Lobby": "Retail | Lobby",
+    "Restroom": "Retail | Restroom",
+    "Storage": "Retail | Storage",
+    "MechanicalRoom": "Retail | MechanicalRoom",
+    "ElectricalRoom": "Retail | ElectricalRoom",
+    "ITRoom": "Retail | ITRoom",
+    "BreakRoom": "Retail | BreakRoom"
+  },
+  "template": "OSMTemplate-Retail-3.11.0.osm",
+  "notes": "Generic design/load seed. No regulatory compliance claim."
+}

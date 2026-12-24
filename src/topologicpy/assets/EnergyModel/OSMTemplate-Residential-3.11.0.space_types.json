@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "default_space_type": "Generic Room",
+  "mapping": {
+    "LivingRoom": "Living Room",
+    "Bedroom": "Bedroom",
+    "Kitchen": "Kitchen",
+    "Bathroom": "Bathroom",
+    "Restroom": "Bathroom",
+    "Corridor": "Circulation",
+    "Stair": "Circulation",
+    "Lobby": "Circulation",
+    "Storage": "Storage",
+    "Garage": "Garage",
+    "Attic": "Attic",
+    "Unconditioned": "Unconditioned",
+    "Shaft": "Unconditioned",
+    "Plenum": "Unconditioned",
+    "Void": "Unconditioned"
+  },
+  "template": "OSMTemplate-Residential-3.11.0.osm"
+}

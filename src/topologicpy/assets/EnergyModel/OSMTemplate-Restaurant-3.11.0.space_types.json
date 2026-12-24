@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "default_space_type": "Restaurant | Restaurant",
+  "mapping": {
+    "Restaurant": "Restaurant | Restaurant",
+    "DiningRoom": "Restaurant | DiningRoom",
+    "CommercialKitchen": "Restaurant | CommercialKitchen",
+    "Office": "Restaurant | Office",
+    "Corridor": "Restaurant | Corridor",
+    "Stair": "Restaurant | Stair",
+    "Lobby": "Restaurant | Lobby",
+    "Restroom": "Restaurant | Restroom",
+    "Storage": "Restaurant | Storage",
+    "MechanicalRoom": "Restaurant | MechanicalRoom",
+    "ElectricalRoom": "Restaurant | ElectricalRoom",
+    "ITRoom": "Restaurant | ITRoom",
+    "BreakRoom": "Restaurant | BreakRoom"
+  },
+  "template": "OSMTemplate-Restaurant-3.11.0.osm",
+  "notes": "Generic design/load seed. No regulatory compliance claim."
+}

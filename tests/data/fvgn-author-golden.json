@@ -1,0 +1,16 @@
+{
+  "commit": "668cce81546868c7e4cc1b9340690b6cc296fd50",
+  "url": "https://github.com/Litianyu141/Finite-Volume-Graph-Network/commit/668cce81546868c7e4cc1b9340690b6cc296fd50",
+  "description": "Unmodified author model/core, normalized update, loss and autograd; compact core width 8 / 2 blocks on CPU.",
+  "compatibility": "PyG Data.keys iterable/callable API adapter only; no numerical source edits.",
+  "fixture_sha256": "c414f7da1c50e20a0171222f6033673b1a728b4d1ecae98c2badf916a24c39ad",
+  "parity": {
+    "decoder": 0.0,
+    "update": 0.0,
+    "target": 0.0,
+    "face_target": 0.0,
+    "continuity": 0.0,
+    "loss": 0.0,
+    "gradient_max_error": 1.1920928955078125e-07
+  }
+}

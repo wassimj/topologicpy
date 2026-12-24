@@ -26,3 +26,28 @@ assets/syntopy_master.afdesign~lock~
 # All pycache files
 __pycache__/
 *.py[cod]
+
+# Local build and cleanup outputs; required JSON resources
+/.pytest_cache/
+/.vscode/
+.ipynb_checkpoints/
+/dist/
+/src/*.egg-info/
+/*.egg-info/
+/docs/build/
+/backups/
+/.csg_fix2_backup/
+/patch-backups/
+/failed_tests.txt
+/failed_tests.xml
+/skipped-tests.txt
+/assets/EnergyModel/OSMTemplate-*/run/
+/assets/EnergyModel/OSMTemplate-*/measures/
+/assets/EnergyModel/OSMTemplate-*/files/
+/assets/MachineLearning/training_dataset/outputs/
+!src/topologicpy/assets/EnergyModel/*.json
+!tests/backend_exceptions.json
+!tests/data/energy-curved-end-wall.json
+!tests/data/fvgn-author-golden.json
+!tools/archetype_catalog.json
+!training/catalog.json

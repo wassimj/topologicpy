@@ -1,0 +1,5 @@
+{
+  "topologic_core": {
+    "test_Booleans.py::test_boolean_subtopology_counts[intersection-cellcomplex]": "Known TopologicCore legacy defect: CellComplex intersection duplicates cells; the public API contract expects 3 cells."
+  }
+}

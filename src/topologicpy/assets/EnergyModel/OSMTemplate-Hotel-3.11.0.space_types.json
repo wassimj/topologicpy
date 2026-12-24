@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "default_space_type": "Hotel | HotelGuestRoom",
+  "mapping": {
+    "HotelGuestRoom": "Hotel | HotelGuestRoom",
+    "Laundry": "Hotel | Laundry",
+    "Restaurant": "Hotel | Restaurant",
+    "CommercialKitchen": "Hotel | CommercialKitchen",
+    "MeetingRoom": "Hotel | MeetingRoom",
+    "Office": "Hotel | Office",
+    "Gymnasium": "Hotel | Gymnasium",
+    "Parking": "Hotel | Parking",
+    "Corridor": "Hotel | Corridor",
+    "Stair": "Hotel | Stair",
+    "Lobby": "Hotel | Lobby",
+    "Restroom": "Hotel | Restroom",
+    "Storage": "Hotel | Storage",
+    "MechanicalRoom": "Hotel | MechanicalRoom",
+    "ElectricalRoom": "Hotel | ElectricalRoom",
+    "ITRoom": "Hotel | ITRoom",
+    "BreakRoom": "Hotel | BreakRoom"
+  },
+  "template": "OSMTemplate-Hotel-3.11.0.osm",
+  "notes": "Generic design/load seed. No regulatory compliance claim."
+}
