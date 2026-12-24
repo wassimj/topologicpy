@@ -60,9 +60,40 @@ def test_graph_roundtrip(method,tmp_path):
     altered=T.ByGraph(changed)
     node=next(x for x in altered["nodes"] if x["id"]==d["TPY_id"])
     assert node["capacity_j_k"]==d["TPY_capacity_j_k"]
-    path=tmp_path/"graph.graphml";T.ExportToGraphML(g,path)
-    import networkx as nx
-    x=nx.read_graphml(path);assert x.number_of_nodes()==len(g["nodes"]);assert x.number_of_edges()==len(g["edges"])
+    # Inspect the GraphML interchange format with the standard library.
+    # TGraph construction/reimport was tested above; NetworkX is not required.
+    import xml.etree.ElementTree as ET
+    path=tmp_path/"graph.graphml"
+    assert T.ExportToGraphML(g,path)
+    ns={"g":"http://graphml.graphdrawing.org/xmlns"}
+    root=ET.parse(path).getroot()
+    assert root.tag=="{http://graphml.graphdrawing.org/xmlns}graphml"
+    xml_graph=root.find("g:graph",ns)
+    assert xml_graph is not None
+    assert xml_graph.get("edgedefault")=="undirected"
+    nodes=xml_graph.findall("g:node",ns)
+    edges=xml_graph.findall("g:edge",ns)
+    assert len(nodes)==len(g["nodes"])
+    assert len(edges)==len(g["edges"])
+
+    def payload(element):
+        data=element.find('g:data[@key="payload"]',ns)
+        assert data is not None and data.text is not None
+        return json.loads(data.text)
+
+    portable=T.Graph(g,asDictionary=True)
+    assert payload(xml_graph)==portable["metadata"]
+    by_xml_id={n.get("id"):payload(n) for n in nodes}
+    assert len(by_xml_id)==len(nodes)
+    assert {n["id"]:n for n in by_xml_id.values()}=={n["id"]:n for n in g["nodes"]}
+    expected_edges={e["id"]:e for e in g["edges"]}
+    assert len({e.get("id") for e in edges})==len(edges)
+    for edge in edges:
+        record=payload(edge)
+        assert record==expected_edges[edge.get("id")]
+        assert by_xml_id[edge.get("source")]["id"]==record["source"]
+        assert by_xml_id[edge.get("target")]["id"]==record["target"]
+        assert edge.get("directed")==("true" if record.get("directed",False) else "false")
     assert len(T.ExportToCSV(g,tmp_path/"csv"))==2
     r=T.Run(g,weather=weather(2),warmupDays=0,includeNodeResults=True,includeEdgeResults=True)
     T.ExportResultsToJSON(r,tmp_path/"r.json");T.ExportResultsToCSV(r,tmp_path/"r.csv")

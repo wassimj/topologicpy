@@ -558,6 +558,9 @@ def test_import_uses_injected_dependencies_without_pip_install(monkeypatch):
 def test_lookup_wrappers_string_and_export_to_hbjson(monkeypatch, tmp_path):
     module = _load_honeybee(monkeypatch)
     Honeybee = module.Honeybee
+    # This test exercises the built-in library using injected fake modules.
+    # Keep its behaviour independent of installed seed catalogue assets.
+    monkeypatch.setattr(Honeybee, "_SeedCatalog", staticmethod(lambda path=None: None))
 
     assert Honeybee.ConstructionSetByIdentifier("Default Generic Construction Set") == {
         "kind": "construction_set",
@@ -590,6 +593,33 @@ def test_lookup_wrappers_string_and_export_to_hbjson(monkeypatch, tmp_path):
     assert written_path.exists()
     assert json.loads(written_path.read_text())["identifier"] == "Exported"
     assert Honeybee.ExportToHBJSON(model, str(written_path), overwrite=False) is None
+
+
+def test_seed_program_lookup_and_listing_dispatch(monkeypatch):
+    module = _load_honeybee(monkeypatch)
+    Honeybee = module.Honeybee
+
+    # Test seed catalogue dispatch separately from the SDK constructors.
+    catalog = {"programs": {"TPY_TestSeed": {}}}
+    monkeypatch.setattr(Honeybee, "_SeedCatalog", staticmethod(lambda path=None: catalog))
+    calls = []
+
+    def seed_program(identifier, seed_catalog, schedule_cache=None):
+        assert seed_catalog is catalog
+        calls.append((identifier, schedule_cache))
+        return {"kind": "seed_program", "identifier": identifier}
+
+    monkeypatch.setattr(Honeybee, "_SeedProgram", staticmethod(seed_program))
+    assert Honeybee.ProgramTypeByIdentifier("TPY_TestSeed") == {
+        "kind": "seed_program", "identifier": "TPY_TestSeed"
+    }
+    assert Honeybee.ProgramTypeByIdentifier("Generic Office Program") == {
+        "kind": "program_type", "identifier": "Generic Office Program"
+    }
+    programs, identifiers = Honeybee.ProgramTypes()
+    assert identifiers == ["Generic Office Program", "Residential", "TPY_TestSeed"]
+    assert programs[-1] == {"kind": "seed_program", "identifier": "TPY_TestSeed"}
+    assert calls == [("TPY_TestSeed", None), ("TPY_TestSeed", {})]
 
 
 def test_by_hbjson_dictionary_rejects_invalid_input_and_returns_standard_shape(monkeypatch):
