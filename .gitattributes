@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# OpenStudio seeds use LF-canonical SHA-256 checksums.
+*.osm text eol=lf

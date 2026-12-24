@@ -16,6 +16,16 @@ CONSTRUCTION_FILE = "TPY_ThermalConstructions-3.11.0.json"
 ASSETS = Path(__file__).resolve().parent / "assets" / "EnergyModel"
 
 
+def osm_seed_sha256(path):
+    """Return the SHA-256 of an OSM seed with CRLF normalised to LF.
+
+    OSM files are text. Git and Windows editors can change the line ending
+    convention without changing the underlying model. The portable resource
+    catalogues use LF-canonical bytes; all other byte changes are significant.
+    """
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
 def load_resources(archetype="MixedUse", assets=None):
     """Read and verify the paired portable resource catalogues."""
     folder = Path(assets) if assets is not None else ASSETS
@@ -29,7 +39,7 @@ def load_resources(archetype="MixedUse", assets=None):
     if p["source_sha256"] != c["source_sha256"]:
         raise ValueError("Construction and program catalogues refer to different OSM seeds.")
     seed = folder / p["template"]
-    if seed.is_file() and hashlib.sha256(seed.read_bytes()).hexdigest() != p["source_sha256"]:
+    if seed.is_file() and osm_seed_sha256(seed) != p["source_sha256"]:
         raise ValueError("OSM seed has changed; regenerate both portable catalogues.")
     return programs, constructions
 
@@ -150,7 +160,7 @@ def build_construction_catalogue(assets, output):
             raise ValueError("Could not load "+str(path))
         archetype = path.stem[len("OSMTemplate-"):-len("-3.11.0")]
         cat["archetypes"][archetype] = {"template": path.name,
-            "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), **construction_set_record(model)}
+            "source_sha256": osm_seed_sha256(path), **construction_set_record(model)}
     if not cat["archetypes"]:
         raise ValueError("No matching OSM seeds found.")
     output.write_text(json.dumps(cat, ensure_ascii=False, indent=2, allow_nan=False)+"\n", encoding="utf-8")

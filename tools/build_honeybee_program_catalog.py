@@ -3,6 +3,7 @@ Run using OpenStudio SDK 3.11.0. No geometry/constructions/HVAC are transferred.
 """
 import json,hashlib,re,argparse
 from pathlib import Path
+from topologicpy.ThermalResources import osm_seed_sha256
 import openstudio as o
 parser=argparse.ArgumentParser()
 parser.add_argument("assets",type=Path)
@@ -44,7 +45,7 @@ for path in sorted(args.assets.glob("OSMTemplate-*-3.11.0.osm")):
     side=json.loads(path.with_suffix(".space_types.json").read_text())
     m=o.osversion.VersionTranslator().loadModel(o.path(str(path))).get()
     groups=catalog["archetypes"]
-    groups[group]={"template":path.name,"source_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"mapping":side["mapping"],"default":side["default_space_type"],"space_types":{}}
+    groups[group]={"template":path.name,"source_sha256":osm_seed_sha256(path),"mapping":side["mapping"],"default":side["default_space_type"],"space_types":{}}
     for st in sorted(m.getSpaceTypes(),key=lambda x:x.nameString()):
         name=st.nameString()
         # Distinct IDs per archetype/native OSM space type, stable across executions.
