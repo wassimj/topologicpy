@@ -36,13 +36,31 @@ def graph(method="7R2C"):
                      schedules={"off":{"kind":"fractional","default":profile,"holiday":profile,
                          "summer":profile,"winter":profile,"rules":[]}})
 
+def _assert_numeric_tree_close(actual, expected, path):
+    """Keep keys and shapes exact, allowing round-off between solver paths."""
+    if isinstance(expected, dict):
+        assert actual.keys() == expected.keys(), path
+        for key, value in expected.items():
+            _assert_numeric_tree_close(actual[key], value, f"{path}.{key}")
+        return
+    assert np.shape(actual) == np.shape(expected), path
+    assert np.isfinite(actual).all() and np.isfinite(expected).all(), path
+    np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-10,
+                               equal_nan=False, err_msg=path)
+
+
 @pytest.mark.parametrize("method",["5R1C","7R2C","ElementRC"])
 def test_components_no_physics_change(method):
     g=graph(method);w=weather()
-    a=T.Run(g,weather=w,warmupDays=2)
-    b=T.Run(g,weather=w,warmupDays=2,includeDiagnostics=True)
-    assert a["building"]==b["building"]
-    assert a["zones"]==b["zones"]
+    # Diagnostics use the reference solver. Isolate the effect of reporting
+    # from the small rounding differences introduced by the optimised solve.
+    auto = T.Run(g, weather=w, warmupDays=2)
+    reference = T.Run(g, weather=w, warmupDays=2, solver="reference")
+    b = T.Run(g, weather=w, warmupDays=2, includeDiagnostics=True)
+    assert auto["timestamps"] == reference["timestamps"] == b["timestamps"]
+    for key in ("building", "zones"):
+        assert reference[key] == b[key]
+        _assert_numeric_tree_close(auto[key], b[key], key)
     comp=b["components"];cs=comp["building_series"]
     assert max(abs(v) for v in cs["balance_residual_w"])<1e-7
     assert cs["ventilation_m3_s"]==pytest.approx([.006]*48)

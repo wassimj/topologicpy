@@ -75,7 +75,7 @@ version = {attr = "topologicpy.__version__"}
 minversion = "6.0.0"
 testpaths = ["tests"]
 python_files = "test*.py"
-addopts = "-nauto --strict-markers --strict-config -v"
+addopts = "-nauto --strict-markers --strict-config --tb=short"
 # always run in parallel (requires pytest-xdist to be installed)
 # and enable strict mode: require all markers
 # to be defined and raise on invalid config values
