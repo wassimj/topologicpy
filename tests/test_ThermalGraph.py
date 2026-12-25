@@ -619,3 +619,103 @@ def test_v082_paired_annual(tmp_path):
     a,b=r["hourly"]["native"],r["hourly"]["pybuildingenergy"]
     b["forcing_audit_pass"]=False
     with pytest.raises(ValueError,match="forcing"):G.Compare(a,b)
+
+def _graph83():
+    g=G.ValidationCases()["light"]
+    for e in g["edges"]:
+        c=e["record"]["construction"]
+        c["TPY_films"]=dict(inside_convective=2.2,inside_radiative=5.13,outside_convective=11.9,outside_radiative=4.14)
+        c["TPY_sky_deficit_k"]=11.
+        if c["kind"]=="glazing":
+            c["TPY_recess_m"]=[2.,2.,1.,.5,1.]
+            c["TPY_g_table"]=dict(angles_deg=[0,45,90],g=[.55,.46,0.],diffuse=.42)
+    return g
+
+@pytest.mark.parametrize("step",[1800,3600])
+def test_v083_radiation_reference(step):
+    g=_graph83()
+    m=G.NativeModel(g,solar_model="surface")
+    w=_v08_weather(96)
+    a=T.Run(m,weather=w,timestep=step,warmupDays=1)
+    assert a["diagnostics"]["single_zone_batch"]
+    _v08_assert_same(a,T.Run(m,weather=w,timestep=step,warmupDays=1,solver="reference"))
+    with pytest.raises(ValueError,match="engine-specific"):G.Translate(g,backend="pybuildingenergy")
+
+def test_v083_invalid_optics():
+    m=G.NativeModel(_graph83())
+    next(s for s in m["surfaces"] if s["kind"]=="window")["construction"]["TPY_g_table"]["g"][1]=1.2
+    with pytest.raises(ValueError,match="angular g"):T.Run(m,weather=_v08_weather(24))
+
+def test_v083_visibility_and_optical_balance():
+    from topologicpy.ThermalModel import _Network,_window_beam_visibility
+    net=_Network(G.NativeModel(_graph83()))
+    np.testing.assert_allclose(_window_beam_visibility(net,np.array([0.,-1.,0.])),[1.])
+    np.testing.assert_allclose(_window_beam_visibility(net,np.array([0.,-1.,1.])),[.75])
+    np.testing.assert_allclose(_window_beam_visibility(net,np.array([2.,-1.,1.])),[0.])
+    w=_v08_weather(24)
+    for row in w["records"]:
+        data=net.solar_inputs(row,dt.datetime.fromisoformat(row["timestamp"]),w["location"])
+        _,gain,short,inward,conv,incident,reflected,outward,beam,diffuse=data
+        np.testing.assert_allclose(gain+reflected+outward,incident,atol=1.e-8)
+        np.testing.assert_allclose(beam+diffuse,short,atol=1.e-8)
+
+def test_v083_persist_before_failure(tmp_path,monkeypatch):
+    pytest.importorskip("pybuildingenergy")
+    g=G.ValidationCases()["light"]
+    file=epw(tmp_path/"trial.epw",True)
+    cache=tmp_path/"runs"
+    real=G.RunAnnual
+    names=[]
+    def interrupted(graph,backend,**kwargs):
+        names.append(backend)
+        if backend=="pybuildingenergy":raise RuntimeError("interruption")
+        return real(graph,backend=backend,**kwargs)
+    monkeypatch.setattr(G,"RunAnnual",staticmethod(interrupted))
+    for i in (1,2):
+        with pytest.raises(RuntimeError,match="interruption"):G.BenchmarkAnnual(g,file,cacheFolder=cache)
+    assert names==["native","pybuildingenergy","pybuildingenergy"]
+    assert len(list(cache.glob("native_*.gz")))==1
+    with pytest.raises(RuntimeError):G.BenchmarkAnnual(g,file,cacheFolder=cache,holidays=["01-02"])
+    assert len(list(cache.glob("native_*.gz")))==2
+
+
+def test_v084_fabric_cases():
+    for case in (600,610,620,630,640,650,660,670,680,685,695,900,910,920,930,940,950,960,980,985,995):
+        g=G.Standard140Case(case)
+        model=G.NativeModel(g)
+        assert len(model["zones"])==(2 if case==960 else 1)
+        assert sum(x["area_m2"] for x in model["surfaces"] if x["kind"]=="window")==12
+        for s in model["surfaces"]:
+            if s["kind"]=="floor":assert s["shade_factor"]==0
+            if s["kind"]=="roof" and case in (680,695,980,995):
+                assert s["construction"]["capacity_j_m2k"]==pytest.approx(.01*950*840+.4*12*840+.019*530*900)
+    with pytest.raises(ValueError):G.Standard140Case(777)
+
+
+@pytest.mark.parametrize("solver",["auto","reference"])
+def test_v084_exact_scheduled_setpoint(solver):
+    model=G.NativeModel(G.Standard140Case(685))
+    z=T.Run(model,weather=_v08_weather(),warmupDays=0,solver=solver)["zones"]["Test"]
+    np.testing.assert_allclose(z["air_c"],20,rtol=0,atol=1e-7)
+    assert max(z["heating_w"])>0 and max(z["cooling_w"])>0
+    assert not np.any(np.array(z["heating_w"])*np.array(z["cooling_w"]))
+
+
+def test_v084_complete_and_signed():
+    cases=(600,610,620,630,640,650,660,670,680,685,695,900,910,920,930,940,950,960,980,985,995)
+    a={i:dict(heat=i,cool=i) for i in cases}
+    result=G.Standard140Score(a)
+    assert len(result["checks"])==40
+    assert all(g["status"]=="UNVERIFIED" for g in result["groups"])
+    assert [c["MWh"] for c in result["checks"] if c["test"]=="900-910"]==[-10,-10]
+    with pytest.raises(ValueError):G.Standard140Score(a,[])
+    with pytest.raises(ValueError):G.Standard140Score({600:a[600]})
+    a[600]["heat"]=float("nan")
+    with pytest.raises(ValueError):G.Standard140Score(a)
+
+
+def test_v084_invalid_interpolation():
+    m=G.NativeModel(G.Standard140Case(600))
+    for s in m["surfaces"]:
+        if s["kind"]=="window":s["construction"]["TPY_g_table"]["interpolation"]="unknown"
+    with pytest.raises(ValueError,match="interpolation"):T.Run(m,weather=_v08_weather(),warmupDays=0)

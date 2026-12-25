@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Wassim Jabi
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Engine-independent attributed building thermal multigraph (TPY v0.8.1).
+"""Engine-independent attributed building thermal multigraph (TPY v0.8.4).
 
 Zone vertices hold complete operating programs; surface edges hold complete
 constructions and geometry. Boundary vertices are explicit. A numerical RC
@@ -520,6 +520,10 @@ class ThermalGraph:
         """Compile a canonical graph into native RC or external JSON inputs."""
         backend=backend.lower()
         if backend=="native":return ThermalGraph.NativeModel(graph,**kwargs)
+        if backend in ("pybuildingenergy","eureca") and any(
+            any(k in e["record"].get("construction",{}) for k in ("TPY_recess_m","TPY_g_table","TPY_films","TPY_sky_deficit_k"))
+            for e in graph["edges"]):
+            raise ValueError("Explicit native optical, shading or film inputs require an independent engine-specific translation.")
         if backend=="pybuildingenergy":return _pbe_translate(graph,**kwargs)
         if backend=="eureca":return _eureca_translate(graph,**kwargs)
         raise ValueError("Unknown backend: "+backend)
@@ -589,13 +593,45 @@ class ThermalGraph:
 
     @staticmethod
     def BenchmarkAnnual(graph, weatherFilePath, method="ElementRC", holidays=None, keepHourly=False,
-                        progress=None, nativeFirst=True):
+                        progress=None, nativeFirst=True, cacheFolder=None, refresh=False):
         """Pair a native annual run with pyBuildingEnergy 2.5.0. No calibration.
         Both engines use 2009 with December repeated by date. Timings include
         translation and normalisation. Optional psutil samples process RSS
         (including retained objects) every 20 ms. Use isolated runs for memory studies.
+        Set cacheFolder to persist each completed engine independently. Use
+        refresh=True for fresh measurements. Cache hits carry historical time only.
         """
-        import threading
+        # Cache only complete normalised engine results. No pickle or solver state.
+        import threading, tempfile, os, gzip, re, platform
+        holidays=sorted(set(holidays or []))
+        def fingerprint(name):
+            files=["ThermalGraph.py","ThermalGlazing.py","ThermalModel.py"]
+            deps=["numpy","scipy"]+([] if name=="native" else ["pybuildingenergy","pandas","pvlib"])
+            spec=dict(schema=1,graph=key,weather=sha,holidays=holidays,engine=name,
+                method=method if name=="native" else "ISO52016",python=platform.python_version(),
+                packages={k:importlib.metadata.version(k) for k in deps},
+                code={k:hashlib.sha256(Path(__file__).with_name(k).read_bytes()).hexdigest() for k in files})
+            return hashlib.sha256(json.dumps(spec,sort_keys=True).encode()).hexdigest()
+        def persist(path,token,data):
+            tmp=None
+            try:
+                with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:tmp=Path(f.name)
+                with gzip.open(tmp,"wt",encoding="utf-8",compresslevel=2) as f:
+                    json.dump(dict(key=token,result=data),f,allow_nan=False,separators=(",",":"))
+                os.replace(tmp,path)
+            finally:
+                if tmp:tmp.unlink(missing_ok=True)
+        def eta(message):
+            match=re.search(r"(\d+)/(\d+)",str(message))
+            if match:
+                i,n=map(int,match.groups())
+                now=time.perf_counter()
+                if not first:first.append((i,now))
+                count=i-first[0][0]
+                if count>0:
+                    remaining=(now-first[0][1])*(n-i)/count
+                    message+=f" | elapsed {(now-start)/60:.1f} min | estimated remaining {remaining/60:.1f} min"
+            progress(message)
         try:
             import psutil
             rss=psutil.Process().memory_info
@@ -607,7 +643,25 @@ class ThermalGraph:
         sha=hashlib.sha256(path.read_bytes()).hexdigest()
         results={};timing={}
         for name in (("native","pybuildingenergy") if nativeFirst else ("pybuildingenergy","native")):
+            first=[]
             if progress:progress(name)
+            if cacheFolder is not None:
+                folder=Path(cacheFolder).expanduser().resolve()
+                folder.mkdir(parents=True,exist_ok=True)
+                token=fingerprint(name)
+                path_cache=folder/(name+"_"+token+".json.gz")
+                if path_cache.exists() and not refresh:
+                    with gzip.open(path_cache,"rt",encoding="utf-8") as fh:entry=json.load(fh)
+                    item=entry["result"]
+                    if (entry["key"]!=token or item["backend"]!=name or item["weather_sha256"]!=sha
+                        or item["holidays"]!=holidays or item.get("canonical_sha256",item["model_hash"])!=key
+                        or len(item["timestamps"])!=8760 or item["method"]!=(method if name=="native" else "ISO52016")
+                        or (name!="native" and not item["forcing_audit_pass"])):
+                        raise ValueError("Invalid cached result. Inspect the file or use refresh=True.")
+                    results[name]=item
+                    timing[name]=dict(cached=True,original_engine_call_seconds=item["timing"]["engine_call_seconds"])
+                    if progress:progress("Reused "+str(path_cache))
+                    continue
             stop=threading.Event()
             samples=[rss().rss] if rss else []
             def monitor():
@@ -618,15 +672,18 @@ class ThermalGraph:
             start=time.perf_counter()
             try:
                 result=ThermalGraph.RunAnnual(graph,backend=name,weatherFilePath=path,holidays=holidays,
-                    **(dict(method=method,repeatDecember=True) if name=="native" else {"progress":progress}))
+                    **(dict(method=method,repeatDecember=True) if name=="native" else {"progress":eta if progress else None}))
             finally:
                 elapsed=time.perf_counter()-start
                 stop.set()
                 if rss:worker.join();samples.append(rss().rss)
             if result["weather_sha256"]!=sha or ThermalGraph.Hash(graph)!=key:
                 raise ValueError("Inputs changed during annual comparison")
+            if cacheFolder is not None:
+                persist(path_cache,token,result)
+                if progress:progress("Saved "+str(path_cache))
             results[name]=result
-            timing[name]=dict(result["timing"],wall_s=elapsed,
+            timing[name]=dict(result["timing"],wall_s=elapsed,cached=False,
                 peak_process_mib=max(samples)/1048576 if rss else None,
                 rss_growth_mib=(max(samples)-samples[0])/1048576 if rss else None)
         a,b=results["native"],results["pybuildingenergy"]
@@ -641,12 +698,75 @@ class ThermalGraph:
                 monthly.append(dict(month=mo,metric=k,native_kwh=float(xx.sum()/1000),
                     reference_kwh=float(yy.sum()/1000),bias_w=float((xx-yy).mean()),
                     native_only_hours=int(((xx>1)&(yy<=1)).sum()),reference_only_hours=int(((yy>1)&(xx<=1)).sum())))
-        report=dict(schema="TPY_AnnualComparison_082",graph=key,weather=sha,method=method,
+        report=dict(schema="TPY_AnnualComparison_083",graph=key,weather=sha,method=method,
             version=b["engine_version"],metrics=metrics,monthly=monthly,timing=timing,
             warnings=b["engine_warnings"],audit=b["forcing_audit"],differences=b["translation_differences"],
             diagnostics=a["solver_diagnostics"],holidays=a["holidays"],native_first=nativeFirst)
         if keepHourly:report["hourly"]=results
         return report
+
+
+    @staticmethod
+    def Standard140Case(case):
+        """Build a canonical graph for one annual thermal fabric case.
+        Uses the Section 7 geometry and the convective film option. See the
+        release report for sky, glazing, shading and storage assumptions.
+        No acceptance limits enter graph construction or the solver.
+        """
+        if type(case) is not int or case not in _FABRIC_CASES:
+            raise ValueError("Expected an annual fabric case number")
+        return ThermalGraph.ByThermalModel(_fabric_model(case))
+
+    @staticmethod
+    def Standard140Score(annual, limits=None):
+        """Score one complete annual fabric run. Inputs are MWh.
+        annual maps integer case numbers to dicts with heat and cool.
+        limits contains rows with test, metric, lower and upper as in the
+        template. Missing limits yield ungraded differences. The digest
+        pins the verified table transcription independently of row order.
+        """
+        if set(annual)!=set(_FABRIC_CASES):
+            raise ValueError("Expected exactly 21 annual fabric cases")
+        values={}
+        for case,row in annual.items():
+            for metric in ("heat","cool"):
+                values[case,metric]=_num(row[metric],"annual MWh",0.)
+        bounds={}
+        if limits is not None:
+            canonical=[]
+            for row in limits:
+                key=(str(row["test"]),row["metric"])
+                lo,hi=float(row["lower"]),float(row["upper"])
+                if key in bounds or not math.isfinite(lo+hi) or lo>hi:
+                    raise ValueError("Invalid or duplicate range")
+                bounds[key]=(lo,hi)
+                left,_,right=key[0].partition("-")
+                canonical.append([key[1],int(left),int(right or 0),lo,hi])
+            data=json.dumps(sorted(canonical),separators=(",",":")).encode()
+            if hashlib.sha256(data).hexdigest()!="6a80e54bbf8980e763ff11a27d60987ec9845bb47cf96ab6dc1fa7abbf28873a":
+                raise ValueError("Ranges differ from the verified Annex A3 tables")
+        checks=[]
+        for case in _FABRIC_CASES:
+            parent={600:0,900:0,630:620,930:920,695:685,995:985}.get(case,600 if case<900 else 900)
+            left,right=(parent,case) if case==910 else (case,parent)
+            label=f"{left}-{right}" if right else str(left)
+            for metric in ("heat","cool"):
+                if metric=="heat" and case in (650,950):
+                    continue
+                value=values[left,metric]-(values[right,metric] if right else 0.)
+                status="UNVERIFIED"
+                if bounds:
+                    lo,hi=bounds[label,metric]
+                    status="PASS" if lo<=value<=hi else "FAIL"
+                checks.append(dict(group="low" if case<900 else "high",test=label,
+                                   metric=metric,MWh=value,status=status))
+        groups=[]
+        for group,required in (("low",18),("high",17)):
+            subset=[r for r in checks if r["group"]==group]
+            passed=sum(r["status"]=="PASS" for r in subset) if bounds else None
+            groups.append(dict(group=group,passed=passed,total=len(subset),required=required,
+                status="UNVERIFIED" if passed is None else "PASS" if passed>=required else "FAIL"))
+        return dict(checks=checks,groups=groups)
 
     @staticmethod
     def DenverCases():
@@ -1589,3 +1709,88 @@ def _eureca_run_translation(package,verifyForcings=True,progress=None):
             "timing":{"translation_seconds":package["translation_seconds"],"engine_call_seconds":time.perf_counter()-t0,
                       "parameterization_and_forcing_seconds":prep,"time_stepping_seconds":solve},
             "load_basis":"Ideal sensible heat demand (W / kWh). EUReCA low-level zone solver, controlled TPY forcings."}
+
+
+_FABRIC_CASES = (600, 610, 620, 630, 640, 650, 660, 670, 680, 685, 695, 900, 910, 920, 930, 940, 950, 960, 980, 985, 995)
+
+
+def _fabric_model(case):
+    from copy import deepcopy
+    def assembly(name, inside_first):
+        layers=[]
+        for d,k,r,c in reversed(inside_first):
+            layers.append(dict(kind="solid" if r else "massless",thickness_m=d,conductivity_w_mk=k,density_kg_m3=r,
+                specific_heat_j_kgk=c,resistance_m2k_w=d/k,capacity_j_m2k=d*r*c))
+        return dict(name=name,kind="opaque",layers=layers,solar_absorptance=.6,
+            resistance_m2k_w=sum(x["resistance_m2k_w"] for x in layers),capacity_j_m2k=sum(x["capacity_j_m2k"] for x in layers))
+
+    def profile(hour,values,kind="temperature"):
+        day=[[0,420,hour*60],values]
+        return dict(kind=kind,default=day,holiday=day,summer=day,winter=day,rules=[])
+
+    def make(case):
+        heavy=case>=900
+        variant=case-300 if heavy else case
+        if case==960:heavy=False
+        insulated=variant in (680,695)
+        model=ThermalGraph.NativeModel(ThermalGraph.DenverCases()['D600'])
+        s=model['surfaces']
+        z=dict(id="Test",name="Test",floor_area_m2=48.,volume_m3=129.6,category="ClosedOffice",
+               conditioning=dict(mode="conditioned",heating=20.,cooling=27.),program=model["zones"][0]["program"])
+        zones=[z]; schedules={}
+        def materials(heavy):
+            wall=assembly("wall",[(.1,.51,1400,1000) if heavy else (.012,.16,950,840),
+                ((.2452 if heavy else .25),.04,10,1400) if insulated else ((.0615,.04,10,1400) if heavy else (.066,.04,12,840)),
+                (.009,.14,530,900)])
+            roof=assembly("roof",[(.010,.16,950,840),(.4,.04,12,840) if insulated else (.1118,.04,12,840),(.019,.14,530,900)])
+            floor=assembly("floor",[(.08,1.13,1400,1000),(1.007,.04,0,0)] if heavy else [(.025,.14,650,1200),(1.003,.04,0,0)])
+            return dict(wall=wall,roof=roof,floor=floor)
+        mats=materials(heavy)
+        if case==960:
+            sun=deepcopy(z);sun.update(id="Sun",name="Sun",floor_area_m2=16.,volume_m3=43.2,conditioning="unconditioned",
+                program=dict(ventilation=dict(per_zone=z['program']['ventilation']['per_zone']/3)))
+            zones.append(sun)
+            for f in s:
+                if f['id'] in ('south','left','right'):f['owners']=['Sun']
+            for f in list(s):
+                if f['id'] in ('west','east','floor','roof'):
+                    a=deepcopy(f);a['owners']=['Sun'];a['id']='sun_'+f['id'];a['area_m2']/=3;s.append(a)
+            s.append(dict(id='shared',owners=['Test','Sun'],area_m2=21.6,boundary='interior',kind='wall',normal=[0,-1,0],
+                          construction=assembly("common",[(.2,.51,1400,1000)])))
+        for f in s:
+            if f['kind']!='window' and f['id']!='shared':
+                f['construction']=deepcopy((materials(True) if f['owners']==['Sun'] else mats)[f['kind']])
+            if variant in (620,630):
+                if f['id']=='south':f['area_m2']+=12
+                if f['id'] in ('east','west'):f['area_m2']-=6
+                if f['kind']=='window':f['normal']=[1 if f['id']=='left' else -1,0,0]
+            if f['kind']=='window' and case in (660,670):
+                u,g=(1/(.55814+.00318+.00305+1/4.5+1/17.8),.44) if case==660 else (1/(.00305+1/7.8+1/16),.864)
+                f['construction']=dict(kind='glazing',name=str(case),shgc=g,u_w_m2k=u,capacity_j_m2k=0.)
+        if variant==640:
+            schedules["heat"]=profile(23,[10.,20.,10.]);z["heating_schedule"]="heat"
+        if variant==650:
+            z['conditioning']['heating']=-999.
+            schedules["cool"]=profile(18,[999.,27.,999.]);z["cooling_schedule"]="cool"
+            vent=z['program']['ventilation'];factor=1+1700/(.5*129.6)
+            vent["per_zone"]*=factor;vent["schedule"]="vent"
+            schedules["vent"]=profile(18,[1.,1/factor,1.],"fractional")
+        if variant in (685,695):
+            schedules["fixed"]=profile(23,[20.,20.,20.]);z.update(heating_schedule="fixed",cooling_schedule="fixed")
+        for f in s:
+            c=f["construction"]
+            hc,he={"wall":(2.2,11.9),"roof":(1.8,14.4),"floor":(2.2,.8),"window":(2.4,8.)}[f["kind"]]
+            c["TPY_films"]=dict(inside_convective=hc,inside_radiative=5.13,outside_convective=he,outside_radiative=4.14)
+            if f["kind"]=="window":
+                core={660:.55814+.00318+.00305,670:.00305}.get(case,1/5.208+.006096)
+                c["u_w_m2k"]=1/(core+1/(hc+5.13)+1/(he+4.14))
+            if f["boundary"]=="outdoors":c["TPY_sky_deficit_k"]=11.
+            if f["kind"]=="window":
+                if variant in (610,630):c["TPY_recess_m"]=[3.,2.,1.,.5,1. if variant==630 else 0.]
+                curve,diffuse={660:([.440,.443,.438,.432,.422,.403,.361,.278,.148,0.],.377),
+                   670:([.864,.864,.862,.859,.851,.831,.785,.673,.424,0.],.787)}.get(case,
+                   ([.769,.768,.766,.761,.748,.718,.651,.509,.267,0.],.670))
+                c["TPY_g_table"]=dict(interpolation="cosine",angles_deg=list(range(0,91,10)),g=curve,diffuse=diffuse)
+        return ThermalModel.ByZones(zones,s,method="ElementRC",solarModel="surface",schedules=schedules,glazingModel="angular",elementDiscretization="five_node")
+
+    return make(case)

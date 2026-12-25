@@ -90,6 +90,12 @@ def _films(record, role, boundary):
     """Nominal film resistances used by every formulation (m² K/W)."""
     ri = _ROLE_FILM.get(role,.13)
     re = ri if boundary=="interior" else .04
+    if record.get("TPY_films") is not None:
+        f=record["TPY_films"]
+        hi=_num(f["inside_convective"],"inside convection",1e-9)+_num(f["inside_radiative"],"inside radiation",1e-9)
+        he=hi if boundary=="interior" else _num(f["outside_convective"],"outside convection",1e-9)+_num(f["outside_radiative"],"outside radiation",0.)
+        core=(1/_num(record["u_w_m2k"],"window U",1e-9)-1/hi-1/he if record["kind"]=="glazing" else record["resistance_m2k_w"])
+        return 1/hi,_num(core,"positive core resistance excluding films",1e-10),1/he
     # Explicit opaque film overrides in R-value units; whole-unit glazing U
     # already includes its standard films and therefore retains that convention.
     if record.get("kind")=="opaque":
@@ -242,7 +248,7 @@ class _Builder:
     def outside(self, surface, solar=True):
         sid=surface["id"]; kind=surface["boundary"]
         if kind=="ground": key="boundary:ground";spec={"kind":"ground"}
-        elif kind=="outdoors" and solar and surface["construction"]["kind"]=="opaque":
+        elif kind=="outdoors" and ((solar and surface["construction"]["kind"]=="opaque") or surface["construction"].get("TPY_sky_deficit_k",0.)):
             key="boundary:solair:"+sid;spec={"kind":"sol_air","surface_id":sid}
         else:key="boundary:outdoor";spec={"kind":"outdoor"}
         if key not in self.nodes:self.node(key,"boundary",boundary=spec)
@@ -375,6 +381,9 @@ def _assemble(zones,surfaces,schedules,method,config,report):
                 alpha=_num(layer.get("solar_absorptance",.6),"interior absorptance",0.,1.)
                 z.setdefault("solar_nodes",{})[node]=s["area_m2"]*alpha
             g=s["area_m2"]/r; hc=min(g*.9,config.get("interior_convection_w_m2k",3.45)*s["area_m2"])
+            films=s["construction"].get("TPY_films")
+            if films:
+                hc=g*films["inside_convective"]/(films["inside_convective"]+films["inside_radiative"])
             b.edge(z["air_node"],node,hc,"surface_convection",s)
             b.edge(z["radiant_node"],node,g-hc,"surface_radiation",s)
         for s in surfaces:
@@ -661,7 +670,7 @@ class ThermalModel:
                 "Nominal films; constant or seed monthly ground temperature; no soil dynamics.",
                 "Seed occupancy, equipment and HVAC assumptions require project verification.",
                 "Uncontrolled air openings use explicit heat-exchange coefficients, not pressure-driven airflow.",
-                "Solar model uses isotropic sky, unshaded unless user supplies shade factors; no longwave sky correction.",
+                "Isotropic sky. Shading and sky temperature offsets require explicit inputs.",
                 ("7R2C effective mass is an engineering approximation; ElementRC uses five resistance-coordinate nodes." if elementDiscretization=="five_node" else "7R2C effective mass is an engineering approximation; ElementRC discretization: "+elementDiscretization+"."),
                 "No formal ISO or VDI conformity asserted."],
                 "source_osm_template":group["template"],"source_osm_sha256":group["source_sha256"]}
@@ -1191,6 +1200,26 @@ def _haydavies_sources(dni,dhi,up,day):
     return dhi*fraction/np.maximum(up,.01745),dhi*(1.-fraction)
 
 
+def _window_beam_visibility(net,sun):
+    """Projected direct irradiance on a vertical window with an infinite
+    horizontal overhang and full-height side fins. No diffuse obstruction.
+    """
+    import numpy as np
+    rays=np.atleast_2d(sun)
+    vis=np.ones((len(rays),len(net.window_indices)))
+    for j,i in enumerate(net.window_indices):
+        spec=net.recess.get(net.solar_surfaces[i]["id"])
+        if spec is None:continue
+        width,height,depth,gap,fin=spec
+        n=net.normals[i]
+        if abs(n[2])>1e-8 or min(width,height)<=0 or min(depth,gap,fin)<0:
+            raise ValueError("Expected vertical window with valid dimensions")
+        front=np.maximum(rays@n,1e-10)
+        side=np.abs(rays[:,0]*n[1]-rays[:,1]*n[0])
+        vis[:,j]=(1-np.clip((depth*rays[:,2]/front-gap)/height,0,1))*(1-np.clip(fin*side/front/width,0,1))
+    return vis[0] if np.ndim(sun)==1 else vis
+
+
 class _Network:
     def __init__(self,model):
         self.model=model
@@ -1208,13 +1237,16 @@ class _Network:
         self.normals=np.asarray([s["normal"] for s in self.solar_surfaces]).reshape(-1,3)
         self.shade=np.asarray([s.get("shade_factor",1.) for s in self.solar_surfaces])
         self.boundary_object=[]
-        self.boundary_solar_factor=[]
+        self.boundary_solar_factor=[];self.sky_offset=np.zeros(len(self.boundary))
         for n in self.boundary:
             spec=n["boundary"];s=None
             if spec["kind"]=="sol_air":s=self.solar_surfaces[self.solar_index[spec["surface_id"]]]
             self.boundary_object.append((spec,s))
+            if s is not None and s["construction"].get("TPY_sky_deficit_k",0.):
+                c=s["construction"];films=c["TPY_films"]
+                self.sky_offset[self.bi[n["id"]]]=_num(c["TPY_sky_deficit_k"],"sky air temperature difference",0.)*(1+s["normal"][2])*.5*films["outside_radiative"]/(films["outside_radiative"]+films["outside_convective"])
             self.boundary_solar_factor.append(
-                (float(s["construction"].get("solar_absorptance",.6)),_films(s["construction"],s["kind"],s["boundary"])[2])
+                (float(s["construction"].get("solar_absorptance",.6)) if s["construction"]["kind"]=="opaque" and model["config"]["opaque_solar"] else 0.,_films(s["construction"],s["kind"],s["boundary"])[2])
                 if s is not None else (0.,0.))
         # Precompute fixed sparse assembly positions; only conductances vary.
         self.lr=[];self.lc=[];self.le=[];self.lsign=[]
@@ -1240,6 +1272,15 @@ class _Network:
                 self.solar_gain.append((i,self.zidx[s["owners"][0]],s["area_m2"]*s["construction"]["shgc"]))
         self.sky_model=model["config"].get("TPY_sky_model","isotropic")
         if self.sky_model not in ("isotropic","haydavies"):raise ValueError("Unknown TPY_sky_model")
+        self.recess=model["config"].get("TPY_window_recess",{})
+        self.recess=dict(self.recess)
+        self.g_tables=[]
+        for s in self.solar_surfaces:
+            c=s["construction"]
+            if "TPY_recess_m" in c:self.recess[s["id"]]=c["TPY_recess_m"]
+            if "TPY_g_table" in c or s["id"] in self.recess:
+                if c["kind"]!="glazing" or model["config"].get("glazing_model")!="angular":
+                    raise ValueError("Window geometry and g tables require exterior angular glazing")
         self.angular=model["config"].get("glazing_model","legacy")=="angular"
         if self.angular and self.solar_gain:
             from topologicpy.ThermalGlazing import normal_properties,diffuse_properties
@@ -1247,6 +1288,17 @@ class _Network:
             self.window_zones=np.array([z for i,z,f in self.solar_gain],int)
             wins=[self.solar_surfaces[i] for i in self.window_indices]
             self.window_area=np.array([s["area_m2"] for s in wins])
+            for j,s in enumerate(wins):
+                c=s["construction"]
+                if "TPY_g_table" in c:
+                    table=c["TPY_g_table"]
+                    a=np.asarray(table["angles_deg"],float);g=np.asarray(table["g"],float)
+                    if a.ndim!=1 or a.size<2 or g.shape!=a.shape or a[0]!=0 or a[-1]!=90 or not np.isfinite(a).all() or not np.isfinite(g).all() or np.any(np.diff(a)<=0) or g.min()<0 or g.max()>1 or abs(g[0]-c["shgc"])>1e-7:
+                        raise ValueError("Invalid angular g table")
+                    mode=table.get("interpolation","angle")
+                    if mode not in ("angle","cosine"):
+                        raise ValueError("Expected angle or cosine interpolation")
+                    self.g_tables.append((j,mode,a,g,_num(table["diffuse"],"diffuse g",0.,1.)))
             props=[normal_properties(s["construction"]) for s in wins]
             self.window_t=np.array([p["normal_transmittance"] for p in props])
             self.window_r=np.array([p["normal_reflectance"] for p in props])
@@ -1254,7 +1306,27 @@ class _Network:
             self.window_clear=np.array([p["curve"]=="clear" for p in props])
             diff=[diffuse_properties(s["normal"][2],p["normal_transmittance"],p["normal_reflectance"],p["curve"]=="clear") for s,p in zip(wins,props)]
             self.window_sky=np.array([d[0] for d in diff]);self.window_ground=np.array([d[1] for d in diff])
-            self.window_conv=np.array([min(.9,model["config"].get("interior_convection_w_m2k",3.45)*_films(s["construction"],s["kind"],"outdoors")[0]) for s in wins])
+            self.window_conv=np.array([s["construction"]["TPY_films"]["inside_convective"]*_films(s["construction"],s["kind"],"outdoors")[0] if "TPY_films" in s["construction"] else min(.9,model["config"].get("interior_convection_w_m2k",3.45)*_films(s["construction"],s["kind"],"outdoors")[0]) for s in wins])
+
+    def effective_optics(self,cos,beam,sky,ground,tt,optical):
+        """Match supplied total g while retaining the optical model's relative
+        split of transmitted and inward heat. These are equivalent components."""
+        for j,mode,a,g,d in self.g_tables:
+            mu=np.clip(cos[...,j],0.,1.)
+            if mode=="cosine":
+                beam_g=np.interp(mu,np.cos(np.radians(a[::-1])),g[::-1])
+            else:
+                beam_g=np.interp(np.degrees(np.arccos(mu)),a,g)
+            f=self.window_f[j]
+            old=optical[...,j,0]+f*optical[...,j,2]
+            target=beam[...,j]*beam_g+(sky[...,j]+ground[...,j])*d
+            scale=np.divide(target,old,out=np.zeros_like(old),where=old>0)
+            optical[...,j,0]=np.where(old>0,optical[...,j,0]*scale,target)
+            optical[...,j,2]=np.minimum(optical[...,j,2]*scale,
+                np.maximum(0.,beam[...,j]+sky[...,j]+ground[...,j]-target)/max(1-f,1.e-12))
+            optical[...,j,0]=target-f*optical[...,j,2]
+            optical[...,j,1]=np.maximum(0.,beam[...,j]+sky[...,j]+ground[...,j]-optical[...,j,0]-optical[...,j,2])
+            tt[...,j]=beam_g*np.divide(optical[...,j,0],target,out=np.zeros_like(old),where=target>0)
 
     def matrices(self,g):
         n=len(self.ui);nb=len(self.bi)
@@ -1284,17 +1356,19 @@ class _Network:
         if self.angular and self.solar_gain:
             from topologicpy.ThermalGlazing import angular_properties
             ix=self.window_indices
-            beam=dni*cos[ix]*self.shade[ix]*self.window_area
+            view=_window_beam_visibility(self,sun) if self.recess else 1.
+            beam=view*dni*cos[ix]*self.shade[ix]*self.window_area
             sky=dhi*(1+tilt[ix])/2*self.shade[ix]*self.window_area
             ground=ghi*cfg["albedo"]*(1-tilt[ix])/2*self.shade[ix]*self.window_area
             tt,rr,aa=angular_properties(cos[ix],self.window_t,self.window_r,self.window_clear)
             optical=beam[:,None]*np.column_stack((tt,rr,aa))+sky[:,None]*self.window_sky+ground[:,None]*self.window_ground
+            if self.g_tables:self.effective_optics(cos[ix],beam,sky,ground,tt,optical)
             def perzone(v):return np.bincount(self.window_zones,weights=v,minlength=len(self.zones))
             shortwave=perzone(optical[:,0])
             inward=perzone(optical[:,2]*self.window_f)
             absconv=perzone(optical[:,2]*self.window_f*self.window_conv)
             incident=perzone(beam+sky+ground);reflected=perzone(optical[:,1]);outward=perzone(optical[:,2]*(1-self.window_f))
-            beam_trans=perzone(float(rec.get("dni_w_m2",0.))*cos[ix]*self.shade[ix]*self.window_area*tt);diffuse_trans=shortwave-beam_trans
+            beam_trans=perzone(view*float(rec.get("dni_w_m2",0.))*cos[ix]*self.shade[ix]*self.window_area*tt);diffuse_trans=shortwave-beam_trans
             solar=shortwave+inward
         else:
             for i,z,f in self.solar_gain:solar[z]+=radiation[i]*f
@@ -1318,7 +1392,7 @@ class _Network:
             else:
                 # Preserve original product order to avoid changing numerical results.
                 absorptance,re=self.boundary_solar_factor[i]
-                v=outside+absorptance*radiation[self.solar_index[s["id"]]]*re
+                v=outside+absorptance*radiation[self.solar_index[s["id"]]]*re-self.sky_offset[i]
             boundary.append(v)
         gains=np.zeros(len(self.unknown));flows=np.zeros(len(self.zones));internal=np.zeros(len(self.zones));rejected=np.zeros(len(self.zones))
         bands=[];detail=[]
@@ -1389,7 +1463,7 @@ class _Network:
             else:
                 lo=get(z.get("heating_schedule"),z["conditioning"]["heating"])
                 hi=get(z.get("cooling_schedule"),z["conditioning"]["cooling"])
-                if lo>=hi:raise ValueError("Invalid scheduled thermostat deadband.")
+                if lo>hi:raise ValueError("Invalid scheduled thermostat deadband.")
                 bands.append((lo,hi,z.get("max_heating_w"),z.get("max_cooling_w")))
         g=self.g0.copy()
         for edge,zone in self.dynamic:g[edge]=flows[zone]
@@ -1647,7 +1721,7 @@ class _CompiledForcing:
             else:
                 lo=get(z.get("heating_schedule"),z["conditioning"]["heating"])
                 hi=get(z.get("cooling_schedule"),z["conditioning"]["cooling"])
-                if lo>=hi:raise ValueError("Invalid scheduled thermostat deadband.")
+                if lo>hi:raise ValueError("Invalid scheduled thermostat deadband.")
                 h,c=z.get("max_heating_w"),z.get("max_cooling_w")
                 if any(v is not None and v<0 for v in (h,c)):raise ValueError("Negative HVAC capacity.")
                 bands.append((lo,hi,np.inf if h is None else h,np.inf if c is None else c))
@@ -1662,7 +1736,7 @@ class _CompiledForcing:
         radiation,solar,shortwave,inward,absconv,*_=net.solar_inputs(rec,mid,self.location)
         bt=self.bt.copy();bt[self.out]=outside
         if len(self.ground):bt[self.ground]=_monthly_ground(cfg["ground_temperature_c"],mid,cfg.get("ground_interpolation","monthly"))
-        bt[self.sol]=outside+self.absorptance*radiation[self.solidx]*self.re
+        bt[self.sol]=outside+self.absorptance*radiation[self.solidx]*self.re-net.sky_offset[self.sol]
         rad,conv,vent,inf,bands=self.schedule_loads(mid)
         total=rad+conv
         a,b,c,d=self.infil_coeff
@@ -1712,11 +1786,11 @@ def _single_zone_trajectory(f,solver,records,times,previous,theta):
     No empirical coefficients. Check the original nodal equations afterwards;
     if the batch is ill-conditioned, return None and use the general hot path.
     """
-    if f.nz!=1 or f.nn>8 or np.any(f.infil_coeff[1]!=0.):return None
+    if f.nz!=1 or f.nn>96 or np.any(f.infil_coeff[1]!=0.):return None
     n=len(times)
     # Bound the batch size, including the surface-by-time optical arrays.
     net=f.net;cfg=f.cfg
-    if n*max(1,len(net.normals),len(net.boundary))>2_000_000:return None
+    if n*max(f.nn,len(net.normals),len(net.boundary))>2_000_000:return None
     outside=np.array([r["dry_bulb_c"] for r in records],float)
     wind=np.array([r.get("wind_m_s",0.) for r in records],float)
     ghi,dni,dhi=(np.array([r.get(k,0.) for r in records],float) for k in ("ghi_w_m2","dni_w_m2","dhi_w_m2"))
@@ -1735,11 +1809,13 @@ def _single_zone_trajectory(f,solver,records,times,previous,theta):
     if net.angular and net.solar_gain:
         from topologicpy.ThermalGlazing import angular_properties
         ix=net.window_indices
-        beam=dni[:,None]*cos[:,ix]*net.shade[ix]*net.window_area
+        view=_window_beam_visibility(net,sun) if net.recess else 1.
+        beam=view*dni[:,None]*cos[:,ix]*net.shade[ix]*net.window_area
         sky=dhi[:,None]*(1+tilt[ix])/2*net.shade[ix]*net.window_area
         ground=ghi[:,None]*cfg["albedo"]*(1-tilt[ix])/2*net.shade[ix]*net.window_area
         tt,rr,aa=angular_properties(cos[:,ix],net.window_t,net.window_r,net.window_clear)
         optical=beam[:,:,None]*np.stack((tt,rr,aa),axis=-1)+sky[:,:,None]*net.window_sky+ground[:,:,None]*net.window_ground
+        if net.g_tables:net.effective_optics(cos[:,ix],beam,sky,ground,tt,optical)
         shortwave=optical[:,:,0].sum(axis=1)
         inward=(optical[:,:,2]*net.window_f).sum(axis=1)
         absconv=(optical[:,:,2]*net.window_f*net.window_conv).sum(axis=1)
@@ -1750,7 +1826,7 @@ def _single_zone_trajectory(f,solver,records,times,previous,theta):
     bt=np.broadcast_to(f.bt,(n,len(f.bt))).copy();bt[:,f.out]=outside[:,None]
     if len(f.ground):
         bt[:,f.ground]=np.asarray([_monthly_ground(cfg["ground_temperature_c"],t,cfg.get("ground_interpolation","monthly")) for t in times])[:,None]
-    bt[:,f.sol]=outside[:,None]+f.absorptance*radiation[:,f.solidx]*f.re
+    bt[:,f.sol]=outside[:,None]+f.absorptance*radiation[:,f.solidx]*f.re-net.sky_offset[f.sol]
     profiles=[f.schedule_loads(t) for t in times]
     rad,conv,vent,inf=(np.array([p[i][0] for p in profiles]) for i in range(4))
     bands=np.array([p[4][:,0] for p in profiles])
@@ -1794,7 +1870,20 @@ def _single_zone_trajectory(f,solver,records,times,previous,theta):
     results=np.empty((n,f.nn));endstates=np.empty_like(results);loads=np.empty(n)
     # Nodes with no air in their component have zero response w. Eligibility
     # still permits their storage trajectory, as in the general Schur path.
-    if m==2:
+    if m>7:
+        H=np.asarray(H);coeff=np.asarray(coeff);w=np.asarray(w);state=np.asarray(state);dynamic=np.asarray(dynamic)
+        for k,(base,den,(lo,hi,hmax,cmax),yb) in enumerate(zip(num,S,bands,y0)):
+            free=(base+cd_air*prev_air+coeff@state)/den
+            target=lo if free<lo-1e-8 else hi if free>hi+1e-8 else free
+            q=(target-free)*den
+            if q>hmax+1e-7:q=hmax;target=free+q/den
+            elif q<-cmax-1e-7:q=-cmax;target=free+q/den
+            y=yb+H@state+w*target
+            results[k,ai]=target;results[k,ix]=y;loads[k]=q
+            prev_air=(target-(1-theta)*prev_air)/theta if dynamic_air else target
+            state=y if theta==1. else np.where(dynamic,(y-(1-theta)*state)/theta,y)
+            endstates[k,ai]=prev_air;endstates[k,ix]=state
+    elif m==2:
         x0,x1=state;h00,h01=H[0];h10,h11=H[1];c0,c1=coeff;w0,w1=w
         i0,i1=ix.tolist();d0,d1=dynamic
         for k,(base,den,(lo,hi,hmax,cmax),(b0,b1)) in enumerate(zip(num.tolist(),S.tolist(),bands.tolist(),y0.tolist())):
@@ -1882,7 +1971,7 @@ def _run_independent(model,net,solver,weather,times,timestep,sub,warmup_days,hol
             bvalues[:,j]=b
     warm_count=min(len(records),max(1,int(86400//weather.get("interval_seconds",3600))))
     batch=None
-    if nz==1 and f.nn<=8 and f.infil_coeff[1,0]==0.:
+    if nz==1 and f.nn<=96 and f.infil_coeff[1,0]==0.:
         sequence_count=(warm_count*warmup_days+len(records))*sub
         if sequence_count*max(1,len(net.normals),len(net.boundary))<=2_000_000:
             sequence=list(zip(records[:warm_count],times[:warm_count]))*warmup_days+list(zip(records,times))
