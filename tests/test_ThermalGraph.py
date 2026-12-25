@@ -719,3 +719,106 @@ def test_v084_invalid_interpolation():
     for s in m["surfaces"]:
         if s["kind"]=="window":s["construction"]["TPY_g_table"]["interpolation"]="unknown"
     with pytest.raises(ValueError,match="interpolation"):T.Run(m,weather=_v08_weather(),warmupDays=0)
+
+
+@pytest.mark.parametrize("method", ["5R1C", "7R2C", "ElementRC"])
+def test_v084a_graph_api(method, tmp_path):
+    from topologicpy.TGraph import TGraph
+    g = G.ValidationCases()["pair"]
+    physical = G.Graph(g)
+    compiled = G.Compile(physical, method=method)
+    assert isinstance(physical, TGraph) and isinstance(compiled, TGraph)
+    assert G.Hash(physical) == G.Hash(g)
+    assert isinstance(G.Scenario(physical, freeFloating=True), TGraph)
+    assert G.Hash(physical) == G.Hash(g)
+    model = G.NativeModel(g, method)
+    assert model == T.ByGraph(compiled)
+    assert T.Validate(compiled) == T.Validate(model)
+    np.testing.assert_array_equal(T.Matrices(compiled)["C"], T.Matrices(model)["C"])
+    w = _v08_weather()
+    baseline = T.Run(model, weather=w)
+    _v08_assert_same(G.Simulate(compiled, w), baseline)
+    _v08_assert_same(T.Run(compiled, weather=w), baseline)
+    _v08_assert_same(G.Run(physical, method=method, weather=w), baseline)
+    G.ExportToJSON(physical, tmp_path/"physical.json")
+    T.ExportToJSON(compiled, tmp_path/"compiled.json")
+    assert G.ByJSONPath(tmp_path/"physical.json") == g
+    assert T.ByJSONPath(tmp_path/"compiled.json") == model
+
+
+def test_v084a_weather_and_graph_levels(tmp_path):
+    from topologicpy.TGraph import TGraph
+    p = G.Standard140Case(600, asDictionary=False)
+    assert isinstance(p, TGraph)
+    c = G.Compile(p)
+    assert T.ByGraph(c)["method"] == "ElementRC"
+    path = epw(tmp_path/"w.epw", False)
+    _v08_assert_same(G.Simulate(c, path), G.Simulate(c, weatherFilePath=path))
+    with pytest.raises(ValueError): G.Compile(c)
+    with pytest.raises(ValueError): G.Simulate(p, path)
+    with pytest.raises(ValueError): G.Simulate(T.Graph(c, level="spatial"), path)
+    with pytest.raises(ValueError): G.Simulate(c)
+    with pytest.raises(ValueError): G.Simulate(c, _v08_weather(), weatherFilePath=path)
+
+
+def test_v084a_energy_model():
+    from topologicpy.TGraph import TGraph
+    o = pytest.importorskip("openstudio")
+    from topologicpy.ThermalResources import ASSETS
+    seed = ASSETS/"OSMTemplate-OfficeBuilding-3.11.0.osm"
+    if not seed.is_file():
+        pytest.skip("Office template unavailable")
+    m = o.osversion.VersionTranslator().loadModel(o.path(str(seed))).get()
+    pts = o.Point3dVector()
+    for x, y in [(0,0),(0,4),(5,4),(5,0)]:
+        pts.append(o.Point3d(x,y,0))
+    s = o.model.Space.fromFloorPrint(pts,3,m).get()
+    s.setSpaceType(m.getBuilding().spaceType().get())
+    z = o.model.ThermalZone(m)
+    s.setThermalZone(z)
+    th = o.model.ThermostatSetpointDualSetpoint(m)
+    for label, value in [("Heating",20.), ("Cooling",25.)]:
+        schedule = o.model.ScheduleConstant(m)
+        schedule.setValue(value)
+        getattr(th, "set"+label+"SetpointTemperatureSchedule")(schedule)
+    z.setThermostatSetpointDualSetpoint(th)
+    z.setUseIdealAirLoads(True)
+    p = G.ByEnergyModel(m, template="OfficeBuilding")
+    assert isinstance(p, TGraph)
+    assert G.ByGraph(p) == G.ByEnergyModel(m, template="OfficeBuilding", asDictionary=True)
+    c = G.Compile(p)
+    assert isinstance(c, TGraph)
+    assert len(G.Simulate(c, _v08_weather())["timestamps"]) == 72
+
+
+def test_v084a_public_docstrings():
+    import inspect
+    import re
+    for cls in (G, T):
+        for name, method in inspect.getmembers(cls, inspect.isfunction):
+            if name.startswith("_"):
+                continue
+            doc = inspect.getdoc(method)
+            assert doc and "\nReturns\n-------\n" in doc, name
+            args = list(inspect.signature(method).parameters)
+            if args:
+                assert "\nParameters\n----------\n" in doc, name
+                assert re.findall(r"^\*{0,2}(\w+) : ", doc, re.M) == args, name
+
+
+def test_v084a_simulate_honours_static_edge_edits():
+    from topologicpy.TGraph import TGraph
+    p = G.Standard140Case(600, asDictionary=False)
+    source = G.Hash(p)
+    c = G.Compile(p)
+    w = _v08_weather()
+    baseline = G.Simulate(c, w)["building"]["heating_kwh"]
+    for edge in TGraph.Edges(c):
+        attrs = dict(edge["dictionary"])
+        if not attrs.get("TPY_dynamic"):
+            attrs["TPY_conductance_w_k"] *= 0.8
+            TGraph.SetEdgeDictionary(c, edge["index"], attrs)
+    changed = G.Simulate(c, w)["building"]["heating_kwh"]
+    assert changed != pytest.approx(baseline)
+    assert G.Hash(p) == source
+    assert G.Simulate(G.Compile(p), w)["building"]["heating_kwh"] == pytest.approx(baseline)

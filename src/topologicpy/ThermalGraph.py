@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Wassim Jabi
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Engine-independent attributed building thermal multigraph (TPY v0.8.4).
+"""Engine-independent attributed building thermal multigraph (TPY v0.8.4a).
 
 Zone vertices hold complete operating programs; surface edges hold complete
 constructions and geometry. Boundary vertices are explicit. A numerical RC
@@ -55,29 +55,85 @@ class ThermalGraph:
     """Canonical physical thermal graph and engine dispatch (no mandatory external engine)."""
 
     @staticmethod
-    def ByZones(zones, surfaces, **kwargs):
-        """Build the canonical graph directly from physical zone and surface records.
-
-        Uses the v0.5 normalizer and its construction/program defaults.
-        See ThermalModel.ByZones for accepted options.
+    def ByZones(zones, surfaces, asDictionary=True, positions=None, **kwargs):
         """
-        return ThermalGraph.ByThermalModel(ThermalModel.ByZones(zones, surfaces, **kwargs))
+        Creates a physical thermal graph from zone and surface records.
+
+        Parameters
+        ----------
+        zones : list of dict
+            Zone records with id, floor_area_m2 and volume_m3. Optional program and conditioning
+            entries override the seed defaults.
+        surfaces : list of dict
+            Surface records with id, owners, area_m2, kind, boundary and normal. Supply each shared
+            face once, with both zone IDs in owners. Use outdoors, interior, adiabatic or ground
+            for the boundary and an outward normal for the first owner.
+        asDictionary : bool, optional
+            Return a portable dictionary when True or a TGraph when False. Default is True.
+        positions : dict, optional
+            Map every zone ID to an XYZ triple in metres or a record with xyz_m. Boundary positions
+            are optional. Display coordinates require a TGraph and have no effect on the solution.
+            Default is None.
+        **kwargs : keyword arguments
+            Options accepted by ThermalModel.ByZones, including template, method, schedules and
+            constructionOverrides.
+
+        Returns
+        -------
+        dict or TGraph
+            Canonical physical records or a multigraph with one edge per surface.
+        """
+        physical = ThermalGraph.ByThermalModel(ThermalModel.ByZones(zones, surfaces, **kwargs))
+        if asDictionary and positions is None:
+            return physical
+        return ThermalGraph.Graph(physical, asDictionary=asDictionary, positions=positions)
 
     @staticmethod
-    def ByEnergyModel(model, **kwargs):
-        """Extract canonical physical records from an OpenStudio energy model.
-
-        Uses ThermalModel.ByEnergyModel for extraction and validation.
+    def ByEnergyModel(model, asDictionary=False, positions=None, **kwargs):
         """
-        return ThermalGraph.ByThermalModel(ThermalModel.ByEnergyModel(model, **kwargs))
+        Creates a physical thermal graph from an assembled OpenStudio model.
+
+        Parameters
+        ----------
+        model : openstudio.model.Model
+            Assembled OpenStudio model with independently controlled thermal zones and supported
+            schedules and constructions.
+        asDictionary : bool, optional
+            Return a portable dictionary when True or a TGraph when False. Default is False.
+        positions : dict, optional
+            Map every zone ID to an XYZ triple in metres or a record with xyz_m. Boundary positions
+            are optional. Display coordinates require a TGraph and have no effect on the solution.
+            Default is None.
+        **kwargs : keyword arguments
+            ThermalModel.ByEnergyModel options including template, method, coupled and hvacPolicy.
+
+        Returns
+        -------
+        TGraph or dict
+            Zones and boundary conditions as vertices, with constructions and geometry on surface
+            edges. Use asDictionary=True for the earlier dictionary interface.
+        """
+        physical = ThermalGraph.ByThermalModel(ThermalModel.ByEnergyModel(model, **kwargs))
+        if asDictionary and positions is None:
+            return physical
+        return ThermalGraph.Graph(physical, asDictionary=asDictionary, positions=positions)
 
     @staticmethod
     def ByThermalModel(model):
-        """Convert an unmodified v0.5 native graph. Reject solver-level-only edits.
+        """
+        Recovers a physical graph from a native network that can be recompiled without losing
+        edits.
 
-        Accept a TPY thermal model, dictionary graph, or TGraph understood by
-        ThermalModel.ByGraph. Native-only edits cannot be generally inverted to
-        physical construction and program records; keep those in the native API.
+        Parameters
+        ----------
+        model : TGraph or dict
+            Full computational TGraph or native thermal model dictionary.
+
+        Returns
+        -------
+        dict
+            Canonical graph with physical zone and surface records. Mixed networks and edits
+            confined to solver nodes or edges have no unique inverse and raise ValueError.
         """
         m = ThermalModel.ByGraph(model)
         if m["method"] == "Graph":
@@ -115,7 +171,22 @@ class ThermalGraph:
 
     @staticmethod
     def Validate(graph):
-        """Validate physical graph identity, incidence and numerical inputs."""
+        """
+        Checks physical graph structure, identifiers, incidence and thermal records.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+
+        Returns
+        -------
+        dict
+            Validation status and counts of vertices, zones and surfaces. Invalid records raise an
+            exception.
+        """
+        if not isinstance(graph, dict):
+            graph = ThermalGraph.ByGraph(graph)
         if not isinstance(graph, dict) or graph.get("schema") != _SCHEMA or graph.get("schema_version") != 1:
             raise ValueError("Expected TPY_BuildingThermalGraph schema version 1.")
         json.dumps(graph, allow_nan=False)
@@ -173,8 +244,105 @@ class ThermalGraph:
                 "surfaces": len(seen), "vertices": len(nodes), "valid": True}
 
     @staticmethod
+    def Compile(physical, method="ElementRC", **physics):
+        """
+        Compiles a physical graph into a computational thermal TGraph.
+
+        Parameters
+        ----------
+        physical : TGraph or dict
+            Physical graph of zones, boundaries and surfaces, supplied as a TGraph or canonical
+            dictionary.
+        method : str, optional
+            Native model to compile. Choose "5R1C", "7R2C" or "ElementRC". Default is 'ElementRC'.
+        **physics : keyword arguments
+            ThermalGraph.NativeModel options such as sky_model ("isotropic" or "haydavies"),
+            element_discretization, solar_model and glazing_model.
+
+        Returns
+        -------
+        TGraph
+            Full RC network with node capacities in J/K, conductances in W/K, boundary records and
+            schedules. Pass it directly to ThermalGraph.Simulate.
+
+        Examples
+        --------
+        >>> physical = ThermalGraph.Standard140Case(600, asDictionary=False)
+        >>> network = ThermalGraph.Compile(physical, method="ElementRC")
+        """
+        model = ThermalGraph.NativeModel(physical, method=method, **physics)
+        return ThermalModel.Graph(model, level="thermal")
+
+    @staticmethod
+    def Simulate(computational, weather=None, weatherFilePath=None, **kwargs):
+        """
+        Solves the supplied computational network using its current topology and attributes.
+
+        Parameters
+        ----------
+        computational : TGraph or dict
+            Full thermal network from ThermalGraph.Compile or a native model dictionary. Spatial
+            and aggregated views cannot be simulated.
+        weather : dict, str or pathlib.Path, optional
+            Weather from ThermalModel.ReadEPW or an EPW file path. Supply exactly one weather
+            source. Default is None.
+        weatherFilePath : str or pathlib.Path, optional
+            Path to an EnergyPlus weather file in EPW format. Default is None.
+        **kwargs : keyword arguments
+            ThermalModel.Run options including timestep in seconds, warmupDays, solver,
+            initialTemperatures, includeNodeResults, includeEdgeResults and includeDiagnostics.
+
+        Returns
+        -------
+        dict
+            Native time series, integrated sensible loads, zone summaries and diagnostics. The
+            network is read as supplied without recompiling the building.
+
+        Examples
+        --------
+        >>> physical = ThermalGraph.Standard140Case(600, asDictionary=False)
+        >>> network = ThermalGraph.Compile(physical, method="ElementRC")
+        >>> result = ThermalGraph.Simulate(network, weather)  # doctest: +SKIP
+        """
+        from os import PathLike
+        if isinstance(weather, (str, PathLike)):
+            if weatherFilePath is not None:
+                raise ValueError("Supply only one weather source.")
+            weatherFilePath, weather = weather, None
+        if (weather is None) == (weatherFilePath is None):
+            raise ValueError("Supply exactly one weather dictionary or EPW path.")
+        if weather is not None and not isinstance(weather, dict):
+            raise TypeError("Expected a weather dictionary or EPW path.")
+        if isinstance(computational, dict) and computational.get("schema") == _SCHEMA:
+            raise ValueError("Use ThermalGraph.Compile before Simulate.")
+        model = ThermalModel.ByGraph(computational)
+        return ThermalModel.Run(model, weather=weather, weatherFilePath=weatherFilePath, **kwargs)
+
+    @staticmethod
     def NativeModel(graph, method=None, **physics):
-        """Compile a native RC model. Optional sky_model is isotropic or haydavies."""
+        """
+        Builds a native computational model from the physical graph.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+        method : str, optional
+            Choose "5R1C", "7R2C" or "ElementRC". None uses the method stored on the physical
+            graph. Default is None.
+        **physics : keyword arguments
+            Optional formulation, sky_model, element_discretization, solar_model, glazing_model,
+            adaptive_time_scale_seconds, adaptive_max_segments, interior_convection_w_m2k and
+            opaque_solar overrides.
+
+        Returns
+        -------
+        dict
+            Portable network with solver nodes, edges, schedules and configuration. Use
+            ThermalGraph.Compile for a TGraph.
+        """
+        if not isinstance(graph, dict):
+            graph = ThermalGraph.ByGraph(graph)
         ThermalGraph.Validate(graph)
         z,s = _records(graph)
         m = graph["metadata"]
@@ -222,25 +390,90 @@ class ThermalGraph:
 
     @staticmethod
     def Hash(graph):
+        """
+        Computes the SHA-256 digest of the validated physical graph.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+
+        Returns
+        -------
+        str
+            Hexadecimal digest of the canonical JSON records. Display coordinates are excluded.
+        """
+        if not isinstance(graph, dict):
+            graph = ThermalGraph.ByGraph(graph)
         ThermalGraph.Validate(graph)
         return hashlib.sha256(json.dumps(graph,sort_keys=True,separators=(",",":"),
                                          ensure_ascii=False,allow_nan=False).encode()).hexdigest()
 
     @staticmethod
     def ExportToJSON(graph,path,overwrite=False):
+        """
+        Writes a canonical physical graph to a UTF-8 JSON file.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+        path : str or pathlib.Path
+            Destination file path.
+        overwrite : bool, optional
+            Allow replacement of existing output files. Default is False.
+
+        Returns
+        -------
+        bool
+            True after the file is written.
+        """
+        if not isinstance(graph, dict):
+            graph = ThermalGraph.ByGraph(graph)
         ThermalGraph.Validate(graph)
         _atomic_write(path,json.dumps(graph,ensure_ascii=False,indent=2,allow_nan=False)+"\n",overwrite)
         return True
 
     @staticmethod
     def ByJSONPath(path):
+        """
+        Reads and validates a canonical physical graph from JSON.
+
+        Parameters
+        ----------
+        path : str or pathlib.Path
+            Source file path.
+
+        Returns
+        -------
+        dict
+            Physical graph suitable for ThermalGraph.Graph or ThermalGraph.Compile.
+        """
         g = json.loads(Path(path).read_text(encoding="utf-8"))
         ThermalGraph.Validate(g)
         return g
 
     @staticmethod
     def ExportToGraphML(graph,path,overwrite=False):
-        """Lossless GraphML; full records available as JSON-valued attributes."""
+        """
+        Writes a physical multigraph to GraphML with embedded thermal records.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+        path : str or pathlib.Path
+            Destination file path.
+        overwrite : bool, optional
+            Allow replacement of existing output files. Default is False.
+
+        Returns
+        -------
+        bool
+            True after the file is written.
+        """
+        if not isinstance(graph, dict):
+            graph = ThermalGraph.ByGraph(graph)
         import xml.etree.ElementTree as ET
         ThermalGraph.Validate(graph)
         ns="http://graphml.graphdrawing.org/xmlns"
@@ -265,7 +498,19 @@ class ThermalGraph:
 
     @staticmethod
     def ByGraphMLPath(path):
-        """Read canonical GraphML; reject disagreement between records and incidences."""
+        """
+        Reads a physical graph written by ThermalGraph.ExportToGraphML.
+
+        Parameters
+        ----------
+        path : str or pathlib.Path
+            Source file path.
+
+        Returns
+        -------
+        dict
+            Reconstructed physical graph with its metadata and surface records.
+        """
         import xml.etree.ElementTree as ET
         ns={"g":"http://graphml.graphdrawing.org/xmlns"}
         g=ET.parse(path).getroot().find("g:graph",ns)
@@ -291,14 +536,28 @@ class ThermalGraph:
 
     @staticmethod
     def Graph(graph,asDictionary=False,positions=None):
-        """Represent the canonical graph as a lossless TGraph.
-
-        positions optionally maps zone IDs to Cartesian coordinates in metres
-        (three finite numbers, or a record with an xyz_m key). All zone IDs
-        must be supplied. Boundary positions are symbolic display anchors,
-        placed outside the node bounds unless explicitly supplied. Positions
-        are display attributes and do not change the physical graph or hash.
         """
+        Creates a physical TGraph or a copy of its canonical records.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+        asDictionary : bool, optional
+            Return a portable dictionary when True or a TGraph when False. Default is False.
+        positions : dict, optional
+            Map every zone ID to an XYZ triple in metres or a record with xyz_m. Boundary positions
+            are optional. Display coordinates require a TGraph and have no effect on the solution.
+            Default is None.
+
+        Returns
+        -------
+        TGraph or dict
+            Physical graph with optional Cartesian display coordinates. TPY_record holds the
+            authoritative record on each vertex and edge.
+        """
+        if not isinstance(graph, dict):
+            graph = ThermalGraph.ByGraph(graph)
         ThermalGraph.Validate(graph)
         if asDictionary:
             if positions is not None:
@@ -348,15 +607,28 @@ class ThermalGraph:
 
     @staticmethod
     def Scenario(graph,freeFloating=False,gainAllocation=None):
-        """Make an explicitly different benchmark scenario, preserving the source.
-
-        freeFloating disables ideal heating and cooling for every zone while
-        retaining weather, ventilation and all internal/solar gains.
-        gainAllocation='iso50' aligns EUReCA 1C's internal sensible gains with
-        the native ISO-inspired 50/50 convention; 'physical' is v0.7 behaviour.
-        This setting is specific to EUReCA 1C; native 5R1C already uses 50/50.
-        No material, geometry or schedule is changed in a gain-allocation test.
         """
+        Creates a separate physical scenario with optional thermostat and gain changes.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+        freeFloating : bool, optional
+            Disable ideal heating and cooling in all zones while retaining gains and ventilation.
+            Default is False.
+        gainAllocation : str, optional
+            EUReCA 1C internal gain convention. Choose "physical" or "iso50". None keeps the
+            existing setting. Default is None.
+
+        Returns
+        -------
+        TGraph or dict
+            Scenario in the input representation. The source graph is unchanged.
+        """
+        as_tgraph = not isinstance(graph, dict)
+        if as_tgraph:
+            graph = ThermalGraph.ByGraph(graph)
         ThermalGraph.Validate(graph)
         if gainAllocation not in (None,"iso50","physical"):
             raise ValueError("gainAllocation must be iso50 or physical.")
@@ -372,17 +644,32 @@ class ThermalGraph:
         if gainAllocation is not None:
             g["metadata"]["config"]["TPY_eureca_5r1c_gain_allocation"]=gainAllocation
         ThermalGraph.Validate(g)
-        return g
+        return ThermalGraph.Graph(g) if as_tgraph else g
 
     @staticmethod
     def ByGraph(graph):
+        """
+        Recovers the canonical dictionary from a physical graph.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+
+        Returns
+        -------
+        dict
+            Validated physical records using surface incidence and the original side-A orientation.
+        """
         if isinstance(graph,dict):
             ThermalGraph.Validate(graph)
             return copy.deepcopy(graph)
         from topologicpy.TGraph import TGraph
+        if not isinstance(graph, TGraph):
+            raise TypeError("Expected a physical TGraph or canonical dictionary.")
         d = TGraph.Dictionary(graph)
-        if d.get("TPY_schema") != _SCHEMA:
-            raise ValueError("Expected canonical thermal TGraph.")
+        if not isinstance(d, dict) or d.get("TPY_schema") != _SCHEMA:
+            raise ValueError("Expected a physical ThermalGraph TGraph with zone and surface records.")
         vertices = TGraph.Vertices(graph)
         nodes = [copy.deepcopy(v["dictionary"]["TPY_record"]) for v in vertices]
         ids = {v["index"]:n["id"] for v,n in zip(vertices,nodes)}
@@ -404,13 +691,26 @@ class ThermalGraph:
 
     @staticmethod
     def IndependentGraph(graph,zoneIDs=None):
-        """Explicit zone-independent scenario (new graph/hash).
-
-        Optional zoneIDs selects an independent subgraph. A cut shared opaque
-        partition becomes a half-thickness adiabatic face of the retained zone.
-        Selected-selected partitions retain their two owners and shared record.
-        No source graph is changed. Never compare against the original coupled run.
         """
+        Creates an uncoupled scenario for selected zones.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+        zoneIDs : iterable of str, optional
+            Zone IDs to retain. None includes all zones. Cut opaque partitions retain half their
+            original construction as an adiabatic surface. Default is None.
+
+        Returns
+        -------
+        TGraph or dict
+            Independent model in the input representation. Retained zones keep shared surface
+            records with interzone conduction disabled.
+        """
+        as_tgraph = not isinstance(graph, dict)
+        if as_tgraph:
+            graph = ThermalGraph.ByGraph(graph)
         ThermalGraph.Validate(graph)
         g=copy.deepcopy(graph)
         all_zones={v["id"] for v in g["nodes"] if v["kind"]=="zone"}
@@ -451,28 +751,50 @@ class ThermalGraph:
             "source_graph_sha256":ThermalGraph.Hash(graph),
             "description":"Shared construction mass retained; interzone conduction disabled."}
         ThermalGraph.Validate(g)
-        return g
+        return ThermalGraph.Graph(g) if as_tgraph else g
 
     @staticmethod
     def Passive2CScenario(graph):
-        """Opt into an experimental film split for invalid EUReCA 2C zones.
-
-        Keep strict EUReCA behaviour on the original graph. This scenario uses
-        a TPY-modified reduction and is ineligible as an independent reference.
         """
+        Enables the experimental passive film split on an independent EUReCA 2C scenario.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+
+        Returns
+        -------
+        TGraph or dict
+            Modified scenario for diagnosis. Exclude it from independent reference comparisons.
+        """
+        as_tgraph = not isinstance(graph, dict)
+        if as_tgraph:
+            graph = ThermalGraph.ByGraph(graph)
         ThermalGraph.Validate(graph)
         if graph["metadata"]["config"].get("coupled",True):
             raise ValueError("Use IndependentGraph first")
         clone=copy.deepcopy(graph)
         clone["metadata"]["config"]["TPY_2C_passive_split"]=True
-        return clone
+        return ThermalGraph.Graph(clone) if as_tgraph else clone
 
     @staticmethod
     def AuditTranslation(package,diagnose=False):
-        """Audit every EUReCA zone without clamping invalid physical parameters.
+        """
+        Checks the parameters of every zone in a translated EUReCA model.
 
-        diagnose adds parameter-only ground/glazing ablations for rejected 2C
-        zones. These counterfactuals never change the translation or run loads.
+        Parameters
+        ----------
+        package : dict
+            Engine input package returned by ThermalGraph.Translate.
+        diagnose : bool, optional
+            For rejected EUReCA 2C zones, repeat parameter checks with selected surfaces removed to
+            isolate the cause. Default is False.
+
+        Returns
+        -------
+        dict
+            Per-zone parameters or failure messages, counts and optional diagnostic variants.
         """
         if package.get("schema")!="TPY_EUReCATranslation":raise ValueError("AuditTranslation currently supports EUReCA packages.")
         engine=_eureca_engine();method=package["method"];cfg=package["config"]
@@ -507,7 +829,14 @@ class ThermalGraph:
 
     @staticmethod
     def Backends():
-        """Report optional package presence without importing simulation engines."""
+        """
+        Checks the availability of simulation engines without importing them.
+
+        Returns
+        -------
+        dict
+            Engine names mapped to availability, methods and installed versions where applicable.
+        """
         out={"native":{"available":True,"methods":["5R1C","7R2C","ElementRC"]}}
         for name,dist,methods in (("eureca","eureca",["5R1C","7R2C"]),("pybuildingenergy","pybuildingenergy",["ISO52016"])):
             try:version=importlib.metadata.version(dist)
@@ -517,7 +846,29 @@ class ThermalGraph:
 
     @staticmethod
     def Translate(graph,backend="pybuildingenergy",**kwargs):
-        """Compile a canonical graph into native RC or external JSON inputs."""
+        """
+        Converts the physical graph into inputs for the selected simulation engine.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+        backend : str, optional
+            Simulation engine. Choose "native", "pybuildingenergy" or "eureca". Default is
+            'pybuildingenergy'.
+        **kwargs : keyword arguments
+            NativeModel compiler options or external inputs including weatherFilePath and holidays.
+            EUReCA accepts method. pyBuildingEnergy also accepts groundPerimeterM,
+            groundWallThicknessM, includeSolar, includeGains and includeVentilation.
+
+        Returns
+        -------
+        dict
+            Native network or external engine package. Unsupported native film, optical and shading
+            inputs raise ValueError for external engines.
+        """
+        if not isinstance(graph, dict):
+            graph = ThermalGraph.ByGraph(graph)
         backend=backend.lower()
         if backend=="native":return ThermalGraph.NativeModel(graph,**kwargs)
         if backend in ("pybuildingenergy","eureca") and any(
@@ -530,12 +881,42 @@ class ThermalGraph:
 
     @staticmethod
     def ExportTranslation(package,path,overwrite=False):
-        """Export the plain-JSON external engine translation and audit."""
+        """
+        Writes an engine input package and its mappings to JSON.
+
+        Parameters
+        ----------
+        package : dict
+            Engine input package returned by ThermalGraph.Translate.
+        path : str or pathlib.Path
+            Destination file path.
+        overwrite : bool, optional
+            Allow replacement of existing output files. Default is False.
+
+        Returns
+        -------
+        bool
+            True after the file is written.
+        """
         return _export_translation(package,path,overwrite)
 
     @staticmethod
     def RunTranslation(package,**kwargs):
-        """Run a previously translated engine package."""
+        """
+        Executes a prepared pyBuildingEnergy or EUReCA input package.
+
+        Parameters
+        ----------
+        package : dict
+            Engine input package returned by ThermalGraph.Translate.
+        **kwargs : keyword arguments
+            Optional verifyForcings flag and progress callback for the selected engine.
+
+        Returns
+        -------
+        dict
+            Normalised building and zone outputs with forcing checks and engine metadata.
+        """
         schema=package.get("schema")
         if schema=="TPY_PyBuildingEnergyTranslation":return _pbe_run_translation(package,**kwargs)
         if schema=="TPY_EUReCATranslation":return _eureca_run_translation(package,**kwargs)
@@ -543,7 +924,28 @@ class ThermalGraph:
 
     @staticmethod
     def Run(graph,backend="native",**kwargs):
-        """Run an engine. Native accepts solver="auto" or "reference" in addition to existing parameters."""
+        """
+        Compiles and runs a physical graph with the selected engine.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+        backend : str, optional
+            Simulation engine. Choose "native", "pybuildingenergy" or "eureca". Default is
+            'native'.
+        **kwargs : keyword arguments
+            Native method, physics dictionary and ThermalModel.Run weather and output options, or
+            external translation options including weatherFilePath, progress and verifyForcings.
+
+        Returns
+        -------
+        dict
+            Engine results. Use ThermalGraph.Simulate when the input is already a computational
+            graph.
+        """
+        if not isinstance(graph, dict):
+            graph = ThermalGraph.ByGraph(graph)
         backend=backend.lower()
         if backend=="native":
             method=kwargs.pop("method",None);physics=kwargs.pop("physics",{})
@@ -554,15 +956,39 @@ class ThermalGraph:
 
     @staticmethod
     def RunAnnual(graph,backend="native",**kwargs):
-        """Run harmonised hourly annual benchmark (2009; preceding December warmup)."""
+        """
+        Runs an hourly annual benchmark on a shared 2009 calendar.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+        backend : str, optional
+            Simulation engine. Choose "native", "pybuildingenergy" or "eureca". Default is
+            'native'.
+        **kwargs : keyword arguments
+            Supply weatherFilePath and optional holidays. Native runs also accept method, physics,
+            solver and repeatDecember. External engines use ThermalGraph.Run options.
+
+        Returns
+        -------
+        dict
+            Annual loads, hourly records and identifiers used to compare matching runs.
+        """
+        if not isinstance(graph, dict):
+            graph = ThermalGraph.ByGraph(graph)
         if backend.lower()=="native":return _native_annual(graph,**kwargs)
         return ThermalGraph.Run(graph,backend,**kwargs)
 
     @staticmethod
     def ValidationCases():
-        """Original 6 x 5 x 3 m modules for cross-engine testing. SI units.
-        Two-room and stacked cases change only connectivity and controls.
-        Each exposed south wall has 4 m² clear glazing. No ground coupling.
+        """
+        Creates four reusable physical models for comparative simulations.
+
+        Returns
+        -------
+        dict
+            Canonical dictionaries keyed by light, heavy, pair and stack.
         """
         out={}
         for name,n,stack,cap in [("light",1,False,40000.),("heavy",1,False,220000.),
@@ -594,14 +1020,41 @@ class ThermalGraph:
     @staticmethod
     def BenchmarkAnnual(graph, weatherFilePath, method="ElementRC", holidays=None, keepHourly=False,
                         progress=None, nativeFirst=True, cacheFolder=None, refresh=False):
-        """Pair a native annual run with pyBuildingEnergy 2.5.0. No calibration.
-        Both engines use 2009 with December repeated by date. Timings include
-        translation and normalisation. Optional psutil samples process RSS
-        (including retained objects) every 20 ms. Use isolated runs for memory studies.
-        Set cacheFolder to persist each completed engine independently. Use
-        refresh=True for fresh measurements. Cache hits carry historical time only.
+        """
+        Runs a paired annual comparison with pyBuildingEnergy 2.5.0.
+
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Physical graph with zone vertices and surface edges, or its canonical dictionary.
+        weatherFilePath : str or pathlib.Path
+            Path to a complete hourly EPW for a non-leap year.
+        method : str, optional
+            Native model to compile. Choose "5R1C", "7R2C" or "ElementRC". Default is 'ElementRC'.
+        holidays : iterable of str, optional
+            Holiday dates as YYYY-MM-DD or recurring MM-DD values for schedule selection. Default
+            is None.
+        keepHourly : bool, optional
+            Include the two hourly engine outputs in the report. Default is False.
+        progress : callable, optional
+            Callback receiving progress messages, for example print. Default is None.
+        nativeFirst : bool, optional
+            Run TopologicPy before pyBuildingEnergy. Default is True.
+        cacheFolder : str or pathlib.Path, optional
+            Directory for complete per-engine results. None disables caching. A cache hit reports
+            the original timing. Default is None.
+        refresh : bool, optional
+            Recompute the runs even when matching cached results exist. Default is False.
+
+        Returns
+        -------
+        dict
+            Monthly totals, errors, workflow timings, forcing audit, warnings and optional hourly
+            results. Completed runs may be cached separately.
         """
         # Cache only complete normalised engine results. No pickle or solver state.
+        if not isinstance(graph, dict):
+            graph = ThermalGraph.ByGraph(graph)
         import threading, tempfile, os, gzip, re, platform
         holidays=sorted(set(holidays or []))
         def fingerprint(name):
@@ -707,23 +1160,54 @@ class ThermalGraph:
 
 
     @staticmethod
-    def Standard140Case(case):
-        """Build a canonical graph for one annual thermal fabric case.
-        Uses the Section 7 geometry and the convective film option. See the
-        release report for sky, glazing, shading and storage assumptions.
-        No acceptance limits enter graph construction or the solver.
+    def Standard140Case(case, asDictionary=True, positions=None):
+        """
+        Builds one annual thermal fabric test case for ASHRAE Standard 140.
+
+        Parameters
+        ----------
+        case : int
+            One of the 21 annual thermal fabric cases. Supported numbers are 600, 610, 620, 630,
+            640, 650, 660, 670, 680, 685, 695, 900, 910, 920, 930, 940, 950, 960, 980, 985 and 995.
+        asDictionary : bool, optional
+            Return a portable dictionary when True or a TGraph when False. Default is True.
+        positions : dict, optional
+            Map every zone ID to an XYZ triple in metres or a record with xyz_m. Boundary positions
+            are optional. Display coordinates require a TGraph and have no effect on the solution.
+            Default is None.
+
+        Returns
+        -------
+        dict or TGraph
+            Physical model with the convective film option and angular glazing. The caller supplies
+            the weather when running the simulation.
         """
         if type(case) is not int or case not in _FABRIC_CASES:
             raise ValueError("Expected an annual fabric case number")
-        return ThermalGraph.ByThermalModel(_fabric_model(case))
+        physical = ThermalGraph.ByThermalModel(_fabric_model(case))
+        if asDictionary and positions is None:
+            return physical
+        return ThermalGraph.Graph(physical, asDictionary=asDictionary, positions=positions)
 
     @staticmethod
     def Standard140Score(annual, limits=None):
-        """Score one complete annual fabric run. Inputs are MWh.
-        annual maps integer case numbers to dicts with heat and cool.
-        limits contains rows with test, metric, lower and upper as in the
-        template. Missing limits yield ungraded differences. The digest
-        pins the verified table transcription independently of row order.
+        """
+        Grades the two annual thermal fabric groups using signed differences and inclusive bounds.
+
+        Parameters
+        ----------
+        annual : dict
+            All 21 integer case IDs mapped to heat and cool values in MWh. Use unrounded annual
+            loads.
+        limits : iterable of dict, optional
+            Verified Annex A3 rows with test, metric, lower and upper fields in MWh. Omit to
+            calculate differences without grading them. Default is None.
+
+        Returns
+        -------
+        dict
+            Forty individual checks and two group decisions. Without limits, the status is
+            UNVERIFIED. Other test groups are outside this assessment.
         """
         if set(annual)!=set(_FABRIC_CASES):
             raise ValueError("Expected exactly 21 annual fabric cases")
@@ -770,8 +1254,14 @@ class ThermalGraph:
 
     @staticmethod
     def DenverCases():
-        """Section 7 cases 600/900 approximations. Equivalent R and total C.
-        See release notes for departures. No acceptance or compliance claim.
+        """
+        Creates the earlier simplified Denver reference models.
+
+        Returns
+        -------
+        dict
+            D600 and D900 physical dictionaries with equivalent resistance and heat capacity. Use
+            Standard140Case for the detailed fixtures.
         """
         out={}
         def material(name,layers):
@@ -803,7 +1293,23 @@ class ThermalGraph:
 
     @staticmethod
     def Compare(native,reference):
-        """Compare canonical hash, weather, calendar, time series and zone sets."""
+        """
+        Compares two audited annual runs with matching weather, zones and timestamps.
+
+        Parameters
+        ----------
+        native : dict
+            Native annual result from ThermalGraph.RunAnnual, including the canonical graph hash.
+        reference : dict
+            Audited annual output from the external engine for the same physical graph, weather and
+            calendar.
+
+        Returns
+        -------
+        list of dict
+            Errors by metric for the building and each zone, with integrated energy and peak loads
+            where applicable.
+        """
         return _compare(native,reference)
 
 

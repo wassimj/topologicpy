@@ -526,34 +526,111 @@ class ThermalModel:
                 constructionOverrides=None, schedules=None, zoneMethods=None, heatRecoveryEfficiency=0.,
                 elementDiscretization="five_node", solarModel="legacy", groundInterpolation="monthly",
                 interiorConvectionCoefficient=3.45, adaptiveTimeScale=3600., adaptiveMaxSegments=32, glazingModel="legacy"):
-        """Build a portable thermal graph from normalized SI zone and surface records.
+        """
+        Builds a portable thermal network from SI zone and surface records.
 
-        zones: [{id,name,floor_area_m2,volume_m3,dictionary?,category?,program?,
-                 conditioning?,mass_class?,max_heating_w?,max_cooling_w?}].
-        surfaces: [{id,owners:[zone_id] or [zone_id,zone_id],area_m2,boundary,
-                    kind,normal,construction?,TPY_source?,shade_factor?}].
-        boundary: outdoors, ground, interior or adiabatic. Each shared interface
-        appears once. kind: wall, floor, roof, window, operable_window, door,
-        glass_door, overhead_door, skylight or opening.
-        method: 5R1C (ISO 13790-inspired), 7R2C (VDI-inspired two masses),
-        ElementRC (ISO 52016-inspired five-node construction model).
-        ISO52016 is accepted as an alias for ElementRC, with a warning.
-        zoneMethods: optional zone ID -> 5R1C/7R2C, for mixed lumped-order graphs.
-        ElementRC cannot be mixed per zone because shared layer nodes are global.
-        The seed programs, schedule assumptions and source references are embedded
-        in the resulting JSON graph. Custom program and construction records can
-        override the seeds. See README for resource schema and limitations.
-        elementDiscretization: "five_node" (legacy), "layers", or "adaptive" (ElementRC).
-        adaptiveTimeScale: target cell diffusion time R*C in seconds; smaller refines.
-        adaptiveMaxSegments: maximum cells per massive layer (1–128).
-        Adaptive is experimental; caps and aggregate fallbacks appear in report.
-        solarModel: "legacy" or "surface" (ElementRC opaque surface absorption).
-        glazingModel: "legacy" (constant SHGC) or "angular" (angle-dependent,
-        separate transmission and inward absorbed gains). All methods supported.
-        groundInterpolation: "monthly" (legacy) or "linear" (monthly midpoints).
-        interiorConvectionCoefficient: ElementRC convective film coefficient in W/(m² K).
-        Opaque constructions may override interior_film_m2k_w and exterior_film_m2k_w.
-        Experimental physics options are opt-in pending further validation.
+        Parameters
+        ----------
+        zones : list of dict
+            Zone records with id, floor_area_m2 and volume_m3. Optional program and conditioning
+            entries override the seed defaults.
+        surfaces : list of dict
+            Surface records with id, owners, area_m2, kind, boundary and normal. Supply each shared
+            face once, with both zone IDs in owners. Use outdoors, interior, adiabatic or ground
+            for the boundary and an outward normal for the first owner.
+        template : str, optional
+            Archetype name in the thermal catalogues used to assign missing programs and
+            constructions. Default is 'MixedUse'.
+        method : str, optional
+            Native model to compile. Choose "5R1C", "7R2C" or "ElementRC". Default is '7R2C'.
+        coupled : bool, optional
+            Include heat transfer between adjacent zones. Default is True.
+        assetsPath : str or pathlib.Path, optional
+            Directory containing the program and construction catalogues. None selects the
+            installed assets. Default is None.
+        spaceTypeOverrides : dict, optional
+            Explicit space classifications keyed by source identifiers. Default is None.
+        spaceTypeMap : dict, optional
+            Map space categories to named programs in the selected template. Default is None.
+        spaceTypeAliases : dict, optional
+            Additional space names used when classifying zones. Default is None.
+        spaceClassificationMap : dict, optional
+            Map source classification codes to space categories. Default is None.
+        conditioningMap : dict, optional
+            Map categories to conditioning modes or thermostat settings. Default is None.
+        autoClassify : bool, optional
+            Infer space classifications from the available metadata. Default is True.
+        unclassifiedPolicy : str, optional
+            Handle unresolved spaces with "warn", "error" or "fallback". Default is 'warn'.
+        defaultSpaceType : str, optional
+            Name of the fallback program. None uses the template default. Default is None.
+        massClass : str, optional
+            Effective mass class for the lumped model. Choose VeryLight, Light, Medium, Heavy or
+            VeryHeavy. Default is 'Medium'.
+        areaMode : str, optional
+            Use "standard" for the conventional effective surface area or "geometry" for the
+            recorded surface area. Default is 'standard'.
+        heatingTemp : float, optional
+            Default heating setpoint in degrees Celsius. Default is 20.0.
+        coolingTemp : float, optional
+            Default cooling setpoint in degrees Celsius. Default is 25.0.
+        initialTemperature : float, optional
+            Starting node temperature in degrees Celsius. Default is 20.0.
+        opaqueSolar : bool, optional
+            Include absorbed exterior solar radiation on opaque surfaces. Default is True.
+        northAxis : float, optional
+            Building north-axis rotation in degrees. Default is 0.0.
+        albedo : float, optional
+            Ground reflectance between zero and one. Default is 0.2.
+        sensiblePeopleFraction : float, optional
+            Sensible fraction of occupant heat gains between zero and one. Default is 0.6.
+        voidExchange : float, optional
+            Heat exchange per unit opening area between zones in W/(m² K). Default is 3.0.
+        exteriorOpeningExchange : float, optional
+            Heat exchange per unit area of an open exterior boundary in W/(m² K). Required for
+            exterior voids. Default is None.
+        internalMass : float, optional
+            Additional 7R2C internal heat capacity per square metre of floor area in J/(m² K).
+            Default is 30000.0.
+        internalMassArea : float, optional
+            Ratio of additional internal mass area to floor area for 7R2C. Default is 2.0.
+        groundTemperature : float or sequence of float, optional
+            Constant ground temperature or twelve monthly temperatures in degrees Celsius. None
+            uses the catalogue. Default is None.
+        constructionOverrides : dict, optional
+            Map surface IDs to construction names or construction records. Default is None.
+        schedules : dict, optional
+            Custom schedule records keyed by schedule ID. Default is None.
+        zoneMethods : dict, optional
+            Map zone IDs to 5R1C or 7R2C for mixed lumped networks. ElementRC requires a single
+            global discretisation. Default is None.
+        heatRecoveryEfficiency : float, optional
+            Fraction of sensible ventilation heat recovered, between zero and one. Default is 0.0.
+        elementDiscretization : str, optional
+            ElementRC conduction scheme. Choose "five_node", "layers" or the experimental
+            "adaptive" scheme. Default is 'five_node'.
+        solarModel : str, optional
+            Use "legacy" for default gain routing or "surface" for ElementRC surface absorption.
+            Default is 'legacy'.
+        groundInterpolation : str, optional
+            Use "monthly" for piecewise constant temperatures or "linear" between monthly
+            midpoints. Default is 'monthly'.
+        interiorConvectionCoefficient : float, optional
+            ElementRC interior convective film coefficient in W/(m² K). Default is 3.45.
+        adaptiveTimeScale : float, optional
+            Target diffusion time in seconds for adaptive subdivision. Smaller values refine the
+            mesh. Default is 3600.0.
+        adaptiveMaxSegments : int, optional
+            Maximum subdivisions per massive layer, from 1 to 128. Default is 32.
+        glazingModel : str, optional
+            Use "legacy" for constant solar gain coefficients or "angular" for angle-dependent
+            optics. Default is 'legacy'.
+
+        Returns
+        -------
+        dict
+            Compiled network with embedded schedules, assignments, assumptions and construction
+            data. Use ThermalModel.Graph to obtain a TGraph.
         """
         from topologicpy.ThermalResources import load_resources
         if method in ("ISO52016","ISO52016-1"):
@@ -708,11 +785,30 @@ class ThermalModel:
     @staticmethod
     def ByTopology(topology, template="MixedUse", method="7R2C", coupled=True,
                    tolerance=.00001, **kwargs):
-        """Create a thermal model directly from a Cell/CellComplex/Cluster.
+        """
+        Builds a thermal network from conformal building geometry.
 
-        Uses the latest EnergyModel outward-normal and boundary-exposure rules.
-        Face polygons are matched geometrically; input must be conformal. Source
-        room, surface and aperture references are preserved. No SDK is required.
+        Parameters
+        ----------
+        topology : Cell, CellComplex, Cluster or analytical result
+            Conformal building geometry. Each enclosed cell represents a thermal zone.
+        template : str, optional
+            Archetype name in the thermal catalogues used to assign missing programs and
+            constructions. Default is 'MixedUse'.
+        method : str, optional
+            Native model to compile. Choose "5R1C", "7R2C" or "ElementRC". Default is '7R2C'.
+        coupled : bool, optional
+            Include heat transfer between adjacent zones. Default is True.
+        tolerance : float, optional
+            Geometric matching tolerance in model units. Default is 1e-05.
+        **kwargs : keyword arguments
+            Additional ThermalModel.ByZones options for materials, programs and simulation
+            settings.
+
+        Returns
+        -------
+        dict
+            Compiled network with source geometry references and a geometry report.
         """
         if hasattr(topology,"topology") and hasattr(topology,"valid"):
             if not topology.valid:raise ValueError("IFC analytical result is invalid.")
@@ -724,10 +820,29 @@ class ThermalModel:
 
     @staticmethod
     def ByIFC(file, template="MixedUse", method="7R2C", options=None, **kwargs):
-        """Convert IFC through the existing analytical model, then build the RC graph.
+        """
+        Builds a thermal network through IFC.AnalyticalModel and ThermalModel.ByTopology.
 
-        IFC conversion failures are propagated. IFC options are separate from
-        the thermal model options. Source IDs are preserved from the geometry.
+        Parameters
+        ----------
+        file : str, pathlib.Path or IFC model
+            Building input accepted by IFC.AnalyticalModel.
+        template : str, optional
+            Archetype name in the thermal catalogues used to assign missing programs and
+            constructions. Default is 'MixedUse'.
+        method : str, optional
+            Native model to compile. Choose "5R1C", "7R2C" or "ElementRC". Default is '7R2C'.
+        options : dict, optional
+            Options forwarded to IFC.AnalyticalModel during geometry extraction. Default is None.
+        **kwargs : keyword arguments
+            Additional ThermalModel.ByTopology options, including tolerance and thermal
+            assignments.
+
+        Returns
+        -------
+        dict
+            Compiled network with source identifiers. IFC extraction errors propagate to the
+            caller.
         """
         from topologicpy.IFC import IFC
         result=IFC.AnalyticalModel(file, options=options)
@@ -735,14 +850,33 @@ class ThermalModel:
 
     @staticmethod
     def ByEnergyModel(model, template="MixedUse", method="7R2C", coupled=True, hvacPolicy="legacy", **kwargs):
-        """Create from an assembled OpenStudio model using its actual resources.
+        """
+        Extracts thermal zones and constructions from an assembled OpenStudio model.
 
-        Supports one independently controlled thermal zone per Space, matching
-        EnergyModel.ByTopology. hvacPolicy="strict" requires an explicit
-        supported ideal system. "legacy" also permits the earlier implicit or
-        hypothetical ideal loads assumptions with a warning. Unsupported
-        explicit HVAC, schedule/load/construction types fail explicitly.
-        Does not run the OpenStudio CLI.
+        Parameters
+        ----------
+        model : openstudio.model.Model
+            Assembled OpenStudio model with independently controlled thermal zones and supported
+            schedules and constructions.
+        template : str, optional
+            Archetype name in the thermal catalogues used to assign missing programs and
+            constructions. Default is 'MixedUse'.
+        method : str, optional
+            Native model to compile. Choose "5R1C", "7R2C" or "ElementRC". Default is '7R2C'.
+        coupled : bool, optional
+            Include heat transfer between adjacent zones. Default is True.
+        hvacPolicy : str, optional
+            Use "strict" to require a supported explicit ideal system or "legacy" to permit
+            implicit ideal loads with a warning. Default is 'legacy'.
+        **kwargs : keyword arguments
+            Additional ThermalModel.ByZones settings. Explicit schedules override extracted
+            schedules with the same ID.
+
+        Returns
+        -------
+        dict
+            Compiled native model using one independently controlled thermal zone per space. The
+            OpenStudio CLI is unnecessary.
         """
         zones,surfaces,schedules,ground,north=_openstudio_records(model,hvacPolicy)
         if kwargs.get("heatRecoveryEfficiency",0.) != 0. and any(z["hvac"]["mode"]=="explicit" for z in zones):
@@ -761,11 +895,22 @@ class ThermalModel:
 
     @staticmethod
     def Validate(model):
-        """Check graph integrity, SI parameter validity and solver connectivity.
-
-        Raises ValueError on invalid inputs; returns a compact report on success.
-        Dynamic schedules and every timestep's matrix are also checked by Run.
         """
+        Checks the network, boundary conditions, schedules and thermal properties.
+
+        Parameters
+        ----------
+        model : TGraph or dict
+            Full computational TGraph or native thermal model dictionary.
+
+        Returns
+        -------
+        dict
+            Validation status and counts of nodes, edges, zones, storage nodes and boundary nodes.
+            Invalid inputs raise an exception.
+        """
+        if not isinstance(model, dict):
+            model = ThermalModel.ByGraph(model)
         if not isinstance(model,dict) or model.get("schema")!=_SCHEMA or model.get("schema_version")!=_VERSION:
             raise ValueError("Invalid TPY thermal graph schema.")
         if model.get("method") not in _METHODS:raise ValueError("Invalid graph method.")
@@ -890,12 +1035,27 @@ class ThermalModel:
 
     @staticmethod
     def Graph(model, level="thermal", asDictionary=False):
-        """Return a native TGraph, or portable graph dictionary.
-
-        thermal: full simulation multigraph; spatial: one vertex per zone and
-        one edge per shared surface; aggregated: group zones by their TPY_zone
-        keys (or category). Only thermal graphs can be reimported for simulation.
         """
+        Creates a computational TGraph or a simplified spatial view.
+
+        Parameters
+        ----------
+        model : TGraph or dict
+            Full computational TGraph or native thermal model dictionary.
+        level : str, optional
+            Graph detail. Choose "thermal" for the full RC network, "spatial" for zone adjacency or
+            "aggregated" for groups of zones. Default is 'thermal'.
+        asDictionary : bool, optional
+            Return a portable dictionary when True or a TGraph when False. Default is False.
+
+        Returns
+        -------
+        TGraph or dict
+            Graph at the requested level. Only the thermal level retains the complete simulation
+            network.
+        """
+        if not isinstance(model, dict):
+            model = ThermalModel.ByGraph(model)
         ThermalModel.Validate(model)
         if level=="thermal":
             nodes=copy.deepcopy(model["nodes"]);edges=copy.deepcopy(model["edges"])
@@ -932,11 +1092,19 @@ class ThermalModel:
 
     @staticmethod
     def ByGraph(graph):
-        """Reimport a complete thermal TGraph or portable Graph dictionary.
+        """
+        Reconstructs a simulation model from a full thermal graph.
 
-        Graph edits to TPY_capacity_j_k and TPY_conductance_w_k are reflected in
-        the reconstructed model. Scheduled conductance edges use their dynamic
-        recipes, which must be edited separately. Spatial graphs are analysis-only.
+        Parameters
+        ----------
+        graph : TGraph or dict
+            Full computational TGraph or portable thermal graph dictionary.
+
+        Returns
+        -------
+        dict
+            Validated model using current edge incidence, TPY_capacity_j_k and TPY_conductance_w_k.
+            Scheduled edges also require edits to their dynamic recipes.
         """
         if isinstance(graph,dict):
             if graph.get("schema")==_SCHEMA:model=copy.deepcopy(graph)
@@ -945,8 +1113,10 @@ class ThermalModel:
                 model={**copy.deepcopy(graph["metadata"]),"nodes":copy.deepcopy(graph["nodes"]),"edges":copy.deepcopy(graph["edges"])}
         else:
             from topologicpy.TGraph import TGraph
+            if not isinstance(graph, TGraph):
+                raise TypeError("Expected a computational TGraph or thermal dictionary.")
             d=TGraph.Dictionary(graph)
-            if d.get("TPY_thermalGraphLevel")!="thermal":raise ValueError("A full thermal TGraph is required.")
+            if not isinstance(d, dict) or d.get("TPY_thermalGraphLevel")!="thermal":raise ValueError("A full thermal TGraph is required.")
             model=copy.deepcopy(d["TPY_thermalGraphMetadata"])
             def unpack(attrs):
                 if "TPY_record" not in attrs:raise ValueError("Missing canonical TPY_record.")
@@ -970,19 +1140,68 @@ class ThermalModel:
 
     @staticmethod
     def ExportToJSON(model,path,overwrite=False):
-        """Save lossless portable thermal network, including all simulation inputs."""
+        """
+        Writes the complete native model to a UTF-8 JSON file.
+
+        Parameters
+        ----------
+        model : TGraph or dict
+            Full computational TGraph or native thermal model dictionary.
+        path : str or pathlib.Path
+            Destination file path.
+        overwrite : bool, optional
+            Allow replacement of existing output files. Default is False.
+
+        Returns
+        -------
+        bool
+            True after the file is written.
+        """
+        if not isinstance(model, dict):
+            model = ThermalModel.ByGraph(model)
         ThermalModel.Validate(model)
         _atomic_write(path,json.dumps(model,ensure_ascii=False,indent=2,allow_nan=False)+"\n",overwrite)
         return True
 
     @staticmethod
     def ByJSONPath(path):
-        """Read and validate a portable thermal graph JSON."""
+        """
+        Reads a native thermal network from JSON and validates it.
+
+        Parameters
+        ----------
+        path : str or pathlib.Path
+            Source file path.
+
+        Returns
+        -------
+        dict
+            Simulation model including the stored configuration and schedules.
+        """
         return ThermalModel.ByGraph(json.loads(Path(path).read_text(encoding="utf-8")))
 
     @staticmethod
     def ExportToGraphML(model,path,level="thermal",overwrite=False):
-        """Export a mixed-direction multigraph using standard GraphML XML."""
+        """
+        Writes the selected network representation to GraphML.
+
+        Parameters
+        ----------
+        model : TGraph or dict
+            Full computational TGraph or native thermal model dictionary.
+        path : str or pathlib.Path
+            Destination file path.
+        level : str, optional
+            Graph detail. Choose "thermal" for the full RC network, "spatial" for zone adjacency or
+            "aggregated" for groups of zones. Default is 'thermal'.
+        overwrite : bool, optional
+            Allow replacement of existing output files. Default is False.
+
+        Returns
+        -------
+        bool
+            True after the file is written.
+        """
         import xml.etree.ElementTree as ET
         data=ThermalModel.Graph(model,level,True)
         root=ET.Element("graphml",xmlns="http://graphml.graphdrawing.org/xmlns")
@@ -1007,7 +1226,26 @@ class ThermalModel:
 
     @staticmethod
     def ExportToCSV(model,folder,level="thermal",overwrite=False):
-        """Export node and edge tables with stable IDs and nested JSON attributes."""
+        """
+        Writes the node and edge records to separate CSV files.
+
+        Parameters
+        ----------
+        model : TGraph or dict
+            Full computational TGraph or native thermal model dictionary.
+        folder : str or pathlib.Path
+            Destination directory for nodes.csv and edges.csv. Missing directories are created.
+        level : str, optional
+            Graph detail. Choose "thermal" for the full RC network, "spatial" for zone adjacency or
+            "aggregated" for groups of zones. Default is 'thermal'.
+        overwrite : bool, optional
+            Allow replacement of existing output files. Default is False.
+
+        Returns
+        -------
+        list of str
+            Paths to the node file and the edge file, in that order.
+        """
         import io
         graph=ThermalModel.Graph(model,level,True);folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
         paths=[folder/"nodes.csv",folder/"edges.csv"]
@@ -1021,11 +1259,22 @@ class ThermalModel:
 
     @staticmethod
     def Matrices(model):
-        """Nominal graph matrices for downstream solvers (scheduled edges use nominal values).
-
-        Returns CSR L, capacity vector C, fixed-boundary coupling B and node IDs.
-        Balance: C dT/dt + L T = B T_boundary + gains.
         """
+        Assembles nominal conductance and capacity matrices for downstream solvers.
+
+        Parameters
+        ----------
+        model : TGraph or dict
+            Full computational TGraph or native thermal model dictionary.
+
+        Returns
+        -------
+        dict
+            CSR matrices L and B in W/K, capacity vector C in J/K and corresponding node IDs.
+            Scheduled edges use nominal conductances.
+        """
+        if not isinstance(model, dict):
+            model = ThermalModel.ByGraph(model)
         ThermalModel.Validate(model)
         network=_Network(model)
         L,B=network.matrices(np.array([e["conductance_w_k"] for e in model["edges"]]))
@@ -1034,11 +1283,22 @@ class ThermalModel:
 
     @staticmethod
     def ToPyG(model):
-        """Convert thermal graph features to optional torch_geometric Data.
-
-        One edge per direction for undirected conductive edges; directed edges
-        occur once. Dynamic schedule definitions remain in the JSON model.
         """
+        Builds a PyTorch Geometric graph with capacities and conductances as features.
+
+        Parameters
+        ----------
+        model : TGraph or dict
+            Full computational TGraph or native thermal model dictionary.
+
+        Returns
+        -------
+        torch_geometric.data.Data
+            Node and edge tensors with identifiers. Undirected links contribute both directions.
+            Dynamic schedules remain in the native model.
+        """
+        if not isinstance(model, dict):
+            model = ThermalModel.ByGraph(model)
         import torch
         from torch_geometric.data import Data
         ThermalModel.Validate(model)
@@ -1058,19 +1318,58 @@ class ThermalModel:
             holidays=None, includeNodeResults=False, includeEdgeResults=False,
             initialTemperatures=None, storeEvery=1, overheatingTemp=26., underheatingTemp=18.,
             includeDiagnostics=False, solver="auto"):
-        """Run the thermal graph using weather records or an EPW file.
-
-        One regular weather interval is held constant over subdivisions;
-        timestep must divide the input interval. Result is a dictionary of
-        interval-average loads, temperatures and exact integrated energy.
-        Heating/cooling are independent nonnegative thermal demands, not HVAC
-        electricity. Finite zone power limits can leave unmet temperature bounds.
-        includeDiagnostics adds hourly component flows and an integrated building
-        energy balance without changing the numerical solution.
-        solver="auto" selects the exact cached independent or coupled network reduction when
-        eligible; solver="reference" retains the original sparse active-set path.
-        Detailed node, edge and component outputs use the reference path.
         """
+        Solves the native thermal network over a regular series of weather observations.
+
+        Parameters
+        ----------
+        model : TGraph or dict
+            Full computational TGraph or native thermal model dictionary.
+        weatherFilePath : str or pathlib.Path, optional
+            Path to an EnergyPlus weather file in EPW format. Default is None.
+        weather : dict, optional
+            Regular weather records with interval_seconds, records and site location. Supply one
+            weather source. When present, this argument takes precedence over weatherFilePath.
+            Default is None.
+        timestep : int, optional
+            Simulation step in seconds. It must divide the weather interval. Each observation is
+            held constant over its subdivisions. Default is 3600.
+        warmupDays : int, optional
+            Number of repetitions of the first day of weather before recording results. Default is
+            7.
+        holidays : iterable of str, optional
+            Holiday dates as YYYY-MM-DD or recurring MM-DD values for schedule selection. Default
+            is None.
+        includeNodeResults : bool, optional
+            Store temperatures for individual network nodes. Default is False.
+        includeEdgeResults : bool, optional
+            Store individual edge heat flows. Default is False.
+        initialTemperatures : dict, optional
+            Initial temperatures in degrees Celsius keyed by unknown node ID. Default is None.
+        storeEvery : int, optional
+            Store one output sample every specified number of steps. Energy totals use all steps.
+            Default is 1.
+        overheatingTemp : float, optional
+            Upper temperature threshold in degrees Celsius for discomfort degree-hours. Default is
+            26.0.
+        underheatingTemp : float, optional
+            Lower temperature threshold in degrees Celsius for discomfort degree-hours. Default is
+            18.0.
+        includeDiagnostics : bool, optional
+            Record component flows and the integrated building energy balance. Default is False.
+        solver : str, optional
+            Use "auto" for eligible reduced solves or "reference" for the sparse solver. Detailed
+            outputs require the reference solver. Default is 'auto'.
+
+        Returns
+        -------
+        dict
+            Building and zone results with nonnegative sensible heating and cooling loads in W and
+            integrated energy in kWh. These are thermal demands. Electrical consumption requires a
+            separate equipment model.
+        """
+        if not isinstance(model, dict):
+            model = ThermalModel.ByGraph(model)
         ThermalModel.Validate(model)
         if weather is None:
             if weatherFilePath is None:raise ValueError("Supply weatherFilePath or weather.")
@@ -1079,7 +1378,23 @@ class ThermalModel:
 
     @staticmethod
     def ReadEPW(path,calendarYear=None):
-        """Parse hourly EPW in local standard time; reject missing critical weather data."""
+        """
+        Reads hourly EPW data in local standard time.
+
+        Parameters
+        ----------
+        path : str or pathlib.Path
+            Source file path.
+        calendarYear : int, optional
+            Year assigned to all records. None selects 2020 for leap data or 2001 otherwise.
+            Default is None.
+
+        Returns
+        -------
+        dict
+            Site location, interval duration and weather records stamped at the beginning of each
+            interval.
+        """
         with Path(path).open(encoding="utf-8-sig",errors="strict",newline="") as f:
             reader=csv.reader(f);loc=next(reader)
             if not loc or loc[0].strip().upper()!="LOCATION":raise ValueError("Invalid EPW LOCATION.")
@@ -1100,20 +1415,66 @@ class ThermalModel:
 
     @staticmethod
     def Results(result, zoneID=None):
-        """Return the building summary or selected zone time series and summary."""
+        """
+        Selects results for the building or an individual thermal zone.
+
+        Parameters
+        ----------
+        result : dict
+            Simulation result from ThermalModel.Run or ThermalGraph.Simulate.
+        zoneID : str, optional
+            Zone identifier. None selects the whole building. Default is None.
+
+        Returns
+        -------
+        dict
+            Building summary and series, or a zone record containing series and summary.
+        """
         if zoneID is None:return result["building"]
         return {"series":result["zones"][zoneID],"summary":result["zone_summary"][zoneID]}
 
     @staticmethod
     def ExportResultsToJSON(result,path,overwrite=False):
-        """Save complete simulation outputs with model hash and timestamps."""
+        """
+        Writes the complete simulation results, timestamps and model hash to JSON.
+
+        Parameters
+        ----------
+        result : dict
+            Simulation result from ThermalModel.Run or ThermalGraph.Simulate.
+        path : str or pathlib.Path
+            Destination file path.
+        overwrite : bool, optional
+            Allow replacement of existing output files. Default is False.
+
+        Returns
+        -------
+        bool
+            True after the file is written.
+        """
         if result.get("schema")!="TPY_ThermalResults":raise ValueError("Invalid thermal results.")
         _atomic_write(path,json.dumps(result,ensure_ascii=False,allow_nan=False),overwrite)
         return True
 
     @staticmethod
     def ExportResultsToCSV(result,path,overwrite=False):
-        """Export long-form zone time series (one row per timestamp and zone)."""
+        """
+        Writes a time series with one row per zone and timestamp.
+
+        Parameters
+        ----------
+        result : dict
+            Simulation result from ThermalModel.Run or ThermalGraph.Simulate.
+        path : str or pathlib.Path
+            Destination file path.
+        overwrite : bool, optional
+            Allow replacement of existing output files. Default is False.
+
+        Returns
+        -------
+        bool
+            True after the file is written.
+        """
         import io
         f=io.StringIO();writer=csv.writer(f)
         keys=list(next(iter(result["zones"].values())))
@@ -1125,10 +1486,23 @@ class ThermalModel:
 
     @staticmethod
     def Compare(result, reference, zoneID=None):
-        """Compare aligned native results with a reference series of thermal loads.
+        """
+        Compares native results with a reference series at identical timestamps.
 
-        reference: dict with timestamps, heating_w, cooling_w, optional air_c;
-        units and time intervals must match. No timestamp interpolation.
+        Parameters
+        ----------
+        result : dict
+            Simulation result from ThermalModel.Run or ThermalGraph.Simulate.
+        reference : dict
+            Aligned timestamps, heating_w and cooling_w series and optional air_c values.
+        zoneID : str, optional
+            Zone identifier. None selects the whole building. Default is None.
+
+        Returns
+        -------
+        dict
+            Mean absolute error, root mean square error and bias per metric, plus energy and peak
+            values for loads. The simulation must store every step.
         """
         target=result["building"]["series"] if zoneID is None else result["zones"][zoneID]
         if list(reference["timestamps"])!=result["timestamps"]:raise ValueError("Reference timestamps differ.")
