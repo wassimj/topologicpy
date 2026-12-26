@@ -438,11 +438,9 @@ class Topology():
             from topologicpy.Provenance import Provenance
             records = []
             try:
-                from topologicpy.pythonocc_backend._csg_lineage import (
-                    capture,
-                    materialise_record,
-                )
-                with capture(
+                if not Core.HasAttribute("Lineage", "Capture"):
+                    raise NotImplementedError("The active kernel does not record native lineage.")
+                with Core.Lineage.Capture(
                     operation_node=None,
                     role_nodes={},
                     stage=0,
@@ -459,7 +457,7 @@ class Topology():
                         returnProvenance=False,
                     )
                 public_records = [
-                    materialise_record(record)
+                    Core.Lineage.MaterialiseRecord(record)
                     for record in records
                     if isinstance(record, dict)
                 ]
@@ -10326,17 +10324,11 @@ class Topology():
             )
         metadata = {"parameters": parameters}
         records = []
-        capture_available = True
+        capture_available = Core.HasAttribute("Lineage", "Capture")
         if capture_available:
-            try:
-                from topologicpy.pythonocc_backend._csg_lineage import capture, materialise_record
-            except ImportError:
-                capture_available = False
-
-        if capture_available:
-            with capture(operation_node=None, role_nodes={}, stage=0, sink=records):
+            with Core.Lineage.Capture(operation_node=None, role_nodes={}, stage=0, sink=records):
                 result = apply()
-            records = [materialise_record(record) for record in records]
+            records = [Core.Lineage.MaterialiseRecord(record) for record in records]
         else:
             result = apply()
 
