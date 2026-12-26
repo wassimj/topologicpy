@@ -1,6 +1,6 @@
 """Regenerate portable construction resource data with OpenStudio 3.11.0 SDK."""
 import argparse
-from topologicpy.ThermalResources import build_construction_catalogue
+from topologicpy.ThermalModel import build_construction_catalogue
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)

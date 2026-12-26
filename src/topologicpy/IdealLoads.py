@@ -114,7 +114,7 @@ def inspect_zone(zone, space, policy="legacy"):
     if dcv not in ("None", "OccupancySchedule"):
         bad.append("demandControlledVentilationType="+str(dcv))
     # Only always-on availability is within the matching native solver scope.
-    from topologicpy.ThermalResources import schedule_record
+    from topologicpy.ThermalModel import schedule_record
     for key in ("availabilitySchedule", "heatingAvailabilitySchedule", "coolingAvailabilitySchedule"):
         sched = _optional(getattr(s, key)())
         if sched is not None:

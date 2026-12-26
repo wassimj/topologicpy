@@ -1130,7 +1130,7 @@ class Honeybee:
                 raise ValueError("Unknown programArchetype: "+str(programArchetype))
             # Detect an edited source seed when it is installed next to the catalogue.
             from pathlib import Path
-            from topologicpy.ThermalResources import osm_seed_sha256
+            from topologicpy.ThermalModel import osm_seed_sha256
             seed_path = Path(catalog["catalog_path"]).parent / group["template"]
             if seed_path.is_file() and osm_seed_sha256(seed_path) != group["source_sha256"]:
                 raise ValueError("The installed OSM seed differs from the Honeybee catalogue: "

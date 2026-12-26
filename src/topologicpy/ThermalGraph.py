@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Wassim Jabi
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Engine-independent attributed building thermal multigraph (TPY v0.8.4a).
+"""Engine-independent attributed building thermal multigraph (TPY v0.8.4b).
 
 Zone vertices hold complete operating programs; surface edges hold complete
 constructions and geometry. Boundary vertices are explicit. A numerical RC
@@ -369,7 +369,7 @@ class ThermalGraph:
         cfg.update(physics)
         cfg["theta"] = .5 if method == "5R1C" else 1.
         if cfg.get("glazing_model")=="angular":
-            from topologicpy.ThermalGlazing import normal_properties
+            from topologicpy.ThermalModel import normal_properties
             for surface in s:
                 if surface["boundary"]=="outdoors" and surface["construction"]["kind"]=="glazing":
                     surface["construction"]["glazing_optics"]=normal_properties(surface["construction"])
@@ -985,42 +985,22 @@ class ThermalGraph:
         """
         Creates four reusable physical models for comparative simulations.
 
+        Compatibility entry point for ThermalValidation.ValidationCases.
+
         Returns
         -------
         dict
             Canonical dictionaries keyed by light, heavy, pair and stack.
         """
-        out={}
-        for name,n,stack,cap in [("light",1,False,40000.),("heavy",1,False,220000.),
-                                 ("pair",2,False,120000.),("stack",3,True,120000.)]:
-            zones=[];surfaces=[]
-            opaque=dict(name=name,kind="opaque",resistance_m2k_w=3.,capacity_j_m2k=cap,layers=[],solar_absorptance=.6)
-            glass=dict(name="Window",kind="glazing",u_w_m2k=1.6,shgc=.55,capacity_j_m2k=0.)
-            def face(label,area,kind,normal,other=None):
-                surfaces.append(dict(id=zid+"_"+label,owners=[zid,other] if other else [zid],area_m2=area,
-                    kind=kind,boundary="interior" if other else "outdoors",normal=normal,
-                    construction=copy.deepcopy(glass if kind=="window" else opaque)))
-            for i in range(n):
-                zid="Z"+str(i+1)
-                zones.append(dict(id=zid,name=zid,category="ClosedOffice",floor_area_m2=30.,volume_m3=90.,
-                    conditioning=dict(mode="conditioned",heating=20.-i,cooling=25.+i),
-                    program=dict(ventilation=dict(per_zone=.0125))))
-                face("south",14.,"wall",[0.,-1.,0.])
-                face("glass",4.,"window",[0.,-1.,0.])
-                face("north",18.,"wall",[0.,1.,0.])
-                if stack or i==0:face("west",15.,"wall",[-1.,0.,0.])
-                if stack or i==n-1:face("east",15.,"wall",[1.,0.,0.])
-                if not stack or i==0:face("base",30.,"floor",[0.,0.,-1.])
-                if not stack or i==n-1:face("roof",30.,"roof",[0.,0.,1.])
-                if i<n-1:face("shared",30. if stack else 15.,"floor" if stack else "wall",
-                              [0.,0.,1.] if stack else [1.,0.,0.],"Z"+str(i+2))
-            out[name]=ThermalGraph.ByThermalModel(ThermalModel.ByZones(zones,surfaces,method="ElementRC",glazingModel="angular"))
-        return out
+        from topologicpy.ThermalValidation import ThermalValidation
+        return ThermalValidation.ValidationCases()
 
     @staticmethod
     def BenchmarkAnnual(graph, weatherFilePath, method="ElementRC", holidays=None, keepHourly=False,
                         progress=None, nativeFirst=True, cacheFolder=None, refresh=False):
         """
+
+        Compatibility entry point for ThermalValidation.BenchmarkAnnual.
         Runs a paired annual comparison with pyBuildingEnergy 2.5.0.
 
         Parameters
@@ -1052,117 +1032,16 @@ class ThermalGraph:
             Monthly totals, errors, workflow timings, forcing audit, warnings and optional hourly
             results. Completed runs may be cached separately.
         """
-        # Cache only complete normalised engine results. No pickle or solver state.
-        if not isinstance(graph, dict):
-            graph = ThermalGraph.ByGraph(graph)
-        import threading, tempfile, os, gzip, re, platform
-        holidays=sorted(set(holidays or []))
-        def fingerprint(name):
-            files=["ThermalGraph.py","ThermalGlazing.py","ThermalModel.py"]
-            deps=["numpy","scipy"]+([] if name=="native" else ["pybuildingenergy","pandas","pvlib"])
-            spec=dict(schema=1,graph=key,weather=sha,holidays=holidays,engine=name,
-                method=method if name=="native" else "ISO52016",python=platform.python_version(),
-                packages={k:importlib.metadata.version(k) for k in deps},
-                code={k:hashlib.sha256(Path(__file__).with_name(k).read_bytes()).hexdigest() for k in files})
-            return hashlib.sha256(json.dumps(spec,sort_keys=True).encode()).hexdigest()
-        def persist(path,token,data):
-            tmp=None
-            try:
-                with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:tmp=Path(f.name)
-                with gzip.open(tmp,"wt",encoding="utf-8",compresslevel=2) as f:
-                    json.dump(dict(key=token,result=data),f,allow_nan=False,separators=(",",":"))
-                os.replace(tmp,path)
-            finally:
-                if tmp:tmp.unlink(missing_ok=True)
-        def eta(message):
-            match=re.search(r"(\d+)/(\d+)",str(message))
-            if match:
-                i,n=map(int,match.groups())
-                now=time.perf_counter()
-                if not first:first.append((i,now))
-                count=i-first[0][0]
-                if count>0:
-                    remaining=(now-first[0][1])*(n-i)/count
-                    message+=f" | elapsed {(now-start)/60:.1f} min | estimated remaining {remaining/60:.1f} min"
-            progress(message)
-        try:
-            import psutil
-            rss=psutil.Process().memory_info
-        except ImportError:
-            rss=None
-        if method not in ("ElementRC","5R1C","7R2C"):raise ValueError("Unknown method")
-        key=ThermalGraph.Hash(graph)
-        path=Path(weatherFilePath).resolve()
-        sha=hashlib.sha256(path.read_bytes()).hexdigest()
-        results={};timing={}
-        for name in (("native","pybuildingenergy") if nativeFirst else ("pybuildingenergy","native")):
-            first=[]
-            if progress:progress(name)
-            if cacheFolder is not None:
-                folder=Path(cacheFolder).expanduser().resolve()
-                folder.mkdir(parents=True,exist_ok=True)
-                token=fingerprint(name)
-                path_cache=folder/(name+"_"+token+".json.gz")
-                if path_cache.exists() and not refresh:
-                    with gzip.open(path_cache,"rt",encoding="utf-8") as fh:entry=json.load(fh)
-                    item=entry["result"]
-                    if (entry["key"]!=token or item["backend"]!=name or item["weather_sha256"]!=sha
-                        or item["holidays"]!=holidays or item.get("canonical_sha256",item["model_hash"])!=key
-                        or len(item["timestamps"])!=8760 or item["method"]!=(method if name=="native" else "ISO52016")
-                        or (name!="native" and not item["forcing_audit_pass"])):
-                        raise ValueError("Invalid cached result. Inspect the file or use refresh=True.")
-                    results[name]=item
-                    timing[name]=dict(cached=True,original_engine_call_seconds=item["timing"]["engine_call_seconds"])
-                    if progress:progress("Reused "+str(path_cache))
-                    continue
-            stop=threading.Event()
-            samples=[rss().rss] if rss else []
-            def monitor():
-                while not stop.wait(.02):samples.append(rss().rss)
-            if rss:
-                worker=threading.Thread(target=monitor,daemon=True)
-                worker.start()
-            start=time.perf_counter()
-            try:
-                result=ThermalGraph.RunAnnual(graph,backend=name,weatherFilePath=path,holidays=holidays,
-                    **(dict(method=method,repeatDecember=True) if name=="native" else {"progress":eta if progress else None}))
-            finally:
-                elapsed=time.perf_counter()-start
-                stop.set()
-                if rss:worker.join();samples.append(rss().rss)
-            if result["weather_sha256"]!=sha or ThermalGraph.Hash(graph)!=key:
-                raise ValueError("Inputs changed during annual comparison")
-            if cacheFolder is not None:
-                persist(path_cache,token,result)
-                if progress:progress("Saved "+str(path_cache))
-            results[name]=result
-            timing[name]=dict(result["timing"],wall_s=elapsed,cached=False,
-                peak_process_mib=max(samples)/1048576 if rss else None,
-                rss_growth_mib=(max(samples)-samples[0])/1048576 if rss else None)
-        a,b=results["native"],results["pybuildingenergy"]
-        metrics=ThermalGraph.Compare(a,b)
-        if len(metrics)!=2+5*len(a["zones"]):raise ValueError("Incomplete comparison metrics")
-        months=np.array([int(t[5:7]) for t in a["timestamps"]])
-        monthly=[]
-        for k in ("heating_w","cooling_w"):
-            x,y=[np.asarray(r["building"]["series"][k]) for r in (a,b)]
-            for mo in range(1,13):
-                xx,yy=x[months==mo],y[months==mo]
-                monthly.append(dict(month=mo,metric=k,native_kwh=float(xx.sum()/1000),
-                    reference_kwh=float(yy.sum()/1000),bias_w=float((xx-yy).mean()),
-                    native_only_hours=int(((xx>1)&(yy<=1)).sum()),reference_only_hours=int(((yy>1)&(xx<=1)).sum())))
-        report=dict(schema="TPY_AnnualComparison_083",graph=key,weather=sha,method=method,
-            version=b["engine_version"],metrics=metrics,monthly=monthly,timing=timing,
-            warnings=b["engine_warnings"],audit=b["forcing_audit"],differences=b["translation_differences"],
-            diagnostics=a["solver_diagnostics"],holidays=a["holidays"],native_first=nativeFirst)
-        if keepHourly:report["hourly"]=results
-        return report
+        from topologicpy.ThermalValidation import ThermalValidation
+        return ThermalValidation.BenchmarkAnnual(graph, weatherFilePath, method, holidays, keepHourly, progress, nativeFirst, cacheFolder, refresh)
 
 
     @staticmethod
     def Standard140Case(case, asDictionary=True, positions=None):
         """
         Builds one annual thermal fabric test case for ASHRAE Standard 140.
+
+        Compatibility entry point for ThermalValidation.Standard140Case.
 
         Parameters
         ----------
@@ -1182,17 +1061,15 @@ class ThermalGraph:
             Physical model with the convective film option and angular glazing. The caller supplies
             the weather when running the simulation.
         """
-        if type(case) is not int or case not in _FABRIC_CASES:
-            raise ValueError("Expected an annual fabric case number")
-        physical = ThermalGraph.ByThermalModel(_fabric_model(case))
-        if asDictionary and positions is None:
-            return physical
-        return ThermalGraph.Graph(physical, asDictionary=asDictionary, positions=positions)
+        from topologicpy.ThermalValidation import ThermalValidation
+        return ThermalValidation.Standard140Case(case, asDictionary, positions)
 
     @staticmethod
     def Standard140Score(annual, limits=None):
         """
         Grades the two annual thermal fabric groups using signed differences and inclusive bounds.
+
+        Compatibility entry point for ThermalValidation.Standard140Score.
 
         Parameters
         ----------
@@ -1209,53 +1086,15 @@ class ThermalGraph:
             Forty individual checks and two group decisions. Without limits, the status is
             UNVERIFIED. Other test groups are outside this assessment.
         """
-        if set(annual)!=set(_FABRIC_CASES):
-            raise ValueError("Expected exactly 21 annual fabric cases")
-        values={}
-        for case,row in annual.items():
-            for metric in ("heat","cool"):
-                values[case,metric]=_num(row[metric],"annual MWh",0.)
-        bounds={}
-        if limits is not None:
-            canonical=[]
-            for row in limits:
-                key=(str(row["test"]),row["metric"])
-                lo,hi=float(row["lower"]),float(row["upper"])
-                if key in bounds or not math.isfinite(lo+hi) or lo>hi:
-                    raise ValueError("Invalid or duplicate range")
-                bounds[key]=(lo,hi)
-                left,_,right=key[0].partition("-")
-                canonical.append([key[1],int(left),int(right or 0),lo,hi])
-            data=json.dumps(sorted(canonical),separators=(",",":")).encode()
-            if hashlib.sha256(data).hexdigest()!="6a80e54bbf8980e763ff11a27d60987ec9845bb47cf96ab6dc1fa7abbf28873a":
-                raise ValueError("Ranges differ from the verified Annex A3 tables")
-        checks=[]
-        for case in _FABRIC_CASES:
-            parent={600:0,900:0,630:620,930:920,695:685,995:985}.get(case,600 if case<900 else 900)
-            left,right=(parent,case) if case==910 else (case,parent)
-            label=f"{left}-{right}" if right else str(left)
-            for metric in ("heat","cool"):
-                if metric=="heat" and case in (650,950):
-                    continue
-                value=values[left,metric]-(values[right,metric] if right else 0.)
-                status="UNVERIFIED"
-                if bounds:
-                    lo,hi=bounds[label,metric]
-                    status="PASS" if lo<=value<=hi else "FAIL"
-                checks.append(dict(group="low" if case<900 else "high",test=label,
-                                   metric=metric,MWh=value,status=status))
-        groups=[]
-        for group,required in (("low",18),("high",17)):
-            subset=[r for r in checks if r["group"]==group]
-            passed=sum(r["status"]=="PASS" for r in subset) if bounds else None
-            groups.append(dict(group=group,passed=passed,total=len(subset),required=required,
-                status="UNVERIFIED" if passed is None else "PASS" if passed>=required else "FAIL"))
-        return dict(checks=checks,groups=groups)
+        from topologicpy.ThermalValidation import ThermalValidation
+        return ThermalValidation.Standard140Score(annual, limits)
 
     @staticmethod
     def DenverCases():
         """
         Creates the earlier simplified Denver reference models.
+
+        Compatibility entry point for ThermalValidation.DenverCases.
 
         Returns
         -------
@@ -1263,38 +1102,15 @@ class ThermalGraph:
             D600 and D900 physical dictionaries with equivalent resistance and heat capacity. Use
             Standard140Case for the detailed fixtures.
         """
-        out={}
-        def material(name,layers):
-            return dict(kind="opaque",name=name,layers=[],solar_absorptance=.6,
-                        resistance_m2k_w=sum(d/k for d,k,r,c in layers),
-                        capacity_j_m2k=sum(d*r*c for d,k,r,c in layers))
-        roof=material("roof",[(.010,.16,950,840),(.1118,.04,12,840),(.019,.14,530,900)])
-        for heavy in (False,True):
-            wall=material("wall",([(.1,.51,1400,1000),(.0615,.04,10,1400)] if heavy else
-                                   [(.012,.16,950,840),(.066,.04,12,840)])+[(.009,.14,530,900)])
-            floor=material("floor",[(.08,1.13,1400,1000),(1.007,.04,0,0)] if heavy else
-                           [(.025,.14,650,1200),(1.003,.04,0,0)])
-            window=dict(kind="glazing",name="double",u_w_m2k=1/(1/5.208+.006096+1/4.5+1/17.8),
-                        shgc=.769,capacity_j_m2k=0.)
-            z=dict(id="Test",name="Test",category="ClosedOffice",floor_area_m2=48.,volume_m3=129.6,
-                   conditioning=dict(mode="conditioned",heating=20.,cooling=27.),
-                   program=dict(equipment=dict(watts=200/48,radiant=.6),
-                                ventilation=dict(per_zone=.5*129.6/3600*1.0156*1015/1200)))
-            faces=[]
-            for label,area,normal,c in [("south",9.6,[0,-1,0],wall),("north",21.6,[0,1,0],wall),
-                    ("west",16.2,[-1,0,0],wall),("east",16.2,[1,0,0],wall),("roof",48,[0,0,1],roof),
-                    ("floor",48,[0,0,-1],floor),("left",6,[0,-1,0],window),("right",6,[0,-1,0],window)]:
-                faces.append(dict(id=label,owners=["Test"],boundary="outdoors",area_m2=area,normal=normal,
-                    kind="window" if c is window else label if label in ("floor","roof") else "wall",
-                    shade_factor=0. if label=="floor" else 1.,construction=copy.deepcopy(c)))
-            out["D900" if heavy else "D600"]=ThermalGraph.ByThermalModel(
-                ThermalModel.ByZones([z],faces,method="ElementRC",glazingModel="angular"))
-        return out
+        from topologicpy.ThermalValidation import ThermalValidation
+        return ThermalValidation.DenverCases()
 
     @staticmethod
     def Compare(native,reference):
         """
         Compares two audited annual runs with matching weather, zones and timestamps.
+
+        Compatibility entry point for ThermalValidation.Compare.
 
         Parameters
         ----------
@@ -1310,7 +1126,8 @@ class ThermalGraph:
             Errors by metric for the building and each zone, with integrated energy and peak loads
             where applicable.
         """
-        return _compare(native,reference)
+        from topologicpy.ThermalValidation import ThermalValidation
+        return ThermalValidation.Compare(native, reference)
 
 
 # ---- Optional pyBuildingEnergy backend and common annual benchmark ----
@@ -1381,7 +1198,7 @@ def _glazing(rec,shade,angular):
     g = float(rec.get("shgc",0.))
     out = {"g_value":g*shade,"frame_area_fraction":0.}
     if angular and g*shade>0:
-        from topologicpy.ThermalGlazing import normal_properties,angular_properties
+        from topologicpy.ThermalModel import normal_properties,angular_properties
         p = normal_properties(rec)
         angles=np.arange(0.,91.,10.)
         t,_,a=angular_properties(np.cos(np.radians(angles)),p["normal_transmittance"],
@@ -1781,52 +1598,6 @@ def _native_annual(graph,weatherFilePath,method=None,holidays=None,physics=None,
             "solver_diagnostics":{k:raw["diagnostics"][k] for k in ("solver_strategy","solver_reason","max_nodal_balance_residual_w","accumulated_absolute_balance_residual_wh","sparse_fallback_steps","finite_components","single_zone_batch") if k in raw["diagnostics"]}}
 
 
-def _compare(native,reference):
-    """Compare same physical graph, all zones and exact time index. No interpolation."""
-    if reference.get("backend")=="eureca" and native.get("method")!=reference.get("method"):
-        raise ValueError("EUReCA method comparison requires the corresponding native 5R1C or 7R2C method.")
-    if native.get("canonical_sha256") != reference.get("model_hash"):
-        raise ValueError("Canonical graph hashes differ.")
-    if native.get("weather_sha256")!=reference.get("weather_sha256"):
-        raise ValueError("Weather file hashes differ.")
-    if native.get("holidays",[])!=reference.get("holidays",[]):
-        raise ValueError("Holiday calendars differ.")
-    if not all(reference.get("simulation_flags",{}).get(k,False) for k in ("include_solar","include_internal_gains","include_ventilation")):
-        raise ValueError("Comparison requires full physical forcings; encode ablations in the canonical graph.")
-    if native["timestamps"]!=reference["timestamps"] or set(native["zones"])!=set(reference["zones"]):
-        raise ValueError("Incompatible zone sets or interval timestamps.")
-    if native["timestep_seconds"]!=3600 or reference["timestep_seconds"]!=3600:
-        raise ValueError("Comparison requires one-hour output intervals.")
-    if not reference.get("forcing_audit_pass",False):
-        raise ValueError("The reference engine failed the input-forcing audit.")
-    rows=[]
-    for zid in [None,*native["zones"]]:
-        a=native["building"]["series"] if zid is None else native["zones"][zid]
-        b=reference["building"]["series"] if zid is None else reference["zones"][zid]
-        for k in ("heating_w","cooling_w","air_c","radiant_c","operative_c"):
-            if k not in a or k not in b:continue
-            x,y=np.asarray(a[k],float),np.asarray(b[k],float)
-            if x.shape!=y.shape or not np.isfinite(x).all() or not np.isfinite(y).all():
-                raise ValueError("Non-finite or mismatched result series.")
-            err=x-y
-            row={"method":native["method"],"reference":reference["backend"],"zone_id":zid,
-                 "metric":k,"mae":float(np.abs(err).mean()),"rmse":float(np.sqrt(np.mean(err**2))),
-                 "bias":float(err.mean()),"correlation":float(np.corrcoef(x,y)[0,1]) if x.std()>1e-12 and y.std()>1e-12 else None}
-            if k.endswith("_w"):
-                energy=float(x.sum()/1000);ref=float(y.sum()/1000)
-                peak=float(x.max());rp=float(y.max())
-                row.update(model_kwh=energy,reference_kwh=ref,energy_error_kwh=energy-ref,
-                           annual_error_pct=100*(energy-ref)/ref if ref>1. else None,
-                           peak_model_w=peak,peak_reference_w=rp,
-                           peak_error_pct=100*(peak-rp)/rp if rp>10. else None,
-                           cv_rmse_pct=100*float(np.sqrt(np.mean(err**2)))/float(y.mean()) if y.mean()>1. else None,
-                           peak_model_timestamp=native["timestamps"][int(np.argmax(x))] if peak>0 else None,
-                           peak_reference_timestamp=reference["timestamps"][int(np.argmax(y))] if rp>0 else None)
-            row["p95_abs_error"]=float(np.quantile(np.abs(err),.95))
-            rows.append(row)
-    return rows
-
-
 # ---- EUReCA independent sensible-load backend ----
 # Pin the audited upstream revision; import lazily so normal TPY use is unaffected.
 _EURECA_COMMIT = "aa46bb3711366c0bbc6069af899aa138e6af62b3"
@@ -2119,7 +1890,7 @@ def _eureca_envelope_inputs(ss,cfg,op_u,window_u,forcing):
         elif sid in window_u:
             area=s["area_m2"]
             if cfg.get("glazing_model")=="angular":
-                from topologicpy.ThermalGlazing import normal_properties,angular_properties,diffuse_properties
+                from topologicpy.ThermalModel import normal_properties,angular_properties,diffuse_properties
                 p=normal_properties(rec)
                 t,_,a=angular_properties(cos,p["normal_transmittance"],p["normal_reflectance"],p["curve"]=="clear")
                 dsky,dground=diffuse_properties(float(n[2]),p["normal_transmittance"],p["normal_reflectance"],p["curve"]=="clear")
@@ -2217,86 +1988,3 @@ def _eureca_run_translation(package,verifyForcings=True,progress=None):
             "load_basis":"Ideal sensible heat demand (W / kWh). EUReCA low-level zone solver, controlled TPY forcings."}
 
 
-_FABRIC_CASES = (600, 610, 620, 630, 640, 650, 660, 670, 680, 685, 695, 900, 910, 920, 930, 940, 950, 960, 980, 985, 995)
-
-
-def _fabric_model(case):
-    from copy import deepcopy
-    def assembly(name, inside_first):
-        layers=[]
-        for d,k,r,c in reversed(inside_first):
-            layers.append(dict(kind="solid" if r else "massless",thickness_m=d,conductivity_w_mk=k,density_kg_m3=r,
-                specific_heat_j_kgk=c,resistance_m2k_w=d/k,capacity_j_m2k=d*r*c))
-        return dict(name=name,kind="opaque",layers=layers,solar_absorptance=.6,
-            resistance_m2k_w=sum(x["resistance_m2k_w"] for x in layers),capacity_j_m2k=sum(x["capacity_j_m2k"] for x in layers))
-
-    def profile(hour,values,kind="temperature"):
-        day=[[0,420,hour*60],values]
-        return dict(kind=kind,default=day,holiday=day,summer=day,winter=day,rules=[])
-
-    def make(case):
-        heavy=case>=900
-        variant=case-300 if heavy else case
-        if case==960:heavy=False
-        insulated=variant in (680,695)
-        model=ThermalGraph.NativeModel(ThermalGraph.DenverCases()['D600'])
-        s=model['surfaces']
-        z=dict(id="Test",name="Test",floor_area_m2=48.,volume_m3=129.6,category="ClosedOffice",
-               conditioning=dict(mode="conditioned",heating=20.,cooling=27.),program=model["zones"][0]["program"])
-        zones=[z]; schedules={}
-        def materials(heavy):
-            wall=assembly("wall",[(.1,.51,1400,1000) if heavy else (.012,.16,950,840),
-                ((.2452 if heavy else .25),.04,10,1400) if insulated else ((.0615,.04,10,1400) if heavy else (.066,.04,12,840)),
-                (.009,.14,530,900)])
-            roof=assembly("roof",[(.010,.16,950,840),(.4,.04,12,840) if insulated else (.1118,.04,12,840),(.019,.14,530,900)])
-            floor=assembly("floor",[(.08,1.13,1400,1000),(1.007,.04,0,0)] if heavy else [(.025,.14,650,1200),(1.003,.04,0,0)])
-            return dict(wall=wall,roof=roof,floor=floor)
-        mats=materials(heavy)
-        if case==960:
-            sun=deepcopy(z);sun.update(id="Sun",name="Sun",floor_area_m2=16.,volume_m3=43.2,conditioning="unconditioned",
-                program=dict(ventilation=dict(per_zone=z['program']['ventilation']['per_zone']/3)))
-            zones.append(sun)
-            for f in s:
-                if f['id'] in ('south','left','right'):f['owners']=['Sun']
-            for f in list(s):
-                if f['id'] in ('west','east','floor','roof'):
-                    a=deepcopy(f);a['owners']=['Sun'];a['id']='sun_'+f['id'];a['area_m2']/=3;s.append(a)
-            s.append(dict(id='shared',owners=['Test','Sun'],area_m2=21.6,boundary='interior',kind='wall',normal=[0,-1,0],
-                          construction=assembly("common",[(.2,.51,1400,1000)])))
-        for f in s:
-            if f['kind']!='window' and f['id']!='shared':
-                f['construction']=deepcopy((materials(True) if f['owners']==['Sun'] else mats)[f['kind']])
-            if variant in (620,630):
-                if f['id']=='south':f['area_m2']+=12
-                if f['id'] in ('east','west'):f['area_m2']-=6
-                if f['kind']=='window':f['normal']=[1 if f['id']=='left' else -1,0,0]
-            if f['kind']=='window' and case in (660,670):
-                u,g=(1/(.55814+.00318+.00305+1/4.5+1/17.8),.44) if case==660 else (1/(.00305+1/7.8+1/16),.864)
-                f['construction']=dict(kind='glazing',name=str(case),shgc=g,u_w_m2k=u,capacity_j_m2k=0.)
-        if variant==640:
-            schedules["heat"]=profile(23,[10.,20.,10.]);z["heating_schedule"]="heat"
-        if variant==650:
-            z['conditioning']['heating']=-999.
-            schedules["cool"]=profile(18,[999.,27.,999.]);z["cooling_schedule"]="cool"
-            vent=z['program']['ventilation'];factor=1+1700/(.5*129.6)
-            vent["per_zone"]*=factor;vent["schedule"]="vent"
-            schedules["vent"]=profile(18,[1.,1/factor,1.],"fractional")
-        if variant in (685,695):
-            schedules["fixed"]=profile(23,[20.,20.,20.]);z.update(heating_schedule="fixed",cooling_schedule="fixed")
-        for f in s:
-            c=f["construction"]
-            hc,he={"wall":(2.2,11.9),"roof":(1.8,14.4),"floor":(2.2,.8),"window":(2.4,8.)}[f["kind"]]
-            c["TPY_films"]=dict(inside_convective=hc,inside_radiative=5.13,outside_convective=he,outside_radiative=4.14)
-            if f["kind"]=="window":
-                core={660:.55814+.00318+.00305,670:.00305}.get(case,1/5.208+.006096)
-                c["u_w_m2k"]=1/(core+1/(hc+5.13)+1/(he+4.14))
-            if f["boundary"]=="outdoors":c["TPY_sky_deficit_k"]=11.
-            if f["kind"]=="window":
-                if variant in (610,630):c["TPY_recess_m"]=[3.,2.,1.,.5,1. if variant==630 else 0.]
-                curve,diffuse={660:([.440,.443,.438,.432,.422,.403,.361,.278,.148,0.],.377),
-                   670:([.864,.864,.862,.859,.851,.831,.785,.673,.424,0.],.787)}.get(case,
-                   ([.769,.768,.766,.761,.748,.718,.651,.509,.267,0.],.670))
-                c["TPY_g_table"]=dict(interpolation="cosine",angles_deg=list(range(0,91,10)),g=curve,diffuse=diffuse)
-        return ThermalModel.ByZones(zones,s,method="ElementRC",solarModel="surface",schedules=schedules,glazingModel="angular",elementDiscretization="five_node")
-
-    return make(case)

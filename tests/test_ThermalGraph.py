@@ -764,7 +764,7 @@ def test_v084a_weather_and_graph_levels(tmp_path):
 def test_v084a_energy_model():
     from topologicpy.TGraph import TGraph
     o = pytest.importorskip("openstudio")
-    from topologicpy.ThermalResources import ASSETS
+    from topologicpy.ThermalModel import ASSETS
     seed = ASSETS/"OSMTemplate-OfficeBuilding-3.11.0.osm"
     if not seed.is_file():
         pytest.skip("Office template unavailable")

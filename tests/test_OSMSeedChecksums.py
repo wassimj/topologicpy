@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from topologicpy.ThermalResources import (
+from topologicpy.ThermalModel import (
     CONSTRUCTION_FILE,
     PROGRAM_FILE,
     load_resources,

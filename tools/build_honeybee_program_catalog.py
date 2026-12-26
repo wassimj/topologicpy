@@ -3,7 +3,7 @@ Run using OpenStudio SDK 3.11.0. No geometry/constructions/HVAC are transferred.
 """
 import json,hashlib,re,argparse
 from pathlib import Path
-from topologicpy.ThermalResources import osm_seed_sha256
+from topologicpy.ThermalModel import osm_seed_sha256
 import openstudio as o
 parser=argparse.ArgumentParser()
 parser.add_argument("assets",type=Path)

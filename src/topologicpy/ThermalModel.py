@@ -8,6 +8,7 @@ All quantities are SI; temperatures are Celsius, time intervals seconds.
 See the accompanying README for formulation, scope and validation limits.
 """
 from __future__ import annotations
+from functools import lru_cache
 import bisect
 import copy
 import csv
@@ -37,6 +38,363 @@ _ROLE_FILM = {"wall": .13, "roof": .10, "floor": .17, "door": .13,
 _EXCLUDE = {"Void", "Shaft", "Plenum", "Lift", "Attic"}
 
 
+# ---- Portable resources, OpenStudio extraction and program catalogues ----
+PROGRAM_FILE = "TPY_HoneybeePrograms-3.11.0.json"
+CONSTRUCTION_FILE = "TPY_ThermalConstructions-3.11.0.json"
+ASSETS = Path(__file__).resolve().parent / "assets" / "EnergyModel"
+
+
+def osm_seed_sha256(path):
+    """Return the SHA-256 of an OSM seed with CRLF normalised to LF.
+
+    OSM files are text. Git and Windows editors can change the line ending
+    convention without changing the underlying model. The portable resource
+    catalogues use LF-canonical bytes; all other byte changes are significant.
+    """
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def load_resources(archetype="MixedUse", assets=None):
+    """Read and verify the paired portable resource catalogues."""
+    folder = Path(assets) if assets is not None else ASSETS
+    programs = json.loads((folder / PROGRAM_FILE).read_text(encoding="utf-8"))
+    constructions = json.loads((folder / CONSTRUCTION_FILE).read_text(encoding="utf-8"))
+    if programs.get("schema_version") != 1 or constructions.get("schema_version") != 1:
+        raise ValueError("Unsupported TPY thermal resource schema.")
+    if archetype not in programs["archetypes"] or archetype not in constructions["archetypes"]:
+        raise ValueError("Unknown thermal archetype: " + str(archetype))
+    p, c = programs["archetypes"][archetype], constructions["archetypes"][archetype]
+    if p["source_sha256"] != c["source_sha256"]:
+        raise ValueError("Construction and program catalogues refer to different OSM seeds.")
+    seed = folder / p["template"]
+    if seed.is_file() and osm_seed_sha256(seed) != p["source_sha256"]:
+        raise ValueError("OSM seed has changed; regenerate both portable catalogues.")
+    return programs, constructions
+
+
+def optional(value, default=None):
+    """Extract an OpenStudio optional value or return an explicit default."""
+    if hasattr(value, "is_initialized"):
+        return value.get() if value.is_initialized() else default
+    return value
+
+
+def construction_record(construction):
+    """Extract ordered physical layers and nominal glazing properties from SDK."""
+    if construction.to_ConstructionAirBoundary().is_initialized():
+        return {"name": construction.nameString(), "kind": "air_boundary", "layers": []}
+    c = optional(construction.to_Construction())
+    if c is None:
+        raise ValueError("Unsupported construction: " + construction.nameString())
+    result = {"name": c.nameString(), "kind": "opaque", "layers": []}
+    for material in c.layers():
+        standard = optional(material.to_StandardOpaqueMaterial())
+        massless = optional(material.to_MasslessOpaqueMaterial())
+        gap = optional(material.to_AirGap())
+        simple = optional(material.to_SimpleGlazing())
+        glazing = optional(material.to_StandardGlazing())
+        layer = {"name": material.nameString()}
+        if standard is not None:
+            t, k, rho, cp = (standard.thickness(), standard.conductivity(),
+                             standard.density(), standard.specificHeat())
+            layer.update(kind="solid", thickness_m=t, conductivity_w_mk=k,
+                         density_kg_m3=rho, specific_heat_j_kgk=cp, resistance_m2k_w=t/k,
+                         capacity_j_m2k=t*rho*cp, solar_absorptance=standard.solarAbsorptance(),
+                         emissivity=standard.thermalAbsorptance())
+        elif massless is not None:
+            layer.update(kind="massless", resistance_m2k_w=massless.thermalResistance(),
+                         capacity_j_m2k=0.0, solar_absorptance=optional(massless.solarAbsorptance(), .6),
+                         emissivity=optional(massless.thermalAbsorptance(), .9))
+        elif gap is not None:
+            layer.update(kind="air_gap", resistance_m2k_w=gap.thermalResistance(), capacity_j_m2k=0.)
+        elif simple is not None:
+            result.update(kind="glazing", u_w_m2k=simple.uFactor(),
+                          shgc=simple.solarHeatGainCoefficient(), optical_basis="whole-unit simple glazing")
+            layer.update(kind="simple_glazing", capacity_j_m2k=0.0)
+        elif glazing is not None:
+            # The audited Office standard glazing is interior single glass.
+            # SHGC is not inferred from direct solar transmittance.
+            result.update(kind="glazing", solar_transmittance=optional(glazing.solarTransmittanceatNormalIncidence()),
+                          optical_basis="direct normal transmittance; no SHGC inferred")
+            layer.update(kind="standard_glazing",
+                         resistance_m2k_w=glazing.thickness()/glazing.conductivity(), capacity_j_m2k=0.0)
+        else:
+            raise ValueError("Unsupported material: "+material.nameString())
+        result["layers"].append(layer)
+    if result["kind"] == "opaque" or "u_w_m2k" not in result:
+        result["resistance_m2k_w"] = sum(x["resistance_m2k_w"] for x in result["layers"])
+    result["capacity_j_m2k"] = sum(x.get("capacity_j_m2k", 0.) for x in result["layers"])
+    if result["kind"] == "opaque":
+        if result["resistance_m2k_w"] <= 0:
+            raise ValueError("Invalid construction resistance: "+result["name"])
+        result["solar_absorptance"] = result["layers"][0].get("solar_absorptance", .6)
+        result["emissivity"] = result["layers"][0].get("emissivity", .9)
+    return result
+
+
+def ground_temperatures(model):
+    gt = optional(model.getOptionalSiteGroundTemperatureBuildingSurface())
+    if gt is None:
+        return None
+    return [float(getattr(gt, name+"GroundTemperature")()) for name in
+            ("january","february","march","april","may","june","july","august",
+             "september","october","november","december")]
+
+
+def construction_set_record(model):
+    """Extract the building default construction set with explicit roles."""
+    cs = optional(model.getBuilding().defaultConstructionSet())
+    if cs is None:
+        raise ValueError("Model has no building default construction set.")
+    roles, records = {}, {}
+    for boundary, method in [("outdoors","defaultExteriorSurfaceConstructions"),
+                             ("interior","defaultInteriorSurfaceConstructions"),
+                             ("ground","defaultGroundContactSurfaceConstructions")]:
+        group = optional(getattr(cs, method)())
+        if group is None:
+            raise ValueError("Missing construction set group: "+boundary)
+        for role, method in [("wall","wallConstruction"),("floor","floorConstruction"),
+                             ("roof","roofCeilingConstruction")]:
+            con = optional(getattr(group, method)())
+            if con is not None:
+                rec = construction_record(con)
+                records[rec["name"]] = rec
+                roles[boundary+"_"+role] = rec["name"]
+    for boundary, method in [("outdoors","defaultExteriorSubSurfaceConstructions"),
+                             ("interior","defaultInteriorSubSurfaceConstructions")]:
+        group = optional(getattr(cs, method)())
+        if group is None:
+            raise ValueError("Missing subsurface construction set: "+boundary)
+        for role, method in [("window","fixedWindowConstruction"),("operable_window","operableWindowConstruction"),
+                             ("door","doorConstruction"),("glass_door","glassDoorConstruction"),
+                             ("overhead_door","overheadDoorConstruction"),("skylight","skylightConstruction")]:
+            con = optional(getattr(group, method)())
+            if con is not None:
+                rec = construction_record(con)
+                records[rec["name"]] = rec
+                roles[boundary+"_"+role] = rec["name"]
+    return {"construction_set": cs.nameString(), "roles": roles,
+            "constructions": records, "ground_temperature_c": ground_temperatures(model)}
+
+
+def build_construction_catalogue(assets, output):
+    """Generate catalogue from the nine audited OpenStudio seed templates."""
+    import openstudio as o
+    assets, output = Path(assets), Path(output)
+    cat = {"schema_version": 1, "source_sdk": o.openStudioVersion(), "archetypes": {}}
+    for path in sorted(assets.glob("OSMTemplate-*-3.11.0.osm")):
+        model = optional(o.osversion.VersionTranslator().loadModel(o.path(str(path))))
+        if model is None:
+            raise ValueError("Could not load "+str(path))
+        archetype = path.stem[len("OSMTemplate-"):-len("-3.11.0")]
+        cat["archetypes"][archetype] = {"template": path.name,
+            "source_sha256": osm_seed_sha256(path), **construction_set_record(model)}
+    if not cat["archetypes"]:
+        raise ValueError("No matching OSM seeds found.")
+    output.write_text(json.dumps(cat, ensure_ascii=False, indent=2, allow_nan=False)+"\n", encoding="utf-8")
+    return cat
+
+
+def schedule_record(schedule, schedules, kind="fractional"):
+    """Serialize constant or annual weekday/weekend schedules without SDK handles."""
+    def day(s):
+        if hasattr(s, "interpolatetoTimestep") and s.interpolatetoTimestep() != "No":
+            raise ValueError("Interpolated schedule unsupported: "+s.nameString())
+        ts=[round(t.totalMinutes()) for t in s.times()]
+        vs=list(s.values())
+        if not ts or ts[-1]!=1440 or len(ts)!=len(vs):
+            raise ValueError("Schedule must cover a full day: "+s.nameString())
+        return [[0]+ts[:-1],vs]
+    c=optional(schedule.to_ScheduleConstant())
+    if c is not None:
+        d=[[0],[c.value()]]
+        record=dict(kind=kind,default=d,rules=[],holiday=d,summer=d,winter=d)
+    else:
+        r=optional(schedule.to_ScheduleRuleset())
+        if r is None:raise ValueError("Unsupported schedule: "+schedule.nameString())
+        rules=[]
+        for rule in r.scheduleRules():
+            for method,target in (("startDate",(1,1)),("endDate",(12,31))):
+                date=optional(getattr(rule,method)())
+                if date is not None and (date.monthOfYear().value(),date.dayOfMonth())!=target:
+                    raise ValueError("Seasonal schedule rule unsupported: "+r.nameString())
+            rules.append(dict(days=[getattr(rule,"apply"+x)() for x in
+                         ("Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday")],
+                         day=day(rule.daySchedule())))
+        record=dict(kind=kind, default=day(r.defaultDaySchedule()),rules=rules,
+                    holiday=day(r.holidaySchedule()),summer=day(r.summerDesignDaySchedule()),
+                    winter=day(r.winterDesignDaySchedule()))
+    key="TPY_Schedule_"+hashlib.sha256(json.dumps(record,sort_keys=True).encode()).hexdigest()[:16]
+    schedules[key]=record
+    return key
+
+
+def space_program(space,schedules,include_ventilation=True):
+    """Resolve actual Space/SpaceType loads for the supported audited seed schema."""
+    st=optional(space.spaceType())
+    out={"source_type":st.nameString() if st is not None else space.nameString()}
+    def objects(attr):
+        values=list(getattr(space,attr)()) if hasattr(space,attr) else []
+        if st is not None and hasattr(st,attr):values+=list(getattr(st,attr)())
+        values=list({str(x.handle()):x for x in values}.values())
+        if len(values)>1:raise ValueError("Multiple "+attr+" objects in "+space.nameString())
+        if values and hasattr(values[0],"multiplier") and values[0].multiplier()!=1:
+            raise ValueError("Load multiplier unsupported in "+space.nameString())
+        return values
+    def ref(opt,kind="fractional"):
+        s=optional(opt)
+        if s is None:raise ValueError("Missing load schedule in "+space.nameString())
+        return schedule_record(s,schedules,kind)
+    for attr in ("gasEquipment","otherEquipment","hotWaterEquipment","steamEquipment",
+                 "spaceInfiltrationEffectiveLeakageAreas","spaceInfiltrationFlowCoefficients",
+                 "internalMass","luminaire"):
+        if objects(attr):raise ValueError("Unsupported load type "+attr+" in "+space.nameString())
+    a=space.floorArea()
+    if a<=0:raise ValueError("Nonpositive space floor area.")
+    def density(d,method):
+        v=optional(getattr(d,method)())
+        if v is None:raise ValueError("Only area-based loads supported in "+space.nameString()+": "+method)
+        return float(v)
+    for x in objects("people"):
+        d=x.peopleDefinition();s=optional(d.sensibleHeatFraction())
+        out["people"]=dict(density=density(d,"peopleperSpaceFloorArea"),radiant=d.fractionRadiant(),
+            latent=1-s if s is not None else None,occupancy=ref(x.numberofPeopleSchedule()),
+            activity=ref(x.activityLevelSchedule(),"activity_level"))
+    for x in objects("lights"):
+        d=x.lightsDefinition()
+        out["lighting"]=dict(watts=density(d,"wattsperSpaceFloorArea"),radiant=d.fractionRadiant(),
+            visible=d.fractionVisible(),return_air=d.returnAirFraction(),schedule=ref(x.schedule()))
+    for x in objects("electricEquipment"):
+        d=x.electricEquipmentDefinition()
+        out["equipment"]=dict(watts=density(d,"wattsperSpaceFloorArea"),radiant=d.fractionRadiant(),
+            latent=d.fractionLatent(),lost=d.fractionLost(),schedule=ref(x.schedule()))
+    for x in objects("spaceInfiltrationDesignFlowRates"):
+        out["infiltration"]=dict(flow=density(x,"flowperExteriorSurfaceArea"),schedule=ref(x.schedule()),
+            coefficients=[x.constantTermCoefficient(),x.temperatureTermCoefficient(),
+                          x.velocityTermCoefficient(),x.velocitySquaredTermCoefficient()])
+    x=optional(space.designSpecificationOutdoorAir()) if include_ventilation else None
+    if include_ventilation and x is None and st is not None:x=optional(st.designSpecificationOutdoorAir())
+    if x is not None:
+        out["ventilation"]=dict(method=x.outdoorAirMethod(),per_person=x.outdoorAirFlowperPerson(),
+            per_area=x.outdoorAirFlowperFloorArea(),per_zone=x.outdoorAirFlowRate(),
+            ach=x.outdoorAirFlowAirChangesperHour(),schedule=ref(x.outdoorAirFlowRateFractionSchedule())
+            if optional(x.outdoorAirFlowRateFractionSchedule()) is not None else None)
+    return out
+
+
+# ---- Glazing optics ----
+# EnergyPlus SimpleGlazingSystem normal correlations and coated-glass angular
+# approximation. The latter approximates the 28-bin angular algorithm.
+# https://bigladdersoftware.com/epx/docs/25-2/engineering-reference/window-calculation-module.html
+SOURCE="EnergyPlus 25.2 Engineering Reference, Window Calculation Module; simplified normal correlations and coated-glass angular surrogate"
+
+def _val(x,name,lo,hi):
+    if isinstance(x,bool):raise ValueError(name)
+    x=float(x)
+    if not math.isfinite(x) or not lo<=x<=hi:raise ValueError("Invalid "+name)
+    return x
+
+def normal_properties(record):
+    """Return dimensionless normal T, R, A, inward fraction; ensure T+R+A=1.
+
+    U is whole-window U (W/m²K); SHGC includes inward absorbed solar.
+    Explicit normal optical properties can override correlation estimates.
+    With incomplete optical data use the equivalent simple-glazing inference.
+    """
+    g=_val(record["shgc"],"SHGC",0,1)
+    if "u_w_m2k" not in record:raise ValueError("Angular glazing requires explicit whole-window u_w_m2k.")
+    u=_val(record["u_w_m2k"],"glazing U",1e-6,100.)
+    w=min(1.,max(0.,(u-3.4)/1.1))
+    low=.41040*g if g<=.15 else .085775*g*g+.963954*g-.084958
+    high=.939998*g*g+.20332*g if g<.7206 else 1.30415*g-.30515
+    estimated=(1-w)*low+w*high
+    t=_val(record["solar_transmittance"],"solar transmittance",0,g) if record.get("solar_transmittance") is not None else min(g,max(0.,estimated))
+    d=g-t
+    # Equivalent summer films estimated using the published normal correlations.
+    ufilm=min(6.99,max(.2,u))
+    rw_i=1/(.359073*math.log(ufilm)+6.949915) if ufilm<5.85 else 1/(1.788041*ufilm-2.886625)
+    rw_o=1/(.025342*ufilm+29.163853)
+    core=max(0.,1/ufilm-rw_i-rw_o)
+    ri_low=1/(199.8208128*d**3-90.639733*d*d+19.737055*d+6.766575)
+    ri_high=1/(29.436546*d**3-21.943415*d*d+9.945872*d+7.426151)
+    ro_low=1/(5.763355*d+20.541528);ro_high=1/(2.225824*d+20.57708)
+    ri=(1-w)*ri_low+w*ri_high;ro=(1-w)*ro_low+w*ro_high
+    f=(ro+.5*core)/(ro+core+ri)
+    constrained=False
+    if record.get("solar_reflectance") is not None:
+        r=_val(record["solar_reflectance"],"solar reflectance",0,1-t)
+        a=1-t-r
+        if d>a+1e-9:raise ValueError("Normal SHGC exceeds transmitted plus absorbed solar.")
+        f=d/a if a>1e-12 else 0.
+    else:
+        # Rare extreme/simple indices may require a bound for a passive optical budget.
+        fmin=d/(1-t) if t<1 else 0.
+        if record.get("inward_fraction") is not None:
+            f=_val(record["inward_fraction"],"inward fraction",0,1)
+            if f+1e-12<fmin:raise ValueError("Explicit inward fraction conflicts with SHGC.")
+            if f==0. and d>0.:raise ValueError("Positive absorbed gain requires positive inward fraction.")
+        elif f<fmin: f=fmin;constrained=True
+        a=d/f if f>0 else 0.
+        r=max(0.,1-t-a);a=1-t-r
+    if record.get("inward_fraction") is not None:
+        explicit=_val(record["inward_fraction"],"inward fraction",0,1)
+        if abs(t+a*explicit-g)>1e-8:raise ValueError("Explicit inward fraction conflicts with SHGC.")
+        f=explicit
+    return {"normal_transmittance":t,"normal_reflectance":r,"normal_absorptance":a,
+            "inward_fraction":f,"shgc":g,"u_w_m2k":u,
+            "curve":"clear" if t>.645 else "bronze",
+            "source":SOURCE,"explicit_transmittance":record.get("solar_transmittance") is not None,
+            "explicit_reflectance":record.get("solar_reflectance") is not None,
+            "passivity_bound_applied":constrained,"film_u_clamped":u!=ufilm}
+
+# Coated-glass normalized angular regressions, listed in order of increasing cos(theta).
+# Reflectance-fit coefficients represent normalized T+R; subtract normalized T.
+_T=np.array([[-.002,2.813,-2.341,-.05725,.599],[-.0015,3.355,-3.840,1.460,.0288]])
+_R=np.array([[.997,-1.868,6.513,-7.862,3.225],[.999,-.563,2.043,-2.532,1.054]])
+
+def angular_properties(cosine, t0, r0, clear):
+    """Vectorised incident-angle fractions (T, R, A), exactly bounded.
+
+    Normalize published fit endpoints so that normal values are retained
+    exactly and grazing incidence has zero transmission/absorption.
+    """
+    x=np.clip(np.asarray(cosine,dtype=float),0.,1.)
+    k=np.asarray(clear,dtype=int)
+    tcoef=_T[k];rcoef=_R[k]
+    def poly(a):
+        return ((((a[...,4]*x+a[...,3])*x+a[...,2])*x+a[...,1])*x+a[...,0])
+    tr=poly(tcoef);rr=poly(rcoef)-tr
+    tmin=tcoef[...,0];tmax=tcoef.sum(axis=-1)
+    rmin=rcoef[...,0]-tmin;rmax=rcoef.sum(axis=-1)-tmax
+    t=np.asarray(t0)*np.clip((tr-tmin)/(tmax-tmin),0.,1.)
+    rf=np.clip((rr-rmax)/(rmin-rmax),0.,1.)
+    r=np.asarray(r0)+(1-np.asarray(r0))*rf
+    t=np.minimum(t,1-r)
+    return t,r,np.maximum(0.,1-t-r)
+
+@lru_cache(maxsize=512)
+def diffuse_properties(tilt_cos,t0,r0,clear):
+    """Isotropic sky and reflected-ground optical coefficients, separately.
+
+    Integrate over the outward hemisphere with projected-solid-angle weight
+    2*mu dmu. The fraction of azimuth above the horizon is analytic.
+    Normalize each sector separately and apply geometric view factors in
+    the caller. Gauss-Legendre quadrature is precomputed once per surface.
+    """
+    z=max(-1.,min(1.,float(tilt_cos)))
+    x,w=np.polynomial.legendre.leggauss(48);mu=(x+1)/2;weight=w*mu
+    h=math.sqrt(max(0.,1-z*z))*np.sqrt(1-mu**2)
+    if abs(z)==1:p=np.full_like(mu,1. if z>0 else 0.)
+    else:p=np.arccos(np.clip(-mu*z/np.maximum(h,1e-15),-1,1))/math.pi
+    t,r,a=angular_properties(mu,t0,r0,clear)
+    def average(f):
+        ww=f*weight;total=ww.sum()
+        if total<=1e-12:return (0.,1.,0.)
+        return tuple(float(ww@v/total) for v in (t,r,a))
+    return average(p),average(1-p)
+
+
+# ---- Native thermal model ----
 def _num(x, label, minimum=None, maximum=None):
     if isinstance(x, (bool, np.bool_)):
         raise ValueError(label + " must be numeric.")
@@ -632,7 +990,6 @@ class ThermalModel:
             Compiled network with embedded schedules, assignments, assumptions and construction
             data. Use ThermalModel.Graph to obtain a TGraph.
         """
-        from topologicpy.ThermalResources import load_resources
         if method in ("ISO52016","ISO52016-1"):
             warnings.warn("ISO52016 selects the ElementRC approximation; it is not an ISO conformity implementation.",RuntimeWarning,stacklevel=2)
             method="ElementRC"
@@ -727,7 +1084,6 @@ class ThermalModel:
             if rec["kind"]=="glazing" and boundary=="outdoors" and "shgc" not in rec:
                 raise ValueError("Exterior glazing requires SHGC: "+s["id"])
             if rec["kind"]=="glazing" and boundary=="outdoors" and glazingModel=="angular":
-                from topologicpy.ThermalGlazing import normal_properties
                 rec["glazing_optics"]=normal_properties(rec)
             if rec["kind"]=="air_boundary":s["kind"]="opening"
             s["construction"]=rec;s["TPY_source"]=_source(s.get("TPY_source",{}))
@@ -919,7 +1275,6 @@ class ThermalModel:
             raise ValueError("Invalid thermal physics configuration.")
         if cfg.get("glazing_model","legacy") not in ("legacy","angular"):raise ValueError("Invalid glazing_model.")
         if cfg.get("glazing_model")=="angular":
-            from topologicpy.ThermalGlazing import normal_properties
             for s in model["surfaces"]:
                 if s["boundary"]=="outdoors" and s["construction"]["kind"]=="glazing":
                     expected=normal_properties(s["construction"])
@@ -1520,6 +1875,253 @@ class ThermalModel:
             metrics[key]=rec
         return metrics
 
+    @staticmethod
+    def OSMSeedSHA256(path):
+        """
+        Return the SHA-256 of an OSM seed with CRLF normalised to LF.
+
+        OSM files are text. Git and Windows editors can change the line ending
+        convention without changing the underlying model. The portable resource
+        catalogues use LF-canonical bytes; all other byte changes are significant.
+
+        Parameters
+        ----------
+        path : str or pathlib.Path
+            Path to the input file.
+
+        Returns
+        -------
+        str
+            Normalized hexadecimal SHA-256 digest.
+        """
+        return osm_seed_sha256(path)
+
+    @staticmethod
+    def LoadResources(archetype='MixedUse', assets=None):
+        """
+        Read and verify the paired portable resource catalogues.
+
+        Parameters
+        ----------
+        archetype : str, optional
+            Audited seed template name. Default is 'MixedUse'.
+        assets : str or pathlib.Path, optional
+            Path to the EnergyModel asset directory. Default is None.
+
+        Returns
+        -------
+        tuple
+            Verified program and construction catalogues.
+        """
+        return load_resources(archetype, assets)
+
+    @staticmethod
+    def OptionalValue(value, default=None):
+        """
+        Extract an OpenStudio optional value or return an explicit default.
+
+        Parameters
+        ----------
+        value : object
+            OpenStudio optional or plain value.
+        default : object, optional
+            Fallback value for an empty optional. Default is None.
+
+        Returns
+        -------
+        object
+            Unwrapped value or explicit default.
+        """
+        return optional(value, default)
+
+    @staticmethod
+    def ConstructionRecord(construction):
+        """
+        Extract ordered physical layers and nominal glazing properties from SDK.
+
+        Parameters
+        ----------
+        construction : dict
+            Ordered physical construction layers with thermal properties.
+
+        Returns
+        -------
+        dict
+            Portable layer and construction properties.
+        """
+        return construction_record(construction)
+
+    @staticmethod
+    def GroundTemperatures(model):
+        """
+        Read monthly ground temperatures.
+
+        Parameters
+        ----------
+        model : openstudio.model.Model
+            Assembled model to be used as the independent reference.
+
+        Returns
+        -------
+        list or None
+            Twelve monthly ground temperatures in degrees Celsius, if available.
+        """
+        return ground_temperatures(model)
+
+    @staticmethod
+    def ConstructionSetRecord(model):
+        """
+        Extract the building default construction set with explicit roles.
+
+        Parameters
+        ----------
+        model : openstudio.model.Model
+            Assembled model to be used as the independent reference.
+
+        Returns
+        -------
+        dict
+            Default construction set and role mappings.
+        """
+        return construction_set_record(model)
+
+    @staticmethod
+    def BuildConstructionCatalogue(assets, output):
+        """
+        Generate catalogue from the nine audited OpenStudio seed templates.
+
+        Parameters
+        ----------
+        assets : str or pathlib.Path
+            Path to the EnergyModel asset directory.
+        output : str or pathlib.Path
+            Destination construction catalogue path.
+
+        Returns
+        -------
+        dict
+            Generated portable construction catalogue.
+        """
+        return build_construction_catalogue(assets, output)
+
+    @staticmethod
+    def ScheduleRecord(schedule, schedules, kind='fractional'):
+        """
+        Serialize constant or annual weekday/weekend schedules without SDK handles.
+
+        Parameters
+        ----------
+        schedule : object
+            OpenStudio constant or ruleset schedule.
+        schedules : dict
+            Mutable dictionary of serialized schedules.
+        kind : str, optional
+            Schedule value type. Default is 'fractional'.
+
+        Returns
+        -------
+        str
+            Identifier for the serialized schedule in the supplied dictionary.
+        """
+        return schedule_record(schedule, schedules, kind)
+
+    @staticmethod
+    def SpaceProgram(space, schedules, include_ventilation=True):
+        """
+        Resolve actual Space/SpaceType loads for the supported audited seed schema.
+
+        Parameters
+        ----------
+        space : openstudio.model.Space
+            Space from the assembled model.
+        schedules : dict
+            Mutable dictionary of serialized schedules.
+        include_ventilation : bool, optional
+            Include mechanical outdoor air in the program. Default is True.
+
+        Returns
+        -------
+        dict
+            Resolved space thermal program.
+        """
+        return space_program(space, schedules, include_ventilation)
+
+    @staticmethod
+    def NormalGlazingProperties(record):
+        """
+        Return dimensionless normal T, R, A, inward fraction; ensure T+R+A=1.
+
+        U is whole-window U (W/m²K); SHGC includes inward absorbed solar.
+        Explicit normal optical properties can override correlation estimates.
+        With incomplete optical data use the equivalent simple-glazing inference.
+
+        Parameters
+        ----------
+        record : dict
+            Glazing construction record with thermal and optical properties.
+
+        Returns
+        -------
+        dict
+            Normal optical fractions, glazing indices and inference metadata.
+        """
+        return normal_properties(record)
+
+    @staticmethod
+    def AngularGlazingProperties(cosine, t0, r0, clear):
+        """
+        Vectorised incident-angle fractions (T, R, A), exactly bounded.
+
+        Normalize published fit endpoints so that normal values are retained
+        exactly and grazing incidence has zero transmission/absorption.
+
+        Parameters
+        ----------
+        cosine : float or numpy.ndarray
+            Cosine of the angle of incidence.
+        t0 : float
+            Normal-incidence transmittance.
+        r0 : float
+            Normal-incidence reflectance.
+        clear : bool
+            Use the clear-glass angular correlation.
+
+        Returns
+        -------
+        tuple
+            Angle-dependent transmittance, reflectance and absorptance.
+        """
+        return angular_properties(cosine, t0, r0, clear)
+
+    @staticmethod
+    def DiffuseGlazingProperties(tilt_cos, t0, r0, clear):
+        """
+        Isotropic sky and reflected-ground optical coefficients, separately.
+
+        Integrate over the outward hemisphere with projected-solid-angle weight
+        2*mu dmu. The fraction of azimuth above the horizon is analytic.
+        Normalize each sector separately and apply geometric view factors in
+        the caller. Gauss-Legendre quadrature is precomputed once per surface.
+
+        Parameters
+        ----------
+        tilt_cos : float
+            Cosine of the surface tilt from horizontal.
+        t0 : float
+            Normal-incidence transmittance.
+        r0 : float
+            Normal-incidence reflectance.
+        clear : bool
+            Use the clear-glass angular correlation.
+
+        Returns
+        -------
+        tuple
+            Sky and ground diffuse optical coefficients.
+        """
+        return diffuse_properties(tilt_cos, t0, r0, clear)
+
+
 
 def _atomic_write(path,content,overwrite):
     p=Path(path)
@@ -1657,7 +2259,6 @@ class _Network:
                     raise ValueError("Window geometry and g tables require exterior angular glazing")
         self.angular=model["config"].get("glazing_model","legacy")=="angular"
         if self.angular and self.solar_gain:
-            from topologicpy.ThermalGlazing import normal_properties,diffuse_properties
             self.window_indices=np.array([i for i,z,f in self.solar_gain],int)
             self.window_zones=np.array([z for i,z,f in self.solar_gain],int)
             wins=[self.solar_surfaces[i] for i in self.window_indices]
@@ -1728,7 +2329,6 @@ class _Network:
         incident=np.zeros_like(solar);reflected=np.zeros_like(solar);outward=np.zeros_like(solar)
         beam_trans=np.zeros_like(solar);diffuse_trans=np.zeros_like(solar)
         if self.angular and self.solar_gain:
-            from topologicpy.ThermalGlazing import angular_properties
             ix=self.window_indices
             view=_window_beam_visibility(self,sun) if self.recess else 1.
             beam=view*dni*cos[ix]*self.shade[ix]*self.window_area
@@ -2181,7 +2781,6 @@ def _single_zone_trajectory(f,solver,records,times,previous,theta):
     radiation=(dni[:,None]*cos+dhi[:,None]*(1+tilt)/2+ghi[:,None]*cfg["albedo"]*(1-tilt)/2)*net.shade
     solar=np.zeros(n);shortwave=np.zeros(n);inward=np.zeros(n);absconv=np.zeros(n)
     if net.angular and net.solar_gain:
-        from topologicpy.ThermalGlazing import angular_properties
         ix=net.window_indices
         view=_window_beam_visibility(net,sun) if net.recess else 1.
         beam=view*dni[:,None]*cos[:,ix]*net.shade[ix]*net.window_area
@@ -2734,7 +3333,6 @@ def _topology_records(topology,tolerance):
 
 
 def _openstudio_records(model,hvacPolicy="legacy"):
-    from topologicpy.ThermalResources import optional,construction_record,ground_temperatures,space_program,schedule_record
     def metadata(obj):
         if hasattr(obj,"hasAdditionalProperties") and not obj.hasAdditionalProperties():return {}
         p=obj.additionalProperties();d={}
