@@ -101,9 +101,7 @@ class CellComplex():
         CellComplex
             The created CellComplex, or None on failure.
         """
-        from topologicpy.Vertex import Vertex
         from topologicpy.Topology import Topology
-        from topologicpy.Dictionary import Dictionary
 
         if not isinstance(cells, list):
             if not silent:
@@ -170,28 +168,7 @@ class CellComplex():
             return None
 
         if transferDictionaries:
-            try:
-                source_cluster = Cluster.ByTopologies(cells)
-                result_cells = CellComplex.Cells(cell_complex, silent=True)
-                if isinstance(result_cells, list):
-                    for result_cell in result_cells:
-                        selector = Topology.InternalVertex(result_cell, tolerance=tolerance)
-                        if not Topology.IsInstance(selector, "Vertex"):
-                            continue
-                        enclosing_cells = Vertex.EnclosingCells(
-                            selector,
-                            source_cluster,
-                            tolerance=tolerance,
-                        )
-                        if not isinstance(enclosing_cells, list) or len(enclosing_cells) == 0:
-                            continue
-                        dictionaries = [Topology.Dictionary(cell) for cell in enclosing_cells]
-                        dictionary = Dictionary.ByMergedDictionaries(dictionaries, silent=True)
-                        if dictionary is not None:
-                            Topology.SetDictionary(result_cell, dictionary, silent=True)
-            except Exception:
-                if not silent:
-                    print("CellComplex.ByCells - Warning: The CellComplex was created, but one or more dictionaries could not be transferred.")
+            Topology.Inherit(CellComplex.Cells(cell_complex), cells, tolerance=tolerance, silent=silent)
 
         return cell_complex
     
