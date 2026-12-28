@@ -1705,25 +1705,9 @@ class Cluster():
                 print("Cluster.Topologies - Error: The input cluster parameter is not a valid Cluster. Returning None.")
             return None
 
-        # PythonOCC stores the direct hierarchy explicitly. Its native compound
-        # iterator also provides complete direct membership for shape-only loads.
-        # Do not reconstruct every descendant merely to validate this query.
-        try:
-            from topologicpy.pythonocc_backend.cluster import Cluster as OCCCluster
-        except ImportError:
-            OCCCluster = ()
-        if isinstance(cluster, OCCCluster):
-            direct = list(cluster.Topologies())
-            if not direct and cluster.shape is not None:
-                from OCC.Core.TopoDS import TopoDS_Iterator
-                from topologicpy.pythonocc_backend.topology import Topology as OCCTopology
-                iterator = TopoDS_Iterator(cluster.shape)
-                while iterator.More():
-                    member = OCCTopology.ByOcctShape(iterator.Value())
-                    if member is None:
-                        raise RuntimeError("Cluster.Topologies: could not wrap a direct constituent.")
-                    direct.append(member)
-                    iterator.Next()
+        direct = (Core.Cluster.DirectTopologies(cluster)
+                  if Core.HasAttribute("Cluster", "DirectTopologies") else None)
+        if direct is not None:
             unique = []
             for member in direct:
                 if not any(Cluster._IsSame(member, other) for other in unique):

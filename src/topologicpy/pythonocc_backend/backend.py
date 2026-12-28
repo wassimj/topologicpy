@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from ._geometry import Geometry
+from . import _exchange as Exchange
+from . import _csg_lineage as Lineage
 from .aperture import Aperture
 from .attributes import DoubleAttribute, IntAttribute, ListAttribute, StringAttribute
 from .cell import Cell, CellUtility
@@ -22,6 +25,7 @@ def backend_name():
 
 def namespaces():
     return [
+        "Geometry", "Exchange", "Lineage",
         "Aperture", "Cell", "CellUtility", "CellComplex", "Cluster", "Context", "Dictionary",
         "DoubleAttribute", "Edge", "EdgeUtility", "Face", "FaceUtility",
         "Grid", "IntAttribute", "ListAttribute", "Shell",
@@ -31,6 +35,7 @@ def namespaces():
 
 
 _NAMESPACE_MAP = {
+    "Geometry": Geometry, "Exchange": Exchange, "Lineage": Lineage,
     "Aperture": Aperture,
     "Cell": Cell,
     "CellUtility": CellUtility,
@@ -59,6 +64,9 @@ _NAMESPACE_MAP = {
 
 
 class PythonOCCBackend:
+    Geometry = Geometry
+    Exchange = Exchange
+    Lineage = Lineage
     Aperture = Aperture
     Cell = Cell
     CellUtility = CellUtility

@@ -102,6 +102,19 @@ class Core:
 
     _backend: Optional[Any] = None
 
+    # Optional services provided by the active kernel.
+    Geometry = _NamespaceProxy("Geometry")
+    Exchange = _NamespaceProxy("Exchange")
+    Lineage = _NamespaceProxy("Lineage")
+
+    @staticmethod
+    def IdentityToken(topology):
+        """Opaque stored identity for bucketing. Always verify collisions."""
+        try:
+            return Core.Geometry.IdentityToken(topology)
+        except (ImportError, AttributeError):
+            return None
+
     # Primary topology namespaces.
     Vertex = _NamespaceProxy("Vertex")
     Edge = _NamespaceProxy("Edge")

@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from topologicpy.Core import Core
+
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from time import perf_counter
@@ -790,8 +792,7 @@ class CSG:
                 if type_l is not None and str(record.get("resultType", "")).lower() != type_l:
                     continue
                 try:
-                    from topologicpy.pythonocc_backend._csg_lineage import materialise_record
-                    output.append(materialise_record(record))
+                    output.append(Core.Lineage.materialise_record(record))
                 except Exception:
                     public_record = {
                         key: value
@@ -1181,7 +1182,7 @@ class CSG:
 
     @staticmethod
     def _source_signature(topology, dictionary: dict):
-        shape = getattr(topology, "shape", None)
+        shape = Core.IdentityToken(topology)
         try:
             shape_hash = hash(shape) if shape is not None else None
         except Exception:
@@ -1207,8 +1208,7 @@ class CSG:
         if not enabled:
             return nullcontext()
         try:
-            from topologicpy.pythonocc_backend._csg_lineage import capture
-            return capture(operation_node, role_nodes, stage=stage, sink=sink)
+            return Core.Lineage.capture(operation_node, role_nodes, stage=stage, sink=sink)
         except Exception:
             return nullcontext()
 
@@ -1329,7 +1329,7 @@ class CSG:
 
     @staticmethod
     def _topology_identity_key(topology):
-        shape = getattr(topology, "shape", None)
+        shape = Core.IdentityToken(topology)
         try:
             return ("shape", hash(shape)) if shape is not None else ("object", id(topology))
         except Exception:

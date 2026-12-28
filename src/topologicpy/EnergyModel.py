@@ -2854,8 +2854,6 @@ class EnergyModel:
             return str((d.get(roomIdKey) if roomIdKey != 'bim2bem_space_id' else None) or d.get(idKey) or d.get(roomIdKey) or d.get('source_space_id') or 'space-'+hashlib.sha256(repr(sorted(tuple(p) for p in points)).encode()).hexdigest()[:16])
         rooms=[]
         if Topology.IsInstance(model,'Cell') or Topology.IsInstance(model,'CellComplex') or Topology.IsInstance(model,'Cluster'):
-            if not type(Core.Backend()).__module__.startswith('topologicpy.pythonocc_backend'):
-                raise ValueError('Direct GEM export requires PythonOCC.')
             if shadingSurfaces is None:
                 shadingSurfaces=[]
                 for f in Topology.Faces(model):

@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+from topologicpy.Core import Core
+
 # The optional exporter is loaded only when exporting. Reading IFC and IDS
 # assessment must not import its IfcOpenShell dependency.
 IFCReferenceViewExporter = None
@@ -1614,10 +1616,7 @@ class IFCFastTopology:
         if operation in ("DIFFERENCE", "INTERSECTION"):
             # The backend's ordinary wrappers use None for both failure and
             # emptiness. Request its explicit empty sentinel to keep these distinct.
-            from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Common
-            result = solids[0]._binary_boolean(solids[1],
-                BRepAlgoAPI_Cut if operation == "DIFFERENCE" else BRepAlgoAPI_Common,
-                _empty_result=certified_empty)
+            result = Core.Geometry.BooleanOrEmpty(solids[0], solids[1], operation, certified_empty)
         else:
             result = methods[operation](*solids, silent=True)
         if result is certified_empty:
@@ -6399,16 +6398,6 @@ class IFC:
         volume and exact face incidence before creating the CellComplex.
         """
         from collections import Counter
-        from OCC.Core.gp import gp_Pnt
-        from OCC.Core.BRepBuilderAPI import (BRepBuilderAPI_MakeVertex,
-            BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace)
-        from OCC.Core.BRep import BRep_Builder, BRep_Tool
-        from OCC.Core.TopoDS import TopoDS_Wire, TopoDS_Shell, topods
-        from OCC.Core.ShapeFix import ShapeFix_Shell, ShapeFix_Solid
-        from OCC.Core.BRepCheck import BRepCheck_Analyzer
-        from OCC.Core.TopTools import TopTools_IndexedMapOfShape
-        from OCC.Core.TopExp import TopExp_Explorer
-        from OCC.Core.TopAbs import TopAbs_FACE
         from topologicpy.Topology import Topology
         from topologicpy.Cell import Cell
         from shapely.geometry import shape
@@ -6431,63 +6420,21 @@ class IFC:
         if progress:progress('new_explicit_shared_edges',vertices=len(xyz),
             edges=len(set(k for c in counts for k in c)),rooms_with_multiple_edge_incidence=unusual)
         if unusual:raise ValueError('Non-manifold noded shared edges for rooms '+str(unusual[:10]))
-        vertices=[BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float,p))).Vertex() for p in xyz]
-        builder=BRep_Builder();edges={};faces=[];face_map=TopTools_IndexedMapOfShape()
-        for fi,rs in enumerate(rings):
-            wires=[]
-            for ring in rs:
-                wire=TopoDS_Wire();builder.MakeWire(wire)
-                for a,b in zip(ring,ring[1:]+ring[:1]):
-                    key=(min(a,b),max(a,b))
-                    if key not in edges:
-                        make=BRepBuilderAPI_MakeEdge(vertices[key[0]],vertices[key[1]])
-                        if not make.IsDone():raise ValueError(f'Could not construct shared edge {key} of face {fi}')
-                        edges[key]=make.Edge()
-                    edge=edges[key] if a==key[0] else topods.Edge(edges[key].Reversed())
-                    builder.Add(wire,edge)
-                wire.Closed(True);wires.append(wire)
-            make=BRepBuilderAPI_MakeFace(wires[0],True)
-            for hole in wires[1:]:make.Add(hole)
-            if not make.IsDone():raise ValueError(f'Could not construct explicitly noded shared face {fi}')
-            face=make.Face()
-            if not BRepCheck_Analyzer(face).IsValid():
-                raise ValueError(f'Invalid explicitly noded face {fi}; rooms {[rooms[i]["id"] for i in sorted(owners[fi])]}')
-            if face_map.Add(face)!=fi+1:raise ValueError('Unexpected duplicate native shared face')
-            faces.append(face)
-        cells=[];volume_errors=[];incidence=[set() for _ in faces]
-        for i,(room,indices) in enumerate(zip(rooms,members)):
-            shell=TopoDS_Shell();builder.MakeShell(shell)
-            for fi in indices:builder.Add(shell,faces[fi])
-            orient=ShapeFix_Shell(shell);orient.FixFaceOrientation(shell,True,False)
-            fixed=orient.Shell()
-            if fixed.IsNull() or not BRep_Tool.IsClosed(fixed):
-                raise ValueError('Explicitly noded shared faces did not close room '+room['id'])
-            solid=ShapeFix_Solid().SolidFromShell(fixed)
-            if solid.IsNull() or not BRepCheck_Analyzer(solid).IsValid():
-                raise ValueError('Invalid explicitly noded room solid '+room['id'])
-            cell=Topology.ByOCCTShape(solid,silent=True)
-            if not Topology.IsInstance(cell,'Cell'):
-                raise ValueError('Native wrapper did not retain room solid '+room['id'])
+        cells, incidence = Core.Geometry.CellsBySharedRings(
+            xyz, rings, owners, members, [room['id'] for room in rooms])
+        volume_errors = []
+        for room, cell in zip(rooms, cells):
             expected=room.get('planned_cap_volume',shape(room['footprint']).area*(room['top']-room['bottom']))
             actual=float(Cell.Volume(cell,mantissa=12));error=abs(actual-expected)
             if not math.isfinite(actual) or actual<=0 or error>max(.001,expected*1e-5):
                 raise ValueError('Explicit shared room volume differs from plan '+room['id'])
             volume_errors.append(error)
-            ex=TopExp_Explorer(cell.shape,TopAbs_FACE);seen=set()
-            while ex.More():
-                fi=face_map.FindIndex(ex.Current())-1;ex.Next()
-                if fi<0 or fi in seen:raise ValueError('Native solid changed shared face identity '+room['id'])
-                seen.add(fi);incidence[fi].add(i)
-            if seen!=set(indices):raise ValueError('Native solid changed owned face set '+room['id'])
-            cells.append(cell)
-        if incidence!=[set(ids) for ids in owners]:
-            raise ValueError('Explicit native shared face incidence differs from plan')
         result=IFC._Analytical_native_cell_collection(cells)
         if result is None:raise ValueError('Could not collect explicit native shared solids')
         Topology.SetDictionary(result,{'native_shared_face_assembly':'explicit_shared_edges',
             'native_interface_precision_m':min(float(tolerance)*.01,1e-7),
             'maximum_room_volume_error_m3':max(volume_errors,default=0.)})
-        if progress:progress('new_explicit_shared_complex_complete',rooms=len(cells),faces=len(faces),
+        if progress:progress('new_explicit_shared_complex_complete',rooms=len(cells),faces=len(rings),
             shared_faces=sum(len(ids)==2 for ids in incidence),maximum_room_volume_error_m3=max(volume_errors,default=0.))
         return result
 
@@ -6533,7 +6480,6 @@ class IFC:
         from topologicpy.Edge import Edge
         if topology is None: raise ValueError('Native assembly returned no topology')
         if Topology.IsInstance(topology,'Cell'):
-            from topologicpy.Core import Core
             topology=Core.CellComplex.ByCells([topology],tolerance=tolerance)
         if not Topology.IsInstance(topology,'CellComplex'):
             topology=IFC._Simplified_component_collection(topology,tolerance)
@@ -6560,7 +6506,7 @@ class IFC:
             room.update(seed=seed,analytical_volume=volume)
             Topology.SetDictionary(cell,dict(bim2bem_space_id=room['id'],TPY_name=room['name'],TPY_role=room.get('role','room'),source_space_id=room['source_space_id'],role=room.get('role','room')))
             for face in Topology.Faces(cell):
-                bucket=incidence.setdefault(hash(face.shape),[])
+                bucket=incidence.setdefault(hash(Core.IdentityToken(face)),[])
                 match=next((entry for entry in bucket if Topology.IsSame(entry[0],face)),None)
                 if match is None: bucket.append([face,{room['id']}])
                 else: match[1].add(room['id'])
@@ -7645,7 +7591,7 @@ class IFC:
                 f'{short_count} verified native edges shorter than 20 mm remain; review if they represent modelling noise.','warning'))
         native_faces={}
         for index,face in enumerate(Topology.Faces(topology)):
-            owners=sorted(next((ids for member,ids in incidence.get(hash(face.shape),[]) if Topology.IsSame(face,member)),set()))
+            owners=sorted(next((ids for member,ids in incidence.get(hash(Core.IdentityToken(face)),[]) if Topology.IsSame(face,member)),set()))
             if not owners:raise ValueError('Native face has no verified owning room')
             fid=f'new-face-{index+1}'
             area=Face.Area(face,mantissa=10)
@@ -7805,28 +7751,13 @@ class IFC:
         unwrap a one-solid CompSolid back into a Cell.
         """
         from topologicpy.Topology import Topology
-        from topologicpy.Core import Core
-        from OCC.Core.BRep import BRep_Builder
-        from OCC.Core.TopoDS import TopoDS_CompSolid, topods
         if not Topology.IsInstance(topology, 'CellComplex'):
             raise ValueError('Singleton analytical result requires a CellComplex')
         cells=Topology.Cells(topology) or []
         if len(cells)!=1:
             raise ValueError('Singleton analytical complex requires exactly one Cell')
         cell=cells[0]
-        if not topology.shape.IsSame(cell.shape):
-            return topology
-        builder=BRep_Builder()
-        container=TopoDS_CompSolid()
-        builder.MakeCompSolid(container)
-        builder.Add(container,topods.Solid(cell.shape))
-        complex=Core.CellComplex(shape=container,cells=[cell])
-        members=Topology.Cells(complex) or []
-        if (not Topology.IsInstance(complex,'CellComplex') or len(members)!=1
-                or not members[0].shape.IsSame(cell.shape)
-                or complex.shape.IsSame(cell.shape)):
-            raise ValueError('Could not establish independent singleton CellComplex identity')
-        return complex
+        return Core.Geometry.IndependentSingleton(topology, cell)
 
     @staticmethod
     def _AssignAnalyticalIdentity(result):
@@ -7838,7 +7769,6 @@ class IFC:
         aperture fragments have separate identities. Geometry is not modified.
         """
         from collections import defaultdict
-        from OCC.Core.TopTools import TopTools_IndexedMapOfShape
         from topologicpy.Topology import Topology
         from topologicpy.Dictionary import Dictionary
         from topologicpy.Face import Face
@@ -7885,7 +7815,7 @@ class IFC:
                      (Topology.CellComplexes(root, silent=True) or []))
         building_id = namespace + ('-cc-1' if len(complexes) == 1 and Topology.IsInstance(root, 'CellComplex') else '-building')
         root_data = result.statistics.get('ifc_source_provenance', {})
-        cell_shapes = TopTools_IndexedMapOfShape()
+        cell_shapes = Core.Geometry.IdentityIndex()
         complex_for_cell = {}
         component_ids = []
         for i, cc in enumerate(complexes, 1):
@@ -7893,7 +7823,7 @@ class IFC:
             component_ids.append(ccid)
             assign(cc, ccid, {**root_data, 'tpy_building_id': building_id})
             for cell in Topology.Cells(cc) or []:
-                complex_for_cell[cell_shapes.Add(cell.shape)] = ccid
+                complex_for_cell[cell_shapes.Add(cell)] = ccid
         if not Topology.IsInstance(root, 'CellComplex') and not Topology.IsInstance(root, 'Cell'):
             assign(root, building_id, {'tpy_ids': component_ids})
         cells = [root] if Topology.IsInstance(root, 'Cell') else (Topology.Cells(root) or [])
@@ -7903,19 +7833,19 @@ class IFC:
             cid = f'{namespace}-cell-{i}'
             d = read(cell)
             extra = {'tpy_building_id': building_id}
-            ccid = complex_for_cell.get(cell_shapes.Add(cell.shape))
+            ccid = complex_for_cell.get(cell_shapes.Add(cell))
             if ccid:
                 extra['tpy_cellcomplex_id'] = ccid
             assign(cell, cid, extra)
             for record in spaces[str(d.get('bim2bem_space_id'))]:
                 mark(record, cid, **extra)
 
-        native_faces = TopTools_IndexedMapOfShape()
+        native_faces = Core.Geometry.IdentityIndex()
         aperture_ids = {}
         # Read the canonical face wrappers first, where the original boundary
         # provenance is attached. Verify the same ID through each owner below.
         for face in Topology.Faces(root) or []:
-            index = native_faces.Add(face.shape)
+            index = native_faces.Add(face)
             fid = f'{namespace}-face-{index}'
             fd = read(face)
             bid = str(fd.get('bim2bem_boundary_id'))
@@ -7948,7 +7878,7 @@ class IFC:
         # through both cells also verifies that backend dictionary storage is shared.
         for cell in cells:
             for face in Topology.Faces(cell) or []:
-                index = native_faces.FindIndex(face.shape)
+                index = native_faces.FindIndex(face)
                 if not index:
                     raise ValueError('Cell refers to a face outside the analytical result')
                 fid = f'{namespace}-face-{index}'
@@ -9432,45 +9362,17 @@ class IFC:
     @staticmethod
     def _Analytical_cellular_owned_complex(faces, owners, rooms, tolerance, interface_grid=0):
         """Sew shared interfaces once, then close each explicitly owned room shell."""
-        from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Sewing
-        from OCC.Core.BRep import BRep_Builder
-        from OCC.Core.TopoDS import TopoDS_Shell, topods
-        from OCC.Core.ShapeFix import ShapeFix_Shell, ShapeFix_Solid
-        from OCC.Core.BRepCheck import BRepCheck_Analyzer
         from shapely.geometry import shape
         from topologicpy.Topology import Topology
         from topologicpy.Cell import Cell
-        sewing = BRepBuilderAPI_Sewing(min(tolerance, 1e-7))
-        sewing.SetNonManifoldMode(True)
-        for face in faces:
-            sewing.Add(face.shape)
-        sewing.Perform()
-        members = [[] for _ in rooms]
-        for face, identities in zip(faces, owners):
-            native = sewing.Modified(face.shape) if sewing.IsModified(face.shape) else face.shape
-            if native.IsNull():
-                raise ValueError('Shared interface disappeared during sewing')
-            for identity in identities:
-                members[identity].append(topods.Face(native))
-        cells = []
+        cells = Core.Geometry.SewOwnedFaces(
+            faces, owners, [room['id'] for room in rooms], tolerance)
         volume_errors = []
-        for room, boundaries in zip(rooms, members):
-            shell = TopoDS_Shell()
-            builder = BRep_Builder(); builder.MakeShell(shell)
-            for face in boundaries:
-                builder.Add(shell, face)
-            orient = ShapeFix_Shell(shell)
-            orient.FixFaceOrientation(shell, True, False)
-            fixed_shell = orient.Shell()
-            solid = ShapeFix_Solid().SolidFromShell(fixed_shell)
-            if solid.IsNull() or not BRepCheck_Analyzer(solid).IsValid():
-                raise ValueError('Owned shared faces did not close room '+room['id'])
-            cell = Topology.ByOCCTShape(solid, silent=True)
+        for room, cell in zip(rooms, cells):
             expected = shape(room['footprint']).area * (room['top']-room['bottom'])
             if cell is None or abs(Cell.Volume(cell, mantissa=12)-expected)>max(0.001,expected*1e-5):
                 raise ValueError('Shared-room construction changed its designed volume: '+room['id'])
             volume_errors.append(abs(Cell.Volume(cell, mantissa=12)-expected))
-            cells.append(cell)
         result = IFC._Analytical_native_cell_collection(cells)
         Topology.SetDictionary(result, {'native_shared_face_assembly': 'explicit_room_ownership', 'native_interface_precision_m': interface_grid, 'maximum_room_volume_error_m3': max(volume_errors, default=0.)})
         return result
@@ -9921,10 +9823,6 @@ class IFC:
         from topologicpy.Wire import Wire
         from topologicpy.Vertex import Vertex
         from topologicpy.Cell import Cell
-        from OCC.Core.BRepCheck import BRepCheck_Analyzer
-        from OCC.Core.ShapeFix import ShapeFix_Shape, ShapeFix_Shell, ShapeFix_Solid
-        from OCC.Core.BRep import BRep_Builder
-        from OCC.Core.TopoDS import TopoDS_Shell
 
         # Reconstruct each horizontal storey band independently.  A roof
         # surface only changes the upper cap of the cells immediately below
@@ -9964,12 +9862,8 @@ class IFC:
                                 else band_cell)
                     if repaired is None:
                         raise ValueError('Roof band contains an unrecoverable degenerate cell')
-                    if not BRepCheck_Analyzer(repaired.shape).IsValid():
-                        fixer = ShapeFix_Shape(repaired.shape)
-                        fixer.SetPrecision(1e-7)
-                        fixer.SetMaxTolerance(max(tolerance, 1e-7))
-                        fixer.Perform()
-                        repaired = Topology.ByOCCTShape(fixer.Shape(), silent=True)
+                    if not Core.Geometry.IsValid(repaired):
+                        repaired = Core.Geometry.Repair(repaired, 1e-7, tolerance)
                         # ShapeFix can return a valid closed Shell rather than
                         # a Cell wrapper.  Rebuild the solid from its repaired
                         # boundary instead of rejecting the shaped roof cell.
@@ -9977,35 +9871,22 @@ class IFC:
                             repaired = Cell.ByFaces(
                                 Topology.Faces(repaired),
                                 tolerance=1e-6, silent=True)
-                        if repaired is not None and not BRepCheck_Analyzer(repaired.shape).IsValid():
+                        if repaired is not None and not Core.Geometry.IsValid(repaired):
                             # Re-sew the Cell wrapper produced from a repaired
                             # Shell.  Cell.ByFaces can retain the shell's old
                             # edge tolerances, so run ShapeFix once more on
                             # that newly constructed solid.
-                            refixer = ShapeFix_Shape(repaired.shape)
-                            refixer.SetPrecision(1e-7)
-                            refixer.SetMaxTolerance(max(tolerance, 1e-7))
-                            refixer.Perform()
-                            fixed = Topology.ByOCCTShape(refixer.Shape(), silent=True)
+                            fixed = Core.Geometry.Repair(repaired, 1e-7, tolerance)
                             if fixed is not None and not Topology.IsInstance(fixed, 'Cell'):
                                 fixed = Cell.ByFaces(Topology.Faces(fixed),
                                                      tolerance=1e-6, silent=True)
                             repaired = fixed
-                        if repaired is not None and not BRepCheck_Analyzer(repaired.shape).IsValid():
+                        if repaired is not None and not Core.Geometry.IsValid(repaired):
                             # Last-resort solid reconstruction from the
                             # repaired boundary.  This preserves the sloped
                             # roof faces when OCC's generic fixer leaves a
                             # valid-but-unsewn Cell boundary.
-                            shell = TopoDS_Shell()
-                            builder = BRep_Builder()
-                            builder.MakeShell(shell)
-                            for face in Topology.Faces(repaired):
-                                builder.Add(shell, face.shape)
-                            orient = ShapeFix_Shell(shell)
-                            orient.FixFaceOrientation(shell, True, False)
-                            solid = ShapeFix_Solid().SolidFromShell(orient.Shell())
-                            if not solid.IsNull():
-                                repaired = Topology.ByOCCTShape(solid, silent=True)
+                            repaired = Core.Geometry.RebuildSolid(repaired)
                         if (not Topology.IsInstance(repaired, 'Cell') or
                                 any(Face.Area(face, mantissa=10) <= max(1e-8, tolerance ** 2)
                                     for face in Topology.Faces(repaired))):
@@ -10034,11 +9915,11 @@ class IFC:
                 # merely because the OCC cell ordering changed.
                 merged_cells = Topology.Cells(combined)
                 invalid_cells = [cell for cell in merged_cells
-                                 if not BRepCheck_Analyzer(cell.shape).IsValid()]
+                                 if not Core.Geometry.IsValid(cell)]
                 if invalid_cells:
                     repaired_cells = []
                     for cell in merged_cells:
-                        if BRepCheck_Analyzer(cell.shape).IsValid():
+                        if Core.Geometry.IsValid(cell):
                             repaired_cells.append(cell)
                             continue
                         xyz = None
@@ -10068,7 +9949,7 @@ class IFC:
                         repaired_cells, tolerance=combination_tolerance)
                     if (not Topology.IsInstance(rebuilt, 'CellComplex') or
                             len(Topology.Cells(rebuilt)) != len(rooms) or
-                            any(not BRepCheck_Analyzer(cell.shape).IsValid()
+                            any(not Core.Geometry.IsValid(cell)
                                 for cell in Topology.Cells(rebuilt))):
                         raise ValueError('Roof band contains an invalid native solid')
                     combined = rebuilt
@@ -10326,16 +10207,10 @@ class IFC:
         if not Topology.IsInstance(face, 'Face') or abs(Face.Area(face, mantissa=10) - polygon.area) > max(1e-6, polygon.area * 1e-8):
             raise ValueError('Native footprint construction did not preserve its designed area and holes')
         cell = Cell.ByThickenedFace(face, thickness=top-bottom, bothSides=False, reverse=Face.Normal(face)[2] < 0, polyhedron=False, tolerance=construction_tolerance, silent=True)
-        if Topology.IsInstance(cell, 'Cell') and getattr(cell, 'shape', None) is not None:
-            from OCC.Core.BRepCheck import BRepCheck_Analyzer
-            if not BRepCheck_Analyzer(cell.shape).IsValid():
-                from OCC.Core.ShapeFix import ShapeFix_Shape
-                fix = ShapeFix_Shape(cell.shape)
-                fix.SetPrecision(construction_tolerance)
-                fix.SetMaxTolerance(max(tolerance, construction_tolerance))
-                fix.Perform()
-                cell = Topology.ByOCCTShape(fix.Shape(), silent=True)
-                if not BRepCheck_Analyzer(fix.Shape()).IsValid():
+        if Topology.IsInstance(cell, 'Cell') and Core.IdentityToken(cell) is not None:
+            if not Core.Geometry.IsValid(cell):
+                cell = Core.Geometry.Repair(cell, construction_tolerance, tolerance)
+                if cell is None or not Core.Geometry.IsValid(cell):
                     raise ValueError('Native prism has invalid boundary geometry')
         expected = polygon.area * (top-bottom)
         if not Topology.IsInstance(cell, 'Cell') or abs(Cell.Volume(cell, mantissa=10) - expected) > max(0.001, expected * 1e-5):
@@ -10345,49 +10220,7 @@ class IFC:
     @staticmethod
     def _Analytical_native_cell_collection(cells):
         """Group native solids by shared face identity into genuine CellComplexes."""
-        from topologicpy.Topology import Topology
-        from topologicpy.Cluster import Cluster
-        from OCC.Core.TopTools import TopTools_IndexedMapOfShape
-        from OCC.Core.TopExp import TopExp_Explorer
-        from OCC.Core.TopAbs import TopAbs_FACE
-        from OCC.Core.TopoDS import TopoDS_CompSolid, topods
-        from OCC.Core.BRep import BRep_Builder
-        faces = TopTools_IndexedMapOfShape()
-        owners = {}
-        neighbours = [set() for _ in cells]
-        for index, cell in enumerate(cells):
-            explorer = TopExp_Explorer(cell.shape, TopAbs_FACE)
-            while explorer.More():
-                key = faces.Add(explorer.Current())
-                explorer.Next()
-                for other in owners.setdefault(key, set()):
-                    if other != index:
-                        neighbours[index].add(other)
-                        neighbours[other].add(index)
-                owners[key].add(index)
-        remaining = set(range(len(cells)))
-        parts = []
-        while remaining:
-            first = min(remaining)
-            remaining.remove(first)
-            pending = [first]
-            component = []
-            while pending:
-                index = pending.pop()
-                component.append(index)
-                more = neighbours[index] & remaining
-                remaining.difference_update(more)
-                pending.extend(sorted(more))
-            if len(component) == 1:
-                parts.append(cells[component[0]])
-            else:
-                builder = BRep_Builder()
-                solid = TopoDS_CompSolid()
-                builder.MakeCompSolid(solid)
-                for index in sorted(component):
-                    builder.Add(solid, topods.Solid(cells[index].shape))
-                parts.append(Topology.ByOCCTShape(solid, silent=True))
-        return parts[0] if len(parts) == 1 else Cluster.ByTopologies(parts)
+        return Core.Geometry.CollectCells(cells)
 
     @staticmethod
     def _Analytical_native_remove_internal_partitions(cell):
@@ -10423,56 +10256,11 @@ class IFC:
     @staticmethod
     def _Analytical_native_remove_empty_wires(cell, volume_tolerance=None):
         """Remove empty or zero-area internal wires without filling real holes."""
-        from OCC.Core.BRepTools import BRepTools_ReShape, breptools
-        from OCC.Core.TopExp import TopExp_Explorer
-        from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_WIRE, TopAbs_EDGE
-        from OCC.Core.BRep import BRep_Tool
-        from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace
-        from OCC.Core.BRepGProp import brepgprop
-        from OCC.Core.GProp import GProp_GProps
-        from OCC.Core.TopoDS import topods
         from topologicpy.Topology import Topology
         from topologicpy.Cell import Cell
-        reshape = BRepTools_ReShape()
-        faces = TopExp_Explorer(cell.shape, TopAbs_FACE)
-        removed = 0
-        while faces.More():
-            face = topods.Face(faces.Current()); faces.Next()
-            properties = GProp_GProps()
-            brepgprop.SurfaceProperties(face, properties)
-            if abs(properties.Mass()) <= 1e-12:
-                # A collapsed outer face is just as invalid as a collapsed
-                # hole wire.  Remove it before native topology inspection;
-                # keeping it creates the one-vertex faces seen at roof seams.
-                reshape.Remove(face)
-                removed += 1
-                continue
-            outside = breptools.OuterWire(face)
-            wires = TopExp_Explorer(face, TopAbs_WIRE)
-            while wires.More():
-                wire = topods.Wire(wires.Current()); wires.Next()
-                if wire.IsSame(outside):
-                    continue
-                edges = TopExp_Explorer(wire, TopAbs_EDGE)
-                real = False
-                while edges.More():
-                    edge = topods.Edge(edges.Current()); edges.Next()
-                    if not BRep_Tool.Degenerated(edge):
-                        real = True
-                        break
-                zero_area = not real
-                if real:
-                    maker = BRepBuilderAPI_MakeFace(BRep_Tool.Surface(face), wire, True)
-                    if maker.IsDone():
-                        properties = GProp_GProps()
-                        brepgprop.SurfaceProperties(maker.Face(), properties)
-                        zero_area = abs(properties.Mass()) <= 1e-12
-                if zero_area:
-                    reshape.Remove(wire)
-                    removed += 1
-        if not removed:
+        cleaned = Core.Geometry.RemoveEmptyWires(cell)
+        if cleaned is cell:
             return cell
-        cleaned = Topology.ByOCCTShape(reshape.Apply(cell.shape), silent=True)
         original_cells = [cell] if Topology.IsInstance(cell, 'Cell') else Topology.Cells(cell)
         cleaned_cells = [cleaned] if Topology.IsInstance(cleaned, 'Cell') else Topology.Cells(cleaned) if cleaned else []
         original_volume = sum(Cell.Volume(c, mantissa=12) for c in original_cells)
@@ -10488,34 +10276,8 @@ class IFC:
     @staticmethod
     def _Analytical_redraw_sew_cells(cells, tolerance):
         """Partition closed rooms once, retaining disconnected native components."""
-        from OCC.Core.BOPAlgo import BOPAlgo_CellsBuilder
-        from OCC.Core.TopTools import TopTools_ListOfShape, TopTools_IndexedMapOfShape
-        from OCC.Core.TopExp import TopExp_Explorer
-        from OCC.Core.TopAbs import TopAbs_SOLID
         from topologicpy.Topology import Topology
-        arguments = TopTools_ListOfShape()
-        for cell in cells:
-            arguments.Append(cell.shape)
-        builder = BOPAlgo_CellsBuilder()
-        builder.SetArguments(arguments)
-        builder.SetFuzzyValue(min(tolerance, 1e-5))
-        builder.SetRunParallel(False)
-        builder.Perform()
-        if builder.HasErrors():
-            raise ValueError('Native shared-cell assembly failed')
-        builder.AddAllToResult()
-        builder.MakeContainers()
-        # Do not fill small internal wires: they can be genuine shafts or voids.
-        shared_shape = builder.Shape()
-        solids = TopTools_IndexedMapOfShape()
-        explorer = TopExp_Explorer(shared_shape, TopAbs_SOLID)
-        result = []
-        while explorer.More():
-            solid = explorer.Current()
-            explorer.Next()
-            if not solids.Contains(solid):
-                solids.Add(solid)
-                result.append(Topology.ByOCCTShape(solid, silent=True))
+        result = Core.Geometry.PartitionCells(cells, tolerance)
         if len(result) < len(cells):
             raise ValueError('Native shared-cell assembly lost rooms')
         from topologicpy.Cell import Cell
@@ -10538,36 +10300,15 @@ class IFC:
         residual_count = len(result)-len(retained)
         # Apply wire repair once to the whole collection so shared face identity
         # is retained on both sides of every inter-room boundary.
-        from OCC.Core.BRep import BRep_Builder
-        from OCC.Core.TopoDS import TopoDS_Compound
-        compound = TopoDS_Compound()
-        assembler = BRep_Builder(); assembler.MakeCompound(compound)
-        for cell in retained:
-            assembler.Add(compound, cell.shape)
-        cleaned = IFC._Analytical_native_remove_empty_wires(Topology.ByOCCTShape(compound, silent=True))
-        from OCC.Core.BRepCheck import BRepCheck_Analyzer
-        from OCC.Core.ShapeFix import ShapeFix_Shape
+        cleaned = IFC._Analytical_native_remove_empty_wires(Core.Geometry.Compound(retained))
         native_repair = False
-        if not BRepCheck_Analyzer(cleaned.shape).IsValid():
+        if not Core.Geometry.IsValid(cleaned):
             before = Topology.Cells(cleaned)
-            from OCC.Core.ShapeBuild import ShapeBuild_ReShape
-            context = ShapeBuild_ReShape()
-            # Repair invalid solids only. A shared context propagates corrected
-            # faces to their valid neighbours without reprocessing valid rooms.
-            for cell in before:
-                if BRepCheck_Analyzer(cell.shape).IsValid():
-                    continue
-                fix = ShapeFix_Shape(cell.shape)
-                fix.SetContext(context)
-                fix.SetPrecision(min(tolerance, 1e-7))
-                fix.SetMaxTolerance(tolerance)
-                fix.Perform()
-            fixed_shape = context.Apply(cleaned.shape)
-            fixed = Topology.ByOCCTShape(fixed_shape, silent=True)
+            fixed, valid = Core.Geometry.RepairCells(cleaned, before, tolerance)
             after = Topology.Cells(fixed) if fixed else []
             before_volumes = sorted(Cell.Volume(c, mantissa=12) for c in before)
             after_volumes = sorted(Cell.Volume(c, mantissa=12) for c in after)
-            if len(after) != len(before) or any(abs(a-b)>max(1e-5,abs(a)*1e-8) for a,b in zip(before_volumes,after_volumes)) or not BRepCheck_Analyzer(fixed_shape).IsValid():
+            if len(after) != len(before) or any(abs(a-b)>max(1e-5,abs(a)*1e-8) for a,b in zip(before_volumes,after_volumes)) or not valid:
                 raise ValueError('Native sewing repair could not preserve valid room solids')
             cleaned = fixed
             native_repair = True
@@ -10648,15 +10389,9 @@ class IFC:
         from topologicpy.Vertex import Vertex
         from topologicpy.Dictionary import Dictionary
         cells = [topology] if Topology.IsInstance(topology, 'Cell') else Topology.Cells(topology)
-        native = bool(cells) and all(getattr(cell, 'shape', None) is not None for cell in cells)
+        native = bool(cells) and all(Core.IdentityToken(cell) is not None for cell in cells)
         if native:
-            from OCC.Core.TopTools import TopTools_IndexedMapOfShape
-            from OCC.Core.TopExp import TopExp_Explorer
-            from OCC.Core.TopAbs import TopAbs_EDGE
-            from OCC.Core.BRep import BRep_Tool
-            from OCC.Core.TopoDS import topods
-            from OCC.Core.BRepCheck import BRepCheck_Analyzer
-            native_faces = TopTools_IndexedMapOfShape()
+            native_faces = Core.Geometry.IdentityIndex()
             incidence = Counter()
             precise_faces = defaultdict(list)
         rooms, faces = ({}, defaultdict(list))
@@ -10664,20 +10399,16 @@ class IFC:
             identity = Dictionary.ValueAtKey(Topology.Dictionary(cell), 'bim2bem_space_id')
             if not identity or identity in rooms:
                 raise ValueError('Native persistence requires unambiguous room identities')
-            if native and not BRepCheck_Analyzer(cell.shape).IsValid():
+            if native and not Core.Geometry.IsValid(cell):
                 raise ValueError('A generated room fails native solid validation')
             rooms[identity] = round(Cell.Volume(cell, mantissa=8), 6)
             edges = Counter()
             if native:
-                native_edges = TopTools_IndexedMapOfShape()
+                native_edges = Core.Geometry.IdentityIndex()
             for face in Topology.Faces(cell):
                 if native:
-                    incidence[native_faces.Add(face.shape)] += 1
-                    explorer = TopExp_Explorer(face.shape, TopAbs_EDGE)
-                    while explorer.More():
-                        edge = topods.Edge(explorer.Current()); explorer.Next()
-                        if not BRep_Tool.Degenerated(edge):
-                            edges[native_edges.Add(edge)] += 1
+                    incidence[native_faces.Add(face)] += 1
+                    edges.update(native_edges.EdgeIndices(face))
                 else:
                     for edge in Topology.Edges(face):
                         coordinates = [Vertex.Coordinates(v, mantissa=10) for v in Topology.Vertices(edge)]
@@ -10696,7 +10427,7 @@ class IFC:
                 raise ValueError('More than two rooms occupy an interface')
             if Topology.IsInstance(topology, 'CellComplex'):
                 for entries in precise_faces.values():
-                    if len(entries) == 2 and not entries[0].shape.IsSame(entries[1].shape):
+                    if len(entries) == 2 and not Core.Geometry.SameTopology(*entries):
                         raise ValueError('Coincident analytical interfaces are not topologically shared')
             shared = sum(count == 2 for count in incidence.values())
         else:

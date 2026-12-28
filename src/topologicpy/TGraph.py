@@ -38847,18 +38847,6 @@ class TGraph:
             if reversed_shape is None:
                 return None
 
-            # PythonOCCBackend: reuse the exact OCCT edge shape with reversed
-            # orientation. This preserves curves/NURBS and topological identity.
-            try:
-                factory = getattr(edge.__class__, "ByOcctShape", None)
-                if callable(factory):
-                    candidate = factory(reversed_shape)
-                    if candidate is not None:
-                        return candidate
-            except Exception:
-                pass
-
-            # Facade fallback for backends exposing ByOcctShape through Core.Edge.
             try:
                 factory = getattr(Core.Edge, "ByOcctShape", None)
                 if callable(factory):
@@ -38877,14 +38865,10 @@ class TGraph:
             dictionary = _edge_dictionary(edge)
             reversed_edge = None
 
-            # Preferred PythonOCC path: reverse only the OCCT orientation while
-            # retaining the same underlying curve/edge geometry.
             try:
-                shape = getattr(edge, "shape", None)
-                if shape is not None and hasattr(shape, "Reversed"):
-                    reversed_edge = _wrap_reversed_shape(edge, shape.Reversed())
-            except Exception:
-                reversed_edge = None
+                reversed_edge = Core.Geometry.ReverseOrientation(edge)
+            except (AttributeError, TypeError, RuntimeError, ValueError):
+                pass
 
             # Generic kernel-native Reversed() path when exposed by the backend.
             if reversed_edge is None:
@@ -38898,21 +38882,6 @@ class TGraph:
                                 reversed_edge = _wrap_reversed_shape(edge, candidate)
                         except Exception:
                             reversed_edge = _wrap_reversed_shape(edge, candidate)
-                except Exception:
-                    pass
-
-            # Direct object fallback for backends exposing Reversed without the
-            # Core facade.
-            if reversed_edge is None:
-                try:
-                    candidate = edge.Reversed()
-                    try:
-                        if Topology.IsInstance(candidate, "Edge"):
-                            reversed_edge = candidate
-                        else:
-                            reversed_edge = _wrap_reversed_shape(edge, candidate)
-                    except Exception:
-                        reversed_edge = _wrap_reversed_shape(edge, candidate)
                 except Exception:
                     pass
 
@@ -39111,11 +39080,7 @@ class TGraph:
             reversed_wire = None
 
             try:
-                shape = getattr(wire, "shape", None)
-                if shape is not None and hasattr(shape, "Reversed"):
-                    factory = getattr(wire.__class__, "ByOcctShape", None)
-                    if callable(factory):
-                        reversed_wire = factory(shape.Reversed())
+                reversed_wire = Core.Geometry.ReverseOrientation(wire)
             except Exception:
                 reversed_wire = None
 

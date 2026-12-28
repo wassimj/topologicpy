@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from topologicpy.Core import Core
+
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from time import perf_counter
@@ -1297,8 +1299,7 @@ class ShapeGrammar:
             if not lineage:
                 return nullcontext()
             try:
-                from topologicpy.pythonocc_backend._csg_lineage import capture as lineage_capture
-                return lineage_capture(application, role_nodes, stage=current, sink=sink)
+                return Core.Lineage.capture(application, role_nodes, stage=current, sink=sink)
             except Exception:
                 return nullcontext()
 
@@ -1418,8 +1419,7 @@ class ShapeGrammar:
                 }
             else:
                 try:
-                    from topologicpy.pythonocc_backend._csg_lineage import materialise_record
-                    public = materialise_record(record)
+                    public = Core.Lineage.materialise_record(record)
                 except Exception:
                     public = {
                         key: value for key, value in record.items()
@@ -1662,7 +1662,7 @@ class ShapeGrammar:
     def _topology_fingerprint(self, topology):
         if topology is None:
             return None
-        shape = getattr(topology, "shape", None)
+        shape = Core.IdentityToken(topology)
         try:
             shape_hash = hash(shape) if shape is not None else hash(topology)
         except Exception:
@@ -1761,7 +1761,7 @@ class ShapeGrammar:
     def _topology_identity_key(topology):
         if topology is None:
             return (None, None)
-        shape = getattr(topology, "shape", None)
+        shape = Core.IdentityToken(topology)
         try:
             return (topology.__class__.__name__, hash(shape) if shape is not None else hash(topology))
         except Exception:

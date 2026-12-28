@@ -4530,16 +4530,6 @@ class Edge():
             except Exception:
                 pass
 
-        # Some backends expose Reversed directly on their topology objects even
-        # when it is not routed through a backend namespace.
-        if not Topology.IsInstance(result, "Edge"):
-            try:
-                candidate = edge.Reversed()
-                if Topology.IsInstance(candidate, "Edge"):
-                    result = candidate
-            except Exception:
-                pass
-
         # A backend-native parameter trim is another exact reversal route.
         if not Topology.IsInstance(result, "Edge"):
             try:

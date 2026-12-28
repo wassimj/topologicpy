@@ -7,7 +7,7 @@ import ast, contextlib, importlib.util, math, sys, types, unittest
 from pathlib import Path
 
 repo=Path(__file__).resolve().parents[1]
-package=types.ModuleType('topologicpy'); package.__path__=[]
+package=types.ModuleType('topologicpy'); package.__path__=[str(repo / 'src' / 'topologicpy')]
 sys.modules['topologicpy']=package
 class Shape:
     def __init__(self,kind='Cell',point=(0,0,0),children=None):
@@ -33,9 +33,9 @@ def perform(source,operation,flag=True):
                                   'sourceRole':'source','operation':operation,'relation':'modified'})
     return target
 
-lineage=types.ModuleType('topologicpy.pythonocc_backend._csg_lineage')
+lineage=types.SimpleNamespace()
 lineage.capture=capture; lineage.materialise_record=lambda r:dict(r)
-sys.modules[lineage.__name__]=lineage
+
 class Utility:
     @staticmethod
     def Translate(t,x,y,z,flag): return perform(t,'Transform',flag)
@@ -43,10 +43,8 @@ class Utility:
     def Rotate(t,origin,x,y,z,angle,flag): return perform(t,'Transform',flag)
     @staticmethod
     def Scale(t,origin,x,y,z,flag): return perform(t,'GTransform',flag)
-class FakeCore:
-    TopologyUtility=Utility
-    @staticmethod
-    def InstanceCall(t,name): return getattr(t,name)()
+from topologicpy.Core import Core
+Core.SetBackend(types.SimpleNamespace(TopologyUtility=Utility, Lineage=lineage))
 
 vertex=types.ModuleType('topologicpy.Vertex')
 class FakeVertex:
@@ -62,7 +60,7 @@ tree=ast.parse((repo/'src/topologicpy/Topology.py').read_text(encoding='utf-8-si
 klass=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='Topology')
 wanted={'_WithModifierProvenance','Copy','Translate','Rotate','Scale'}
 klass.body=[n for n in klass.body if isinstance(n,ast.FunctionDef) and n.name in wanted]
-namespace={'Core':FakeCore}
+namespace={'Core':Core}
 exec(compile(ast.Module(body=[klass],type_ignores=[]),'actual-public-methods','exec'),namespace)
 Topology=namespace['Topology']
 Topology.IsInstance=staticmethod(lambda o,k: isinstance(o,Shape) and (k=='Topology' or o.kind==k))

@@ -438,11 +438,7 @@ class Topology():
             from topologicpy.Provenance import Provenance
             records = []
             try:
-                from topologicpy.pythonocc_backend._csg_lineage import (
-                    capture,
-                    materialise_record,
-                )
-                with capture(
+                with Core.Lineage.capture(
                     operation_node=None,
                     role_nodes={},
                     stage=0,
@@ -459,7 +455,7 @@ class Topology():
                         returnProvenance=False,
                     )
                 public_records = [
-                    materialise_record(record)
+                    Core.Lineage.materialise_record(record)
                     for record in records
                     if isinstance(record, dict)
                 ]
@@ -10326,17 +10322,13 @@ class Topology():
             )
         metadata = {"parameters": parameters}
         records = []
-        capture_available = True
-        if capture_available:
-            try:
-                from topologicpy.pythonocc_backend._csg_lineage import capture, materialise_record
-            except ImportError:
-                capture_available = False
+        capture_available = (Core.HasAttribute("Lineage", "capture") and
+                             Core.HasAttribute("Lineage", "materialise_record"))
 
         if capture_available:
-            with capture(operation_node=None, role_nodes={}, stage=0, sink=records):
+            with Core.Lineage.capture(operation_node=None, role_nodes={}, stage=0, sink=records):
                 result = apply()
-            records = [materialise_record(record) for record in records]
+            records = [Core.Lineage.materialise_record(record) for record in records]
         else:
             result = apply()
 

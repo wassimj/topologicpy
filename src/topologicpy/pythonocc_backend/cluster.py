@@ -9,6 +9,25 @@ from .helpers import unique_by_uuid
 class Cluster(Topology):
     topologies: list = field(default_factory=list)
 
+
+    @staticmethod
+    def DirectTopologies(cluster):
+        """Return None for foreign wrappers so the caller can reconstruct membership."""
+        if not isinstance(cluster, Cluster):
+            return None
+        direct = list(cluster.Topologies())
+        if not direct and cluster.shape is not None:
+            from OCC.Core.TopoDS import TopoDS_Iterator
+            from .topology import Topology as OCCTopology
+            iterator = TopoDS_Iterator(cluster.shape)
+            while iterator.More():
+                member = OCCTopology.ByOcctShape(iterator.Value())
+                if member is None:
+                    raise RuntimeError("Cluster.Topologies: could not wrap a direct constituent.")
+                direct.append(member)
+                iterator.Next()
+        return direct
+
     @staticmethod
     def ByTopologies(topologies, transferDictionaries=False):
         topologies = [t for t in (topologies or []) if isinstance(t, Topology)]

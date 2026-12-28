@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from topologicpy.Core import Core
+
 from typing import Any, Iterable, Optional
 import copy
 import uuid
@@ -246,31 +248,9 @@ class Provenance:
 
     @staticmethod
     def _native_shape(topology):
-        if topology is None:
-            return None
-
-        try:
-            shape = getattr(topology, "shape", None)
-        except Exception:
-            shape = None
-
-        if shape is not None:
-            return shape
-
-        # Permit native TopoDS_Shape objects in private/synthetic paths without
-        # importing OCC here. ShapeType + IsSame form the exact identity API we
-        # need.
-        if hasattr(topology, "ShapeType") and hasattr(topology, "IsSame"):
-            return topology
-
-        try:
-            getter = getattr(topology, "GetOcctShape", None)
-            if callable(getter):
-                return getter()
-        except Exception:
-            pass
-
-        return None
+        geometry = getattr(Core.Backend(), "Geometry", None)
+        native_shape = getattr(geometry, "NativeShape", None)
+        return native_shape(topology) if native_shape else None
 
     @staticmethod
     def _native_same(shape_a, shape_b) -> bool:
@@ -279,32 +259,13 @@ class Provenance:
         if shape_a is None or shape_b is None:
             return False
         try:
-            return bool(shape_a.IsSame(shape_b))
+            return bool(Core.Geometry.Same(shape_a, shape_b))
         except Exception:
             return False
 
     @staticmethod
     def _native_bucket_key(shape):
-        if shape is None:
-            return None
-
-        try:
-            shape_type = int(shape.ShapeType())
-        except Exception:
-            try:
-                shape_type = str(shape.ShapeType())
-            except Exception:
-                shape_type = None
-
-        try:
-            shape_hash = hash(shape)
-        except Exception:
-            try:
-                shape_hash = int(shape.HashCode(2147483647))
-            except Exception:
-                shape_hash = None
-
-        return (shape_type, shape_hash)
+        return Core.Geometry.BucketKey(shape) if shape is not None else None
 
     @classmethod
     def _new_entity_id(cls) -> str:
@@ -315,11 +276,14 @@ class Provenance:
         if shape is None:
             return None
 
+        # Resolve the selected backend once for the whole identity search.
+        # A miss may compare thousands of previously registered shapes.
+        same = Core.Geometry.Same
         key = cls._native_bucket_key(shape)
         bucket = cls._SHAPE_ENTITY_BUCKETS.setdefault(key, [])
 
         for existing_shape, entity_id in bucket:
-            if cls._native_same(existing_shape, shape):
+            if same(existing_shape, shape):
                 return entity_id
 
         # Hashes are accelerators only. OCCT permits no correctness assumption
@@ -328,7 +292,7 @@ class Provenance:
             if other_key == key:
                 continue
             for existing_shape, entity_id in other_bucket:
-                if cls._native_same(existing_shape, shape):
+                if same(existing_shape, shape):
                     bucket.append((shape, entity_id))
                     return entity_id
 
@@ -397,8 +361,8 @@ class Provenance:
         shape_b = cls._native_shape(b)
         if shape_a is not None and shape_b is not None:
             try:
-                if not shape_a.IsNull() and not shape_b.IsNull():
-                    return bool(shape_a.IsSame(shape_b))
+                if Core.Geometry.UsablePair(shape_a, shape_b):
+                    return bool(Core.Geometry.Same(shape_a, shape_b))
             except Exception:
                 # Null, legacy or unavailable native APIs retain public logic.
                 pass
@@ -422,9 +386,7 @@ class Provenance:
             return cls._native_same(shape_a, shape_b)
 
         try:
-            method = getattr(a, "IsSame", None)
-            if callable(method):
-                return bool(method(b))
+            return bool(Core.InstanceCall(a, "IsSame", b))
         except Exception:
             pass
 
@@ -435,7 +397,7 @@ class Provenance:
         if topology is None:
             return ("none", None)
 
-        shape = getattr(topology, "shape", None)
+        shape = Core.IdentityToken(topology)
 
         try:
             if shape is not None:
@@ -981,7 +943,7 @@ class Provenance:
                 if topology is None:
                     return ("none", None)
 
-                shape = getattr(topology, "shape", None)
+                shape = Core.IdentityToken(topology)
 
                 try:
                     if shape is not None:

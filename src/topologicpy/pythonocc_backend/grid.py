@@ -26,6 +26,33 @@ from .topology import _is_null_shape, _shape_from_topology
 class Grid:
     """Backend-native grid geometry primitives."""
 
+
+    @staticmethod
+    def IntersectionVertices(edges, tol):
+        from OCC.Core.BOPAlgo import BOPAlgo_Splitter
+        from OCC.Core.TopAbs import TopAbs_VERTEX
+        from .topology import _iter_occ_subshapes_unique
+        from .vertex import Vertex as NativeVertex
+        from OCC.Core.TopTools import TopTools_IndexedMapOfShape
+        seen = TopTools_IndexedMapOfShape()
+        splitter = BOPAlgo_Splitter()
+        splitter.SetNonDestructive(True)
+        splitter.SetToFillHistory(False)
+        splitter.SetFuzzyValue(tol)
+        edge_count = 0
+        for edge in edges:
+            if not seen.Contains(edge.shape):
+                seen.Add(edge.shape)
+                splitter.AddArgument(edge.shape)
+                edge_count += 1
+        if edge_count < 2:
+            return
+        splitter.Perform()
+        if splitter.HasErrors():
+            raise ValueError("Native Edge intersection failed.")
+        for shape in _iter_occ_subshapes_unique(splitter.Shape(), TopAbs_VERTEX):
+            yield NativeVertex.ByOcctShape(shape)
+
     @staticmethod
     def IsoCurve(face, axis: str, parameter: float):
         """Create an exact normalized constant-U or constant-V surface Edge."""
