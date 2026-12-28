@@ -177,25 +177,28 @@
 <tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Core.Core.HasNamespace" title="topologicpy.Core.Core.HasNamespace"><code class="xref py py-obj docutils literal notranslate"><span class="pre">HasNamespace</span></code></a>(name)</p></td>
 <td><p>Returns True if the active backend exposes the requested namespace.</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Core.Core.InstanceAttribute" title="topologicpy.Core.Core.InstanceAttribute"><code class="xref py py-obj docutils literal notranslate"><span class="pre">InstanceAttribute</span></code></a>(obj, attributeName)</p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Core.Core.IdentityToken" title="topologicpy.Core.Core.IdentityToken"><code class="xref py py-obj docutils literal notranslate"><span class="pre">IdentityToken</span></code></a>(topology)</p></td>
+<td><p>Opaque stored identity for bucketing.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Core.Core.InstanceAttribute" title="topologicpy.Core.Core.InstanceAttribute"><code class="xref py py-obj docutils literal notranslate"><span class="pre">InstanceAttribute</span></code></a>(obj, attributeName)</p></td>
 <td><p>Returns an instance attribute from a backend-native object.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Core.Core.InstanceCall" title="topologicpy.Core.Core.InstanceCall"><code class="xref py py-obj docutils literal notranslate"><span class="pre">InstanceCall</span></code></a>(obj, methodName, *args, **kwargs)</p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Core.Core.InstanceCall" title="topologicpy.Core.Core.InstanceCall"><code class="xref py py-obj docutils literal notranslate"><span class="pre">InstanceCall</span></code></a>(obj, methodName, *args, **kwargs)</p></td>
 <td><p>Calls an instance method on a backend-native object.</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Core.Core.Namespace" title="topologicpy.Core.Core.Namespace"><code class="xref py py-obj docutils literal notranslate"><span class="pre">Namespace</span></code></a>(name)</p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Core.Core.Namespace" title="topologicpy.Core.Core.Namespace"><code class="xref py py-obj docutils literal notranslate"><span class="pre">Namespace</span></code></a>(name)</p></td>
 <td><p>Returns a backend namespace by name.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Core.Core.Namespaces" title="topologicpy.Core.Core.Namespaces"><code class="xref py py-obj docutils literal notranslate"><span class="pre">Namespaces</span></code></a>()</p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Core.Core.Namespaces" title="topologicpy.Core.Core.Namespaces"><code class="xref py py-obj docutils literal notranslate"><span class="pre">Namespaces</span></code></a>()</p></td>
 <td><p>Returns the public namespace names exposed by the active backend.</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Core.Core.RawModule" title="topologicpy.Core.Core.RawModule"><code class="xref py py-obj docutils literal notranslate"><span class="pre">RawModule</span></code></a>()</p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Core.Core.RawModule" title="topologicpy.Core.Core.RawModule"><code class="xref py py-obj docutils literal notranslate"><span class="pre">RawModule</span></code></a>()</p></td>
 <td><p>Returns the raw module of the active backend if available.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Core.Core.ResetBackend" title="topologicpy.Core.Core.ResetBackend"><code class="xref py py-obj docutils literal notranslate"><span class="pre">ResetBackend</span></code></a>()</p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Core.Core.ResetBackend" title="topologicpy.Core.Core.ResetBackend"><code class="xref py py-obj docutils literal notranslate"><span class="pre">ResetBackend</span></code></a>()</p></td>
 <td><p>Resets the facade to PythonOCC.</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Core.Core.SetBackend" title="topologicpy.Core.Core.SetBackend"><code class="xref py py-obj docutils literal notranslate"><span class="pre">SetBackend</span></code></a>(backend)</p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Core.Core.SetBackend" title="topologicpy.Core.Core.SetBackend"><code class="xref py py-obj docutils literal notranslate"><span class="pre">SetBackend</span></code></a>(backend)</p></td>
 <td><p>Injects a namespace provider for testing; PythonOCC is the only supported runtime.</p></td>
 </tr>
 </tbody>
@@ -242,10 +245,16 @@
 <tr class="row-even"><td><p><strong>EdgeUtility</strong></p></td>
 <td></td>
 </tr>
-<tr class="row-odd"><td><p><strong>Face</strong></p></td>
+<tr class="row-odd"><td><p><strong>Exchange</strong></p></td>
 <td></td>
 </tr>
-<tr class="row-even"><td><p><strong>FaceUtility</strong></p></td>
+<tr class="row-even"><td><p><strong>Face</strong></p></td>
+<td></td>
+</tr>
+<tr class="row-odd"><td><p><strong>FaceUtility</strong></p></td>
+<td></td>
+</tr>
+<tr class="row-even"><td><p><strong>Geometry</strong></p></td>
 <td></td>
 </tr>
 <tr class="row-odd"><td><p><strong>GraphUtility</strong></p></td>
@@ -257,34 +266,37 @@
 <tr class="row-odd"><td><p><strong>IntAttribute</strong></p></td>
 <td></td>
 </tr>
-<tr class="row-even"><td><p><strong>ListAttribute</strong></p></td>
+<tr class="row-even"><td><p><strong>Lineage</strong></p></td>
 <td></td>
 </tr>
-<tr class="row-odd"><td><p><strong>Shell</strong></p></td>
+<tr class="row-odd"><td><p><strong>ListAttribute</strong></p></td>
 <td></td>
 </tr>
-<tr class="row-even"><td><p><strong>ShellUtility</strong></p></td>
+<tr class="row-even"><td><p><strong>Shell</strong></p></td>
 <td></td>
 </tr>
-<tr class="row-odd"><td><p><strong>StringAttribute</strong></p></td>
+<tr class="row-odd"><td><p><strong>ShellUtility</strong></p></td>
 <td></td>
 </tr>
-<tr class="row-even"><td><p><strong>Topology</strong></p></td>
+<tr class="row-even"><td><p><strong>StringAttribute</strong></p></td>
 <td></td>
 </tr>
-<tr class="row-odd"><td><p><strong>TopologyUtility</strong></p></td>
+<tr class="row-odd"><td><p><strong>Topology</strong></p></td>
 <td></td>
 </tr>
-<tr class="row-even"><td><p><strong>Vertex</strong></p></td>
+<tr class="row-even"><td><p><strong>TopologyUtility</strong></p></td>
 <td></td>
 </tr>
-<tr class="row-odd"><td><p><strong>VertexUtility</strong></p></td>
+<tr class="row-odd"><td><p><strong>Vertex</strong></p></td>
 <td></td>
 </tr>
-<tr class="row-even"><td><p><strong>Wire</strong></p></td>
+<tr class="row-even"><td><p><strong>VertexUtility</strong></p></td>
 <td></td>
 </tr>
-<tr class="row-odd"><td><p><strong>WireUtility</strong></p></td>
+<tr class="row-odd"><td><p><strong>Wire</strong></p></td>
+<td></td>
+</tr>
+<tr class="row-even"><td><p><strong>WireUtility</strong></p></td>
 <td></td>
 </tr>
 </tbody>
@@ -363,6 +375,11 @@
 <dd></dd></dl>
 
 <dl class="py attribute">
+<dt class="sig sig-object py" id="topologicpy.Core.Core.Exchange">
+<span class="sig-name descname"><span class="pre">Exchange</span></span><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;Core</span> <span class="pre">namespace</span> <span class="pre">proxy:</span> <span class="pre">Exchange&gt;</span></em><a class="headerlink" href="#topologicpy.Core.Core.Exchange" title="Permalink to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
 <dt class="sig sig-object py" id="topologicpy.Core.Core.Face">
 <span class="sig-name descname"><span class="pre">Face</span></span><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;Core</span> <span class="pre">namespace</span> <span class="pre">proxy:</span> <span class="pre">Face&gt;</span></em><a class="headerlink" href="#topologicpy.Core.Core.Face" title="Permalink to this definition"></a></dt>
 <dd></dd></dl>
@@ -370,6 +387,11 @@
 <dl class="py attribute">
 <dt class="sig sig-object py" id="topologicpy.Core.Core.FaceUtility">
 <span class="sig-name descname"><span class="pre">FaceUtility</span></span><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;Core</span> <span class="pre">namespace</span> <span class="pre">proxy:</span> <span class="pre">FaceUtility&gt;</span></em><a class="headerlink" href="#topologicpy.Core.Core.FaceUtility" title="Permalink to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="topologicpy.Core.Core.Geometry">
+<span class="sig-name descname"><span class="pre">Geometry</span></span><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;Core</span> <span class="pre">namespace</span> <span class="pre">proxy:</span> <span class="pre">Geometry&gt;</span></em><a class="headerlink" href="#topologicpy.Core.Core.Geometry" title="Permalink to this definition"></a></dt>
 <dd></dd></dl>
 
 <dl class="py attribute">
@@ -396,6 +418,12 @@ attribute.</p>
 </dd></dl>
 
 <dl class="py method">
+<dt class="sig sig-object py" id="topologicpy.Core.Core.IdentityToken">
+<em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">IdentityToken</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">topology</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.Core.Core.IdentityToken" title="Permalink to this definition"></a></dt>
+<dd><p>Opaque stored identity for bucketing. Always verify collisions.</p>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="topologicpy.Core.Core.InstanceAttribute">
 <em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">InstanceAttribute</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">obj</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">attributeName</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.Core.Core.InstanceAttribute" title="Permalink to this definition"></a></dt>
 <dd><p>Returns an instance attribute from a backend-native object.</p>
@@ -410,6 +438,11 @@ attribute.</p>
 <dl class="py attribute">
 <dt class="sig sig-object py" id="topologicpy.Core.Core.IntAttribute">
 <span class="sig-name descname"><span class="pre">IntAttribute</span></span><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;Core</span> <span class="pre">namespace</span> <span class="pre">proxy:</span> <span class="pre">IntAttribute&gt;</span></em><a class="headerlink" href="#topologicpy.Core.Core.IntAttribute" title="Permalink to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="topologicpy.Core.Core.Lineage">
+<span class="sig-name descname"><span class="pre">Lineage</span></span><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;Core</span> <span class="pre">namespace</span> <span class="pre">proxy:</span> <span class="pre">Lineage&gt;</span></em><a class="headerlink" href="#topologicpy.Core.Core.Lineage" title="Permalink to this definition"></a></dt>
 <dd></dd></dl>
 
 <dl class="py attribute">
