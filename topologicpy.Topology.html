@@ -627,7 +627,7 @@
 <td><p>Imprints topologyB on topologyA.</p></td>
 </tr>
 <tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Topology.Topology.Inherit" title="topologicpy.Topology.Topology.Inherit"><code class="xref py py-obj docutils literal notranslate"><span class="pre">Inherit</span></code></a>(targets, sources[, keys, exclusive, ...])</p></td>
-<td><p>Transfers dictionary information from topologiesB to topologiesA based on co-location of internal vertices.</p></td>
+<td><p>Transfer dictionaries from sources containing each target's internal vertex.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Topology.Topology.InternalVertex" title="topologicpy.Topology.Topology.InternalVertex"><code class="xref py py-obj docutils literal notranslate"><span class="pre">InternalVertex</span></code></a>(topology[, timeout, ...])</p></td>
 <td><p>Returns a vertex guaranteed to be internal to the input topology.</p></td>
@@ -3938,7 +3938,10 @@ insensitive), where applicable to the analytic geometry. Default is “sameDomai
 <dl class="py method">
 <dt class="sig sig-object py" id="topologicpy.Topology.Topology.Inherit">
 <em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">Inherit</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">targets</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">sources</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">keys</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">exclusive</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tolerance</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.0001</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">silent</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.Topology.Topology.Inherit" title="Permalink to this definition"></a></dt>
-<dd><p>Transfers dictionary information from topologiesB to topologiesA based on co-location of internal vertices.</p>
+<dd><p>Transfer dictionaries from sources containing each target’s internal vertex.</p>
+<p>Sources are considered in input order. For larger searches, conservative
+bounds reduce the number of exact containment tests. Sources without
+usable bounds are always tested.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters</dt>
 <dd class="field-odd"><dl class="simple">
@@ -3946,7 +3949,10 @@ insensitive), where applicable to the analytic geometry. Default is “sameDomai
 </dd>
 <dt><strong>sources</strong><span class="classifier">list of Topology</span></dt><dd><p>The list of source topologies from which to inherit dictionary information.</p>
 </dd>
-<dt><strong>exclusive</strong><span class="classifier">bool , optional</span></dt><dd><p>If set to True, a target will inherit information only from the first eligible source. Default is True.</p>
+<dt><strong>keys</strong><span class="classifier">list of str, optional</span></dt><dd><p>Source keys to transfer. By default all keys are transferred.</p>
+</dd>
+<dt><strong>exclusive</strong><span class="classifier">bool , optional</span></dt><dd><p>If True (default), use the first match. If False, merge all matches
+in source order.</p>
 </dd>
 <dt><strong>tolerance</strong><span class="classifier">float , optional</span></dt><dd><p>The desired tolerance. Default is 0.0001.</p>
 </dd>
@@ -3956,7 +3962,7 @@ insensitive), where applicable to the analytic geometry. Default is “sameDomai
 </dd>
 <dt class="field-even">Returns</dt>
 <dd class="field-even"><dl class="simple">
-<dt>list</dt><dd><p>The list of target topologies with the dictionary information inherited from the list of source topologies.</p>
+<dt>list</dt><dd><p>The original target list, updated in place. Unmatched targets are unchanged.</p>
 </dd>
 </dl>
 </dd>
