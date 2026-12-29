@@ -184,7 +184,7 @@
 <td><p>Returns an instance attribute from a backend-native object.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Core.Core.InstanceCall" title="topologicpy.Core.Core.InstanceCall"><code class="xref py py-obj docutils literal notranslate"><span class="pre">InstanceCall</span></code></a>(obj, methodName, *args, **kwargs)</p></td>
-<td><p>Calls an instance method on a backend-native object.</p></td>
+<td><p>Dispatch through the active backend when it provides InstanceCall.</p></td>
 </tr>
 <tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Core.Core.Namespace" title="topologicpy.Core.Core.Namespace"><code class="xref py py-obj docutils literal notranslate"><span class="pre">Namespace</span></code></a>(name)</p></td>
 <td><p>Returns a backend namespace by name.</p></td>
@@ -200,6 +200,12 @@
 </tr>
 <tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Core.Core.SetBackend" title="topologicpy.Core.Core.SetBackend"><code class="xref py py-obj docutils literal notranslate"><span class="pre">SetBackend</span></code></a>(backend)</p></td>
 <td><p>Injects a namespace provider for testing; PythonOCC is the only supported runtime.</p></td>
+</tr>
+<tr class="row-odd"><td><p><a class="reference internal" href="#topologicpy.Core.Core.VertexCoordinateReader" title="topologicpy.Core.Core.VertexCoordinateReader"><code class="xref py py-obj docutils literal notranslate"><span class="pre">VertexCoordinateReader</span></code></a>()</p></td>
+<td><p>Resolve an optional fast XYZ reader for the duration of a vertex scan.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#topologicpy.Core.Core.VertexCoordinates" title="topologicpy.Core.Core.VertexCoordinates"><code class="xref py py-obj docutils literal notranslate"><span class="pre">VertexCoordinates</span></code></a>(vertex)</p></td>
+<td><p>Read an unrounded XYZ triple, including support for axis-only backends.</p></td>
 </tr>
 </tbody>
 </table>
@@ -432,7 +438,10 @@ attribute.</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="topologicpy.Core.Core.InstanceCall">
 <em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">InstanceCall</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">obj</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">methodName</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">args</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.Core.Core.InstanceCall" title="Permalink to this definition"></a></dt>
-<dd><p>Calls an instance method on a backend-native object.</p>
+<dd><p>Dispatch through the active backend when it provides InstanceCall.</p>
+<p>Backends can accept opaque handles with no Python methods. A backend
+without a dispatcher uses ordinary instance methods. Never retry a
+dispatch error, since the operation may already have changed state.</p>
 </dd></dl>
 
 <dl class="py attribute">
@@ -524,6 +533,18 @@ attribute.</p>
 <dt class="sig sig-object py" id="topologicpy.Core.Core.Vertex">
 <span class="sig-name descname"><span class="pre">Vertex</span></span><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;Core</span> <span class="pre">namespace</span> <span class="pre">proxy:</span> <span class="pre">Vertex&gt;</span></em><a class="headerlink" href="#topologicpy.Core.Core.Vertex" title="Permalink to this definition"></a></dt>
 <dd></dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="topologicpy.Core.Core.VertexCoordinateReader">
+<em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">VertexCoordinateReader</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.Core.Core.VertexCoordinateReader" title="Permalink to this definition"></a></dt>
+<dd><p>Resolve an optional fast XYZ reader for the duration of a vertex scan.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="topologicpy.Core.Core.VertexCoordinates">
+<em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">VertexCoordinates</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">vertex</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#topologicpy.Core.Core.VertexCoordinates" title="Permalink to this definition"></a></dt>
+<dd><p>Read an unrounded XYZ triple, including support for axis-only backends.</p>
+</dd></dl>
 
 <dl class="py attribute">
 <dt class="sig sig-object py" id="topologicpy.Core.Core.VertexUtility">
