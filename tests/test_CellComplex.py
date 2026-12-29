@@ -15,6 +15,7 @@ Shell = pytest.importorskip("topologicpy.Shell").Shell
 Cell = pytest.importorskip("topologicpy.Cell").Cell
 CellComplex = pytest.importorskip("topologicpy.CellComplex").CellComplex
 Cluster = pytest.importorskip("topologicpy.Cluster").Cluster
+Dictionary = pytest.importorskip("topologicpy.Dictionary").Dictionary
 Topology = pytest.importorskip("topologicpy.Topology").Topology
 
 
@@ -220,6 +221,22 @@ def test_byfaces_rebuilds_from_existing_faces(simple_cellcomplex):
     rebuilt = CellComplex.ByFaces(faces, silent=True)
 
     _assert_cellcomplex(rebuilt)
+
+
+def test_bycells_transfers_each_source_cell_dictionary():
+    cells = [Cell.Prism(origin=_v(4 * i, 0, 1.5), width=4, length=5, height=3) for i in (0, 1)]
+    for i, cell in enumerate(cells):
+        Topology.SetDictionary(cell, Dictionary.ByKeyValue("key", f"R{i}"))
+
+    for result in (
+        CellComplex.ByCells(cells, transferDictionaries=True),
+        CellComplex.ByCellsCluster(Cluster.ByTopologies(cells), transferDictionaries=True),
+    ):
+        keys = {
+            round(Vertex.X(Topology.Centroid(cell))): Dictionary.ValueAtKey(Topology.Dictionary(cell), "key")
+            for cell in CellComplex.Cells(result)
+        }
+        assert keys == {0: "R0", 4: "R1"}
 
 
 def test_invalid_inputs_return_none_for_public_builders_and_accessors():
