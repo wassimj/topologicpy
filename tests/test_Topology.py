@@ -377,6 +377,110 @@ def test_inherit_transfers_dictionary_from_enclosing_source():
     assert Topology.Inherit([], [source], silent=True) is None
     assert Topology.Inherit([target], [], silent=True) is None
 
+@pytest.mark.parametrize("size", [3, 32, 520])
+@pytest.mark.parametrize("exclusive", [True, False])
+def test_inherit_preserves_order_keys_and_identity(size, exclusive):
+    far = Face.Rectangle(origin=_v(20, 20))
+    # Deliberately put the positive-X source first, opposite spatial order.
+    left = Face.Rectangle(origin=_v(-1, 0), width=4, length=4)
+    right = Face.Rectangle(origin=_v(1, 0), width=4, length=4)
+    for face, label in ((right, "right"), (left, "left")):
+        Topology.SetDictionary(face, {"zone": label, "ignore": 1})
+    targets = [_v(0, 0), _v(-2, 0), _v(50, 0)]
+    original = list(targets)
+    Topology.SetDictionary(targets[0], {"keep": 7})
+    sources = [far] * (size - 2) + [right, left]
+    result = Topology.Inherit(targets, sources, keys=["zone"], exclusive=exclusive, silent=True)
+    assert result is targets and all(a is b for a, b in zip(original, result))
+    expected = "right" if exclusive else ["right", "left"]
+    assert Dictionary.PythonDictionary(Topology.Dictionary(targets[0])) == {"keep": 7, "zone": expected}
+    assert _dict_value(Topology.Dictionary(targets[1]), "zone") == "left"
+    assert _dict_value(Topology.Dictionary(targets[2]), "zone") is None
+
+
+@pytest.mark.pythonocc_only
+def test_inherit_native_curve_bounds_and_exact_rejection():
+    circle = Face.Circle(radius=1, polyline=False)
+    Topology.SetDictionary(circle, {"name": "disc"})
+    targets = [_v(0, 0.8), _v(0.9, 0.9)]
+    far = Face.Rectangle(origin=_v(10, 0))
+    Topology.Inherit(targets, [far] * 16 + [circle], silent=True)
+    assert _dict_value(Topology.Dictionary(targets[0]), "name") == "disc"
+    assert _dict_value(Topology.Dictionary(targets[1]), "name") is None
+
+
+def test_inherit_unknown_bounds_stay_in_order(monkeypatch):
+    far = Face.Rectangle(origin=_v(10, 0))
+    first, second = Face.Rectangle(), Face.Rectangle(width=2, length=2)
+    Topology.SetDictionary(first, {"zone": "first"})
+    Topology.SetDictionary(second, {"zone": "second"})
+    call = Core.InstanceCall
+
+    def missing(obj, name, *args, **kwargs):
+        if name == "BoundingBoxNative" and obj is first:
+            raise AttributeError(name)
+        return call(obj, name, *args, **kwargs)
+
+    monkeypatch.setattr(Core, "InstanceCall", missing)
+    targets = [_v(0, 0), _v(0.1, 0)]
+    Topology.Inherit(targets, [far] * 12 + [first, second], silent=True)
+    assert all(_dict_value(Topology.Dictionary(t), "zone") == "first" for t in targets)
+
+
+@pytest.mark.pythonocc_only
+def test_inherit_shared_native_target_reads_updated_dictionary():
+    # The first target updates a shape that is a source for the second target.
+    small = Face.Rectangle()
+    large = Face.Rectangle(width=6, length=6)
+    alias = Topology.ByOCCTShape(Topology.OCCTShape(large))
+    Topology.SetDictionary(small, {"new": 42})
+    Topology.SetDictionary(large, {"old": 1})
+    far = Face.Rectangle(origin=_v(10, 0))
+    before, after = _v(2, 0), _v(-2, 0)
+    Topology.Inherit([before, large, after], [far] * 12 + [small, alias], silent=True)
+    assert _dict_value(Topology.Dictionary(before), "new") is None
+    assert _dict_value(Topology.Dictionary(after), "new") == 42
+    assert _dict_value(Topology.Dictionary(after), "old") == 1
+
+
+@pytest.mark.pythonocc_only
+def test_inherit_filters_candidates_and_batches_writes(monkeypatch):
+    sources = [Face.Rectangle(origin=_v(10+i, 0)) for i in range(24)]
+    sources += [Face.Rectangle(width=w, length=w) for w in (2, 3)]
+    targets = [_v(0, 0), _v(0, 0.25)]
+    for i, face in enumerate(sources):
+        Topology.SetDictionary(face, {"zone": str(i)})
+    from unittest.mock import Mock
+    inside = Mock(wraps=Vertex.IsInternal)
+    write = Mock(wraps=Topology.SetDictionary)
+    read = Mock(wraps=Topology.Dictionary)
+    monkeypatch.setattr(Vertex, "IsInternal", inside)
+    monkeypatch.setattr(Topology, "SetDictionary", write)
+    monkeypatch.setattr(Topology, "Dictionary", read)
+    Topology.Inherit(targets, sources, exclusive=False, silent=True)
+    assert inside.call_count == 4
+    assert write.call_count == 2
+    assert sum(c.args[0] is sources[-1] for c in read.call_args_list) == 1
+    assert all(_dict_value(read(t), "zone") == ["24", "25"] for t in targets)
+
+
+def test_inherit_tolerance_and_first_match_shortcut(monkeypatch):
+    from unittest.mock import Mock
+    source = _v(0, 0)
+    Topology.SetDictionary(source, {"zone": "near"})
+    far = _v(10, 0)
+    call = Mock(wraps=Core.InstanceCall)
+    monkeypatch.setattr(Core, "InstanceCall", call)
+    targets = [_v(0.00005, 0), _v(-0.00005, 0)]
+    Topology.Inherit(targets, [source] + [far] * 12, silent=True)
+    assert all(_dict_value(Topology.Dictionary(t), "zone") == "near" for t in targets)
+    assert not any(c.args[1] == "BoundingBoxNative" for c in call.call_args_list)
+    targets = [_v(0.00005, 0), _v(0.0002, 0)]
+    Topology.Inherit(targets, [far] * 12 + [source], tolerance=0.0001, silent=True)
+    assert _dict_value(Topology.Dictionary(targets[0]), "zone") == "near"
+    assert _dict_value(Topology.Dictionary(targets[1]), "zone") is None
+
+
 
 # ============================================================================
 # Geometry extraction, meshing, and tessellation

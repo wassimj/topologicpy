@@ -14901,7 +14901,11 @@ class Topology():
     @staticmethod
     def Inherit(targets, sources, keys: list = None, exclusive: bool = True, tolerance: float = 0.0001, silent: bool = False):
         """
-        Transfers dictionary information from topologiesB to topologiesA based on co-location of internal vertices.
+        Transfer dictionaries from sources containing each target's internal vertex.
+
+        Sources are considered in input order. For larger searches, conservative
+        bounds reduce the number of exact containment tests. Sources without
+        usable bounds are always tested.
 
         Parameters
         ----------
@@ -14909,8 +14913,11 @@ class Topology():
             The list of target topologies that will inherit the dictionaries.
         sources : list of Topology
             The list of source topologies from which to inherit dictionary information.
+        keys : list of str, optional
+            Source keys to transfer. By default all keys are transferred.
         exclusive : bool , optional
-            If set to True, a target will inherit information only from the first eligible source. Default is True.
+            If True (default), use the first match. If False, merge all matches
+            in source order.
         tolerance : float , optional
             The desired tolerance. Default is 0.0001.
         silent : bool , optional
@@ -14919,10 +14926,9 @@ class Topology():
         Returns
         -------
         list
-            The list of target topologies with the dictionary information inherited from the list of source topologies.
+            The original target list, updated in place. Unmatched targets are unchanged.
 
         """
-        from topologicpy.Topology import Topology
         from topologicpy.Vertex import Vertex
         from topologicpy.Dictionary import Dictionary
 
@@ -14936,26 +14942,133 @@ class Topology():
             if not silent:
                 print("Topology.Inherit - Error: The list of sources does not contain any valid topologies. Returning None.")
             return None
+
+        # Keep live, sequential dictionary reads and writes if a source can
+        # also be a target, including distinct wrappers of the same shape.
+        def disjoint():
+            try:
+                index = Core.Geometry.IdentityIndex()
+                for target in topologies_a:
+                    if Core.IdentityToken(target) is None:
+                        return False
+                    index.Add(target)
+                return all(Core.IdentityToken(source) is not None
+                           and not index.FindIndex(source) for source in topologies_b)
+            except Exception:
+                # Backends without an exact identity index use the original write policy.
+                return False
+
+        def build_query():
+            # Vertex.Distance rounds coordinates and distances to six places.
+            # The extra padding can only add candidates to the exact test.
+            pad = abs(float(tolerance)) + 3e-6
+            if not math.isfinite(pad):
+                return lambda point: all_indices
+            boxes, indices, unbounded = [], [], []
+            for j, source in enumerate(topologies_b):
+                try:
+                    bounds = tuple(map(float, Core.InstanceCall(source, "BoundingBoxNative", 14)))
+                    if (len(bounds) != 6 or not all(map(math.isfinite, bounds))
+                            or any(bounds[k] > bounds[k + 3] for k in range(3))):
+                        raise ValueError("Invalid source bounds")
+                except Exception:
+                    # An optional acceleration service must never exclude a source.
+                    unbounded.append(j)
+                    continue
+                boxes.append(bounds)
+                indices.append(j)
+
+            if not boxes:
+                return lambda point: all_indices
+
+            if len(boxes) < 512:
+                bounds = np.asarray(boxes, dtype=float)
+                lo, hi = bounds[:, :3] - pad, bounds[:, 3:] + pad
+
+                def hits(point):
+                    return np.flatnonzero(((lo <= point) & (point <= hi)).all(axis=1))
+            else:
+                from topologicpy.BVH import AABB, BVH
+
+                # Use native extrema, including the interiors of curved edges
+                # and faces. BVH.ByTopologies computes vertex-only boxes.
+                tree = BVH()
+                tree.bboxes = [AABB.from_points((b[:3], b[3:]), pad=pad) for b in boxes]
+                tree.centroids = [box.center() for box in tree.bboxes]
+                tree._root = tree._build_recursive(list(range(len(boxes))), 8)
+
+                def hits(point):
+                    return BVH.QueryAABB(tree, AABB(*point, *point))
+
+            def query(point):
+                # Include unbounded entries in their original positions. Each
+                # source occurrence counts, even when wrappers are repeated.
+                return sorted(unbounded + [indices[k] for k in hits(point)])
+
+            return query
+
+        count = len(topologies_b)
+        all_indices = range(count)
+        accelerate = count >= 8 and len(topologies_a) >= 2
+        query = None
+
+        def candidates(iv):
+            nonlocal query
+            if not accelerate or iv is None:
+                yield from all_indices
+                return
+            # A common first match should cost no bounds construction.
+            first_checked = exclusive and query is None
+            if first_checked:
+                yield 0
+            if query is None:
+                query = build_query()
+            try:
+                point = tuple(map(float, Core.VertexCoordinates(iv)))
+                if len(point) != 3 or not all(map(math.isfinite, point)):
+                    raise ValueError("Invalid internal point")
+            except Exception:
+                matches = all_indices
+            else:
+                matches = query(point)
+            for j in matches:
+                if not first_checked or j != 0:
+                    yield j
+
+        # Delay the identity scan until a cache or a deferred write can help.
+        # An exclusive match at position zero needs neither on the direct path.
+        independent = None
+        cached = {}
         for i, top_a in enumerate(topologies_a):
             iv = Topology.InternalVertex(top_a, tolerance=tolerance, silent=silent)
-            d_a = Topology.Dictionary(top_a, silent=silent)
             found = False
-            for j, top_b in enumerate(topologies_b):
-                if Vertex.IsInternal(iv, top_b, tolerance=tolerance, silent=silent):
+            for j in candidates(iv):
+                top_b = topologies_b[j]
+                if not Vertex.IsInternal(iv, top_b, tolerance=tolerance, silent=silent):
+                    continue
+                if independent is None and (not exclusive or (query is not None and len(topologies_a) > 1)):
+                    independent = disjoint()
+                if not found:
+                    d_a = Topology.Dictionary(top_a, silent=silent)
+                if j in cached:
+                    d_b = cached[j]
+                else:
                     d_b = Topology.Dictionary(top_b)
                     if isinstance(keys, list):
                         values = Dictionary.ValuesAtKeys(d_b, keys, silent=silent)
-                        d_c = Dictionary.ByKeysValues(keys, values)
-                        d_a = Dictionary.ByMergedDictionaries(d_a, d_c, silent=silent)
-                    else:
-                        d_a = Dictionary.ByMergedDictionaries(d_a, d_b, silent=silent)
+                        d_b = Dictionary.ByKeysValues(keys, values)
+                    if independent and d_b is not None:
+                        cached[j] = d_b
+                d_a = Dictionary.ByMergedDictionaries(d_a, d_b, silent=silent)
+                found = True
+                if not independent:
                     top_a = Topology.SetDictionary(top_a, d_a, silent=silent)
-                    found = True
-                    if exclusive:
-                        break
-            if found == False:
-                if not silent:
-                    print("Topology.Inherit - Warning: Could not find a source for target number: "+str(i+1)+". Consider increasing the tolerance value.")
+                if exclusive:
+                    break
+            if found and independent:
+                Topology.SetDictionary(top_a, d_a, silent=silent)
+            if not found and not silent:
+                print("Topology.Inherit - Warning: Could not find a source for target number: "+str(i+1)+". Consider increasing the tolerance value.")
         return targets
 
     # @staticmethod
