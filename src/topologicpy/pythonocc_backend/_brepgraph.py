@@ -353,26 +353,6 @@ class BRepGraphIndex:
         except Exception:
             return obj, []
 
-    def _remember_node(self, node: Any) -> bool:
-        if not _node_valid(node, self.graph):
-            return False
-        key = _node_key(node)
-        if key is None:
-            return False
-        self._nodes_by_key[key] = node
-        return True
-
-    @staticmethod
-    def _append_unique_node(mapping: dict, key: Any, node: Any) -> None:
-        if key is None or node is None:
-            return
-        node_key = _node_key(node)
-        if node_key is None:
-            return
-        bucket = mapping.setdefault(key, [])
-        if all(_node_key(existing) != node_key for existing in bucket):
-            bucket.append(node)
-
     def _ensure_incidence(self) -> bool:
         """Build direct parent/child incidence once using only wrapped accessors.
 
@@ -394,10 +374,11 @@ class BRepGraphIndex:
             self._incidence_ready = False
             return False
 
+        # Repeated occurrences of a definition share one parent-child link.
+        # Keep lists in discovery order for deterministic ancestor traversal.
         for root in roots:
-            self._remember_node(root)
-
-        emitted_count = 0
+            self._nodes_by_key[_node_key(root)] = root
+        links = set()
         try:
             for root in roots:
                 explorer = BRepGraph_ChildExplorer(self.graph, root)
@@ -405,22 +386,23 @@ class BRepGraphIndex:
                     child = _current_child_node(explorer)
                     parent = explorer.CurrentParent()
 
-                    if not _node_valid(child, self.graph):
-                        self._incidence_ready = False
-                        return False
-                    if not _node_valid(parent, self.graph):
-                        # The unfiltered two-argument explorer does not emit the
-                        # root, so every emitted item must have a real parent.
-                        self._incidence_ready = False
-                        return False
-
-                    self._remember_node(parent)
-                    self._remember_node(child)
                     parent_key = _node_key(parent)
                     child_key = _node_key(child)
-                    self._append_unique_node(self._children_by_parent, parent_key, child)
-                    self._append_unique_node(self._parents_by_child, child_key, parent)
-                    emitted_count += 1
+                    for key, node in ((parent_key, parent), (child_key, child)):
+                        if key is None:
+                            self._incidence_ready = False
+                            return False
+                        if key not in self._nodes_by_key:
+                            if not _node_valid(node, self.graph):
+                                self._incidence_ready = False
+                                return False
+                            self._nodes_by_key[key] = node
+
+                    link = (parent_key, child_key)
+                    if link not in links:
+                        links.add(link)
+                        self._children_by_parent.setdefault(parent_key, []).append(child)
+                        self._parents_by_child.setdefault(child_key, []).append(parent)
                     explorer.Next()
         except Exception:
             self._incidence_ready = False
@@ -434,7 +416,7 @@ class BRepGraphIndex:
         except Exception:
             total_nodes = None
         unique_root_count = len({_node_key(r) for r in roots if _node_key(r) is not None})
-        if total_nodes is not None and total_nodes > unique_root_count and emitted_count == 0:
+        if total_nodes is not None and total_nodes > unique_root_count and not links:
             self._incidence_ready = False
             return False
 

@@ -930,10 +930,7 @@ class Shell():
             except Exception:
                 pass
 
-        ebEdges = [
-            edge for edge in (Topology.Edges(shell) or [])
-            if len(Topology.SuperTopologies(edge, shell, topologyType="face") or []) == 1
-        ]
+        ebEdges = [edge for edge, _ in Shell._EdgeFaceOwners(shell, internal=False)]
         if len(ebEdges) == 1:
             result = Wire.ByEdges(ebEdges, tolerance=tolerance, silent=True)
             if Topology.IsInstance(result, "Wire"):
@@ -1449,6 +1446,35 @@ class Shell():
 
 
     @staticmethod
+    def _EdgeFaceOwners(shell, internal):
+        """Get incident face IDs without writing to user dictionaries."""
+        from topologicpy.Topology import Topology
+
+        try:
+            pairs = Core.InstanceCall(shell, "_ShellEdgeOwnersNative", internal)
+            if pairs is not None:
+                return pairs
+        except (AttributeError, NotImplementedError, TypeError, RuntimeError, ImportError):
+            pass
+
+        # Portable fallback for backends without native incidence. Match
+        # wrappers by shape identity and preserve the original face order.
+        faces = Shell.Faces(shell) or []
+        pairs = []
+        for edge in Topology.Edges(shell) or []:
+            adjacent = Topology.SuperTopologies(edge, shell, topologyType="face") or []
+            if not internal:
+                if len(adjacent) == 1:
+                    pairs.append((edge, ()))
+                continue
+            if len(adjacent) > 1:
+                owners = tuple(i for i, face in enumerate(faces)
+                               if any(Topology.IsSame(face, other) for other in adjacent))
+                if len(owners) > 1:
+                    pairs.append((edge, owners))
+        return pairs
+
+    @staticmethod
     def InternalBoundaries(shell, tolerance: float = 0.0001, silent: bool = False):
         """
         Returns the internal boundaries (holes) of the input shell.
@@ -1477,7 +1503,7 @@ class Shell():
             if not silent:
                 print("Shell.InternalBoundaries - Error: The input shell parameter is not a valid Shell. Returning None.")
             return None
-        ebEdges = [ebEdge for ebEdge in Topology.Edges(shell) if len(Topology.SuperTopologies(ebEdge, shell, topologyType="face")) == 1]
+        ebEdges = [edge for edge, _ in Shell._EdgeFaceOwners(shell, internal=False)]
         if len(ebEdges) > 1:
             x = Topology.SelfMerge(Cluster.ByTopologies(ebEdges), tolerance=tolerance)
             if Topology.IsInstance(x, "wire"):
@@ -1515,107 +1541,15 @@ class Shell():
         """
         from topologicpy.Cluster import Cluster
         from topologicpy.Topology import Topology
-        from topologicpy.Dictionary import Dictionary
-
-        def _value_at_key(dictionary, key, default=None):
-            try:
-                return Dictionary.ValueAtKey(dictionary, key, default)
-            except TypeError:
-                try:
-                    value = Dictionary.ValueAtKey(dictionary, key)
-                    return default if value is None else value
-                except Exception:
-                    return default
-            except Exception:
-                return default
-
-        def _normalise_id(value):
-            if isinstance(value, list):
-                if len(value) < 1:
-                    return None
-                if len(value) == 1:
-                    value = value[0]
-                else:
-                    return tuple(value)
-            try:
-                return int(value)
-            except Exception:
-                return value
-
-        def _face_id(face, source_faces):
-            d = Topology.Dictionary(face)
-            value = _normalise_id(_value_at_key(d, "__id__", None))
-            if isinstance(value, int):
-                return value
-
-            # Fallback for cases where the returned supertopology face does not
-            # expose the temporary dictionary value reliably.
-            for i, source_face in enumerate(source_faces):
-                try:
-                    if Topology.IsSame(face, source_face):
-                        return i
-                except Exception:
-                    pass
-
-            return None
-
-        def _remove_temporary_key(topology, key):
-            try:
-                d = Topology.Dictionary(topology)
-                d = Dictionary.RemoveKey(d, key)
-                Topology.SetDictionary(topology, d)
-            except Exception:
-                pass
 
         if not Topology.IsInstance(shell, "Shell"):
             if not silent:
                 print("Shell.InternalEdges - Error: The input shell parameter is not a valid Shell. Returning None.")
             return None
 
-        faces = Shell.Faces(shell)
-        if not isinstance(faces, list) or len(faces) < 1:
-            return []
-
-        # Temporarily tag the faces so that supertopology faces can be grouped
-        # deterministically. This avoids using object identity, which can be
-        # unreliable across Core calls.
-        tagged_faces = []
-        for i, face in enumerate(faces):
-            try:
-                d = Topology.Dictionary(face)
-                d = Dictionary.SetValueAtKey(d, "__id__", i)
-                tagged_face = Topology.SetDictionary(face, d)
-                tagged_faces.append(tagged_face if tagged_face else face)
-            except Exception:
-                tagged_faces.append(face)
-
-        edges = Topology.Edges(shell)
-        if not isinstance(edges, list) or len(edges) < 1:
-            for face in tagged_faces:
-                _remove_temporary_key(face, "__id__")
-            return []
-
         grouped_edges = {}
-
-        for edge in edges:
-            adjacent_faces = Topology.SuperTopologies(edge, shell, topologyType="face")
-
-            if not isinstance(adjacent_faces, list) or len(adjacent_faces) <= 1:
-                continue
-
-            ids = []
-            for adjacent_face in adjacent_faces:
-                face_id = _face_id(adjacent_face, tagged_faces)
-                if face_id is not None:
-                    ids.append(face_id)
-
-            ids = sorted(set(ids))
-
-            if len(ids) <= 1:
-                continue
-
-            group_key = tuple(ids)
-            grouped_edges.setdefault(group_key, []).append(edge)
+        for edge, owners in Shell._EdgeFaceOwners(shell, internal=True):
+            grouped_edges.setdefault(owners, []).append(edge)
 
         final_groups = []
 
@@ -1636,9 +1570,6 @@ class Shell():
                 fallback_cluster = Cluster.ByTopologies(edge_group, silent=True)
                 if Topology.IsInstance(fallback_cluster, "Topology"):
                     final_groups.append(fallback_cluster)
-
-        for face in tagged_faces:
-            _remove_temporary_key(face, "__id__")
 
         return final_groups
 

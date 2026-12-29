@@ -153,3 +153,84 @@ def test_coedge_incidence_distinguishes_cylinder_seam_from_free_boundary():
     # commonly mistakes the periodic seam for a free edge; CoEdge use count
     # makes the correct distinction.
     assert shell.IsClosed() is True
+
+
+@pytest.mark.parametrize("disabled", [True, False])
+def test_incidence_grid_order_cache_and_replacement(monkeypatch, disabled):
+    from topologicpy.Core import Core
+    if disabled:
+        monkeypatch.setenv("TOPOLOGICPY_DISABLE_BREPGRAPH", "1")
+    else:
+        monkeypatch.delenv("TOPOLOGICPY_DISABLE_BREPGRAPH", raising=False)
+    cc = CellComplex.Prism(uSides=3, vSides=2, wSides=1)
+    cells = Topology.Cells(cc)
+    assert len(cells) == 6
+    faces = [Topology.Faces(c) for c in cells]
+    for i, cell in enumerate(cells):
+        expected = [other for j, other in enumerate(cells) if j != i
+                    and any(Topology.IsSame(a, b) for a in faces[i] for b in faces[j])]
+        result = Topology.AdjacentTopologies(cell, cc, topologyType="cell")
+        assert len(result) == len(expected)
+        assert all(Topology.IsSame(a, b) for a, b in zip(result, expected))
+        if i == 0:
+            cache = cc._cell_face_incidence
+        assert cc._cell_face_incidence is cache
+    internal = CellComplex.InternalFaces(cc)
+    assert len(internal) == 7
+    assert all(len(Topology.SuperTopologies(f, cc, "cell")) == 2 for f in internal)
+    replacement = CellComplex.Prism(uSides=2, vSides=1, wSides=1)
+    cc.shape = replacement.shape
+    out = []
+    assert Core.InstanceCall(Topology.Cells(replacement)[0], "AdjacentCells", cc, out) == 0
+    assert len(out) == 1
+    assert cc._cell_face_incidence is not cache
+
+
+def test_incidence_exact_identity_and_three_owners(monkeypatch):
+    from OCC.Core.BRep import BRep_Builder
+    from OCC.Core.TopoDS import TopoDS_Compound, TopoDS_Solid
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from topologicpy.pythonocc_backend.topology import _cell_incidence
+    # Distinct solids using the same closed shell give every face three owners.
+    source = BRepPrimAPI_MakeBox(1., 1., 1.).Shape()
+    shared_shell = TopExp_Explorer(source, TopAbs_SHELL).Current()
+    builder = BRep_Builder()
+    shape = TopoDS_Compound()
+    builder.MakeCompound(shape)
+    for _ in range(3):
+        solid = TopoDS_Solid()
+        builder.MakeSolid(solid)
+        builder.Add(solid, shared_shell)
+        builder.Add(shape, solid)
+    # This geometrically coincident fourth solid has independent faces.
+    builder.Add(shape, BRepPrimAPI_MakeBox(1., 1., 1.).Shape())
+    host = BackendTopology.ByOcctShape(shape)
+    cells = Topology.Cells(host)
+    assert len(cells) == 4
+    assert [len(Topology.AdjacentTopologies(c, host, "cell")) for c in cells] == [2, 2, 2, 0]
+    index = _cell_incidence(host)
+    assert sorted(map(len, index.owners.values())) == [1] * 6 + [3] * 6
+
+
+def test_native_shell_boundary_excludes_seams():
+    solid = BRepPrimAPI_MakeCylinder(1., 2.).Shape()
+    shell = BackendTopology.ByOcctShape(TopExp_Explorer(solid, TopAbs_SHELL).Current())
+    assert shell._ShellEdgeOwnersNative(False) == []
+    assert len(shell._ShellEdgeOwnersNative(True)) == 2
+
+
+def test_geometry_avoids_unused_cells_and_preserves_mesh(monkeypatch):
+    cc = CellComplex.Prism(uSides=2, vSides=1, wSides=1)
+    cells = BackendTopology.Cells
+    calls = []
+
+    def tracked(obj, *args, **kwargs):
+        calls.append(obj)
+        return cells(obj, *args, **kwargs)
+
+    monkeypatch.setattr(BackendTopology, "Cells", tracked)
+    assert len(cc.GeometryNative()["faces"]) == 11
+    assert len(cc.TriangulateDataNative()) == 11
+    assert not calls
+    assert len(cc._GeometryDataNative()["source_cell_faces"]) == 2
+    assert calls

@@ -467,3 +467,39 @@ def test_shell_by_faces_accepts_slice_faces():
     ) == 2
 
 
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_internal_edges_preserve_reserved_face_data(monkeypatch, fallback):
+    from topologicpy.Dictionary import Dictionary
+    from topologicpy.Core import Core
+    shell = Shell.Rectangle(width=6, length=4, uSides=3, vSides=2)
+    faces = Shell.Faces(shell)
+    for i, face in enumerate(faces):
+        Topology.SetDictionary(face, {"__id__": "user-" + str(i), "value": i})
+    before = [Dictionary.PythonDictionary(Topology.Dictionary(f)) for f in faces]
+    dispatch = Core.InstanceCall
+
+    def trace(obj, operation, *args, **kwargs):
+        if fallback and operation == "_ShellEdgeOwnersNative":
+            raise AttributeError(operation)
+        if operation == "SetDictionary":
+            pytest.fail("Incidence queries must not change user attributes")
+        return dispatch(obj, operation, *args, **kwargs)
+
+    monkeypatch.setattr(Core, "InstanceCall", trace)
+    for _ in range(2):
+        result = Shell.InternalEdges(shell)
+        assert len(result) == 7
+        assert all(Topology.IsInstance(e, "Edge") for e in result)
+    assert [Dictionary.PythonDictionary(Topology.Dictionary(f)) for f in Shell.Faces(shell)] == before
+
+
+def test_internal_boundary_around_missing_grid_face():
+    shell = Shell.Rectangle(width=6, length=6, uSides=3, vSides=3)
+    faces = [f for f in Shell.Faces(shell) if Vertex.Distance(Topology.Centroid(f), _v(0, 0)) > 1]
+    assert len(faces) == 8
+    ring = Shell.ByFaces(faces)
+    holes = Shell.InternalBoundaries(ring)
+    assert len(holes) == 1
+    assert Wire.Length(holes[0]) == pytest.approx(8.0)

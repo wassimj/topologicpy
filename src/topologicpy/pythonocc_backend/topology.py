@@ -653,6 +653,55 @@ def _iter_occ_subshapes_unique(shape: Any, shape_type: Any) -> list:
     except Exception:
         return []
 
+class _ShapeIncidence:
+    """Ordered, location-aware IsSame relationships, without wrapper metadata."""
+
+    def __init__(self, host, parent_type, child_type):
+        from OCC.Core.TopTools import TopTools_IndexedMapOfShape
+
+        self.parents = TopTools_IndexedMapOfShape()
+        self.children = TopTools_IndexedMapOfShape()
+        self.members = {}
+        self.owners = {}
+        self.uses = {}
+        for parent in _iter_occ_subshapes(host, parent_type):
+            i = self.parents.Add(parent)
+            if i in self.members:
+                continue
+            members = self.members[i] = []
+            for child in _iter_occ_subshapes(parent, child_type):
+                j = self.children.Add(child)
+                self.uses[j] = self.uses.get(j, 0) + 1
+                owners = self.owners.setdefault(j, [])
+                # A seam can occur twice on the same face.
+                if not owners or owners[-1] != i:
+                    owners.append(i)
+                    members.append(j)
+
+    def neighbours(self, i):
+        adjacent = {k for j in self.members[i] for k in self.owners[j] if k != i}
+        return [self.parents.FindKey(k) for k in sorted(adjacent)]
+
+
+def _cell_incidence(host):
+    """Reuse a single index on the host wrapper, never on a global shape hash."""
+    shape = _shape_from_topology(host)
+    if _is_null_shape(shape):
+        return None
+    try:
+        signature = (_brepgraph_shape_signature(shape), int(shape.Orientation()), shape.NbChildren())
+        cached = getattr(host, "_cell_face_incidence", None)
+        if cached is not None and cached[0] == signature:
+            return cached[1]
+        index = _ShapeIncidence(shape, TopAbs_SOLID, TopAbs_FACE)
+        if not index.members:
+            return None
+        host._cell_face_incidence = (signature, index)
+        return index
+    except (AttributeError, TypeError, RuntimeError, ImportError):
+        return None
+
+
 def _downward_wrappers(topology: Any, shape_type: Any) -> list:
     """Return exact native descendant occurrences of the requested type.
 
@@ -8166,6 +8215,19 @@ m       key : str or list or tuple , optional
                     return 0
                 return result
 
+        # Exact host faces use the same incidence table as cell adjacency.
+        # Copied faces still require the existing native remapping below.
+        if source_name == "face" and target_name == "cell" and not _is_null_shape(self_shape):
+            incidence = _cell_incidence(hostTopology)
+            if incidence is not None:
+                owners = incidence.owners.get(incidence.children.FindIndex(self_shape))
+                if owners:
+                    result = [Topology.ByOcctShape(incidence.parents.FindKey(i)) for i in owners]
+                    if output is not None:
+                        output.extend(result)
+                        return 0
+                    return result
+
         # Face -> Cell ancestry needs a host-side native remap because boolean /
         # container construction can preserve the same geometric Face while giving
         # the query wrapper a different OCCT TShape identity. Keep all other
@@ -10617,7 +10679,8 @@ m       key : str or list or tuple , optional
             "tets": [],
         }
 
-    def _GeometryDataNative(self, triangulate_faces: bool = False, mesh_all_faces: bool = False, mantissa: int = 6, tolerance: float = 0.0001):
+    def _GeometryDataNative(self, triangulate_faces: bool = False, mesh_all_faces: bool = False,
+                            mantissa: int = 6, tolerance: float = 0.0001, include_cells: bool = True):
         """
         Shared extraction engine used by Geometry, MeshData, and Triangulate.
 
@@ -10634,6 +10697,7 @@ m       key : str or list or tuple , optional
             return None
 
         try:
+            from OCC.Core.BRep import BRep_Tool
             from OCC.Core.BRepMesh import BRepMesh_IncrementalMesh
             from OCC.Core.BRepTools import BRepTools_WireExplorer, breptools
             from OCC.Core.TopTools import TopTools_IndexedMapOfShape
@@ -10694,12 +10758,6 @@ m       key : str or list or tuple , optional
                 if type_name == "Face"
                 else (Topology.Faces(self) or [])
             )
-            source_cells = (
-                [self]
-                if type_name == "Cell"
-                else (Topology.Cells(self) or [])
-            )
-
             for vertex in source_vertices:
                 add_coordinate(wrapper_coords(vertex))
 
@@ -10715,25 +10773,25 @@ m       key : str or list or tuple , optional
                 original_edges.append([i0, i1])
 
             face_should_mesh = []
+            keep_triangle = []
             requires_mesh = False
             for face in source_faces:
-                face_vertices = Topology.Vertices(face) or []
-                face_wires = Topology.Wires(face) or []
-                has_holes = len(face_wires) > 1
-                # Geometry(triangulate=True) historically delegates every
-                # face to Face.Triangulate, including curved faces with very
-                # few topological vertices. Topology.Triangulate, by contrast,
-                # only triangulates faces containing more than three vertices.
-                # Keep both semantics while sharing one extraction engine.
-                should_mesh = (
-                    has_holes
-                    or (
-                        bool(triangulate_faces)
-                        and (bool(mesh_all_faces) or len(face_vertices) > 3)
-                    )
-                )
-                face_should_mesh.append(should_mesh)
-                requires_mesh = requires_mesh or should_mesh
+                # For full triangulation neither count affects the outcome.
+                # Plain Geometry only needs to know whether a hole is present.
+                mesh = bool(triangulate_faces and mesh_all_faces)
+                count = None
+                holes = False
+                if not mesh:
+                    native = _shape_from_topology(face)
+                    if _is_null_shape(native):
+                        return None
+                    holes = len(_iter_occ_subshapes_unique(native, TopAbs_WIRE)) > 1
+                    if triangulate_faces and not holes:
+                        count = len(_iter_occ_subshapes_unique(native, TopAbs_VERTEX))
+                    mesh = holes or (count is not None and count > 3)
+                keep_triangle.append(count == 3)
+                face_should_mesh.append(mesh)
+                requires_mesh = requires_mesh or mesh
 
             if requires_mesh:
                 linear_deflection = Topology._MeshDeflectionNative(shape, tolerance)
@@ -10782,10 +10840,10 @@ m       key : str or list or tuple , optional
                     indices = []
                     while explorer.More():
                         vertex_shape = explorer.CurrentVertex()
-                        vertex = Topology.ByOcctShape(vertex_shape)
-                        if vertex is None or not hasattr(vertex, "x"):
-                            return None
-                        index = add_coordinate(wrapper_coords(vertex))
+                        # The wire explorer supplies the located vertex. Avoid
+                        # constructing a metadata-bearing wrapper for each use.
+                        point = BRep_Tool.Pnt(vertex_shape)
+                        index = add_coordinate((point.X(), point.Y(), point.Z()))
                         if not indices or indices[-1] != index:
                             indices.append(index)
                         explorer.Next()
@@ -10801,27 +10859,21 @@ m       key : str or list or tuple , optional
                 except Exception:
                     return None
 
-            # Build a native source-face map once so cell connectivity can be
-            # expressed in terms of source-face indices. Map semantics use
-            # OCCT shape identity (orientation-insensitive IsSame behavior).
-            source_face_map = TopTools_IndexedMapOfShape()
-            for face in source_faces:
-                face_shape = _shape_from_topology(face)
-                if _is_null_shape(face_shape):
-                    return None
-                source_face_map.Add(face_shape)
-
+            # Only MeshData consumes cell connectivity.
             source_cell_faces = []
-            for cell in source_cells:
-                indices = []
-                for face in Topology.Faces(cell) or []:
-                    face_shape = _shape_from_topology(face)
-                    if _is_null_shape(face_shape):
-                        continue
-                    source_index = int(source_face_map.FindIndex(face_shape))
-                    if source_index > 0:
-                        indices.append(source_index - 1)
-                source_cell_faces.append(indices)
+            if include_cells:
+                source_cells = [self] if type_name == "Cell" else (Topology.Cells(self) or [])
+                if source_cells:
+                    source_face_map = TopTools_IndexedMapOfShape()
+                    for face in source_faces:
+                        source_face_map.Add(_shape_from_topology(face))
+                    for cell in source_cells:
+                        indices = []
+                        for face in Topology.Faces(cell) or []:
+                            source_index = source_face_map.FindIndex(_shape_from_topology(face))
+                            if source_index > 0:
+                                indices.append(source_index - 1)
+                        source_cell_faces.append(indices)
 
             return {
                 "vertices": coordinates,
@@ -10830,6 +10882,7 @@ m       key : str or list or tuple , optional
                 "face_sources": face_sources,
                 "source_faces": source_faces,
                 "source_cell_faces": source_cell_faces,
+                "keep_triangle": keep_triangle,
                 "base_vertex_count": base_vertex_count,
             }
 
@@ -10842,6 +10895,7 @@ m       key : str or list or tuple , optional
             triangulate_faces=bool(triangulate),
             mesh_all_faces=True,
             mantissa=mantissa,
+            include_cells=False,
             tolerance=tolerance,
         )
         if not isinstance(data, dict):
@@ -10866,6 +10920,7 @@ m       key : str or list or tuple , optional
             triangulate_faces=True,
             mesh_all_faces=False,
             mantissa=12,
+            include_cells=False,
             tolerance=tolerance,
         )
         if not isinstance(data, dict):
@@ -10888,18 +10943,8 @@ m       key : str or list or tuple , optional
             for source_face in source_faces
         ]
 
-        source_vertex_counts = [
-            len(Topology.Vertices(face) or [])
-            for face in source_faces
-        ]
-        source_wire_counts = [
-            len(Topology.Wires(face) or [])
-            for face in source_faces
-        ]
-
-        for source_index, count in enumerate(source_vertex_counts):
-            if count == 3 and source_wire_counts[source_index] <= 1:
-                records[source_index]["keep_source"] = True
+        for record, keep in zip(records, data["keep_triangle"]):
+            record["keep_source"] = keep
 
         for face_indices, source_index in zip(faces, sources):
             source_index = int(source_index)
@@ -11210,6 +11255,23 @@ m       key : str or list or tuple , optional
         except Exception:
             return None
 
+    def _ShellEdgeOwnersNative(self, internal):
+        """Return selected edges in traversal order with distinct incident face IDs."""
+        shape = _shape_from_topology(self)
+        if _is_null_shape(shape):
+            return None
+        index = _ShapeIncidence(shape, TopAbs_FACE, TopAbs_EDGE)
+        if not index.members:
+            return None
+        result = []
+        for j, owners in index.owners.items():
+            if (len(owners) > 1 if internal else index.uses[j] == 1):
+                edge = Topology.ByOcctShape(index.children.FindKey(j))
+                if edge is None:
+                    return None
+                result.append((edge, tuple(owners)))
+        return result
+
     def AdjacentCells(self, hostTopology: Any, output=None):
         """
         Returns Cells in ``hostTopology`` that share at least one native OCCT
@@ -11240,6 +11302,18 @@ m       key : str or list or tuple , optional
                 output.extend(result)
                 return 0
             return result
+
+        incidence = _cell_incidence(hostTopology)
+        if incidence is not None:
+            i = incidence.parents.FindIndex(self_shape)
+            if i:
+                # The native index preserves host order. Wrap on demand so
+                # changes to dictionaries are visible even on repeated queries.
+                result = [Topology.ByOcctShape(shape) for shape in incidence.neighbours(i)]
+                if output is not None:
+                    output.extend(result)
+                    return 0
+                return result
 
         def _same_shape(a, b):
             try:

@@ -689,6 +689,19 @@ class CellComplex(Topology):
                 return 0
             return result
 
+        # Preserve the legacy pair order (first owner, second owner, face)
+        # even when three or more cells share a single face.
+        from .topology import _cell_incidence
+        incidence = _cell_incidence(self)
+        if incidence is not None:
+            shared = [j for j, owners in incidence.owners.items() if len(owners) >= 2]
+            shared.sort(key=lambda j: incidence.owners[j][:2])
+            result = [Topology.ByOcctShape(incidence.children.FindKey(j)) for j in shared]
+            if faces is not None:
+                faces.extend(result)
+                return 0
+            return result
+
         # Legacy fallback: compare each Cell's unique Faces by native OCCT
         # topology identity.  This intentionally remains unchanged in meaning.
         per_cell = []
