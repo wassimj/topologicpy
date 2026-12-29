@@ -23,8 +23,7 @@ import json
 import os
 
 import math
-from collections import namedtuple, defaultdict
-from multiprocessing import Process, Queue
+from collections import defaultdict
 from typing import Any, Dict, Iterable, List, Tuple
 
 # This is for View3D as not to open new browser windows
@@ -34,132 +33,6 @@ import numpy as np
 from numpy import arctan, pi, signbit
 from numpy.linalg import norm
 from scipy.spatial import ConvexHull
-
-QueueItem = namedtuple('QueueItem', ['ID', 'sinkKeys', 'sinkValues'])
-SinkItem = namedtuple('SinkItem', ['ID', 'sink_str'])
-
-class WorkerProcessPool(object):
-    """
-    Create and manage a list of Worker processes. Each worker process
-    transfers the dictionaries from a subset of sources to the list of sinks.
-    """
-    def __init__(self, num_workers, message_queue, sources, sinks, so_dicts, tolerance=0.0001):
-        self.num_workers = num_workers
-        self.message_queue = message_queue
-        self.sources = sources
-        self.sinks = sinks
-        self.so_dicts = so_dicts
-        self.tolerance = tolerance
-        self.process_list = []
-
-    def startProcesses(self):
-        num_item_per_worker = len(self.sources) // self.num_workers
-        for i in range(self.num_workers):
-            if i == self.num_workers - 1:
-                begin = i * num_item_per_worker
-                sub_sources = self.sources[begin:]
-                sub_dict = self.so_dicts[begin:]
-            else:
-                begin = i * num_item_per_worker
-                end = begin + num_item_per_worker
-                sub_sources = self.sources[begin : end]
-                sub_dict = self.so_dicts[begin : end]
-            wp = WorkerProcess(self.message_queue, sub_sources, self.sinks, sub_dict, self.tolerance)
-            wp.start()
-            self.process_list.append(wp)
-
-    def stopProcesses(self):
-        for p in self.process_list:
-            p.join()
-        self.process_list = []
-
-    def join(self):
-        for p in self.process_list:
-            p.join()
-
-class WorkerProcess(Process):
-    """
-    Transfers the dictionaries from a subset of sources to the list of sinks.
-    """
-    def __init__(self, message_queue, sources, sinks, so_dicts, tolerance=0.0001):
-        Process.__init__(self, target=self.run)
-        self.message_queue = message_queue
-        self.sources = sources
-        self.sinks = sinks
-        self.so_dicts = so_dicts
-        self.tolerance = tolerance
-
-    def run(self):
-        from topologicpy.Vertex import Vertex
-        from topologicpy.Dictionary import Dictionary
-        for sink_item in self.sinks:
-            sink = Topology.ByBREPString(sink_item.sink_str)
-            sinkKeys = []
-            sinkValues = []
-            iv = Topology.InternalVertex(sink, tolerance=self.tolerance)
-            for j, source_str in enumerate(self.sources):
-                source = Topology.ByBREPString(source_str)
-                flag = False
-                if Topology.IsInstance(source, "Vertex"):
-                    flag = Vertex.IsInternal(source, sink, self.tolerance)
-                else:
-                    flag = Vertex.IsInternal(iv, source, self.tolerance)
-                if flag:
-                    d = Dictionary.ByPythonDictionary(self.so_dicts[j])
-                    if d == None:
-                        continue
-                    stlKeys = Dictionary.Keys(d)
-                    if len(stlKeys) > 0:
-                        sourceKeys = Dictionary.Keys(d)
-                        for aSourceKey in sourceKeys:
-                            if aSourceKey not in sinkKeys:
-                                sinkKeys.append(aSourceKey)
-                                sinkValues.append("")
-                        for i in range(len(sourceKeys)):
-                            index = sinkKeys.index(sourceKeys[i])
-                            sourceValue = Dictionary.ValueAtKey(d, sourceKeys[i])
-                            if sourceValue != None:
-                                if sinkValues[index] != "":
-                                    if isinstance(sinkValues[index], list):
-                                        sinkValues[index].append(sourceValue)
-                                    else:
-                                        sinkValues[index] = [sinkValues[index], sourceValue]
-                                else:
-                                    sinkValues[index] = sourceValue
-                    break
-            if len(sinkKeys) > 0 and len(sinkValues) > 0:
-                self.message_queue.put(QueueItem(sink_item.ID, sinkKeys, sinkValues))
-
-class MergingProcess(Process):
-    """
-    Receive message from other processes and merging the result
-    """
-    def __init__(self, message_queue, sources, sinks, so_dicts):
-        Process.__init__(self, target=self.wait_message)
-        self.message_queue = message_queue
-        self.sources = sources
-        self.sinks = sinks
-        self.so_dicts = so_dicts
-        self.sinkMap = self._init_sink_map()
-
-    def _init_sink_map(self):
-        sinkMap = {}
-        for sink in self.sinks:
-            sinkMap[sink.ID] = QueueItem(sink.ID, [], [])
-        return sinkMap
-
-    def wait_message(self):
-        while True:
-            try:
-                item = self.message_queue.get()
-                if item is None:
-                    self.message_queue.put(self.sinkMap)
-                    break
-                mapItem = self.sinkMap[item.ID]
-                mapItem.sinkKeys.extend(item.sinkKeys)
-                mapItem.sinkValues.extend(item.sinkValues)
-            except Exception as e:
-                print(str(e))
 
 class Topology():
     @staticmethod
@@ -14899,64 +14772,9 @@ class Topology():
         return Topology._Boolean(topologyA=topologyA, topologyB=topologyB, operation="imprint", tranDict=tranDict, tolerance=tolerance, silent=silent, returnProvenance=returnProvenance)
 
     @staticmethod
-    def Inherit(targets, sources, keys: list = None, exclusive: bool = True, tolerance: float = 0.0001, silent: bool = False):
-        """
-        Transfer dictionaries from sources containing each target's internal vertex.
-
-        Sources are considered in input order. For larger searches, conservative
-        bounds reduce the number of exact containment tests. Sources without
-        usable bounds are always tested.
-
-        Parameters
-        ----------
-        targets : list of Topology
-            The list of target topologies that will inherit the dictionaries.
-        sources : list of Topology
-            The list of source topologies from which to inherit dictionary information.
-        keys : list of str, optional
-            Source keys to transfer. By default all keys are transferred.
-        exclusive : bool , optional
-            If True (default), use the first match. If False, merge all matches
-            in source order.
-        tolerance : float , optional
-            The desired tolerance. Default is 0.0001.
-        silent : bool , optional
-            If set to True, error and warning messages are suppressed. Default is False.
-        
-        Returns
-        -------
-        list
-            The original target list, updated in place. Unmatched targets are unchanged.
-
-        """
+    def _SpatialMatcher(elements, query_count, tolerance, silent=True, exclusive=False):
+        """Return a lazy point query yielding exact matches in input order."""
         from topologicpy.Vertex import Vertex
-        from topologicpy.Dictionary import Dictionary
-
-        topologies_a = [a for a in targets if Topology.IsInstance(a, "Topology")]
-        if len(topologies_a) == 0:
-            if not silent:
-                print("Topology.Inherit - Error: The list of targets does not contain any valid topologies. Returning None.")
-            return None
-        topologies_b = [b for b in sources if Topology.IsInstance(b, "Topology")]
-        if len(topologies_b) == 0:
-            if not silent:
-                print("Topology.Inherit - Error: The list of sources does not contain any valid topologies. Returning None.")
-            return None
-
-        # Keep live, sequential dictionary reads and writes if a source can
-        # also be a target, including distinct wrappers of the same shape.
-        def disjoint():
-            try:
-                index = Core.Geometry.IdentityIndex()
-                for target in topologies_a:
-                    if Core.IdentityToken(target) is None:
-                        return False
-                    index.Add(target)
-                return all(Core.IdentityToken(source) is not None
-                           and not index.FindIndex(source) for source in topologies_b)
-            except Exception:
-                # Backends without an exact identity index use the original write policy.
-                return False
 
         def build_query():
             # Vertex.Distance rounds coordinates and distances to six places.
@@ -14965,7 +14783,7 @@ class Topology():
             if not math.isfinite(pad):
                 return lambda point: all_indices
             boxes, indices, unbounded = [], [], []
-            for j, source in enumerate(topologies_b):
+            for j, source in enumerate(elements):
                 try:
                     bounds = tuple(map(float, Core.InstanceCall(source, "BoundingBoxNative", 14)))
                     if (len(bounds) != 6 or not all(map(math.isfinite, bounds))
@@ -15007,9 +14825,9 @@ class Topology():
 
             return query
 
-        count = len(topologies_b)
+        count = len(elements)
         all_indices = range(count)
-        accelerate = count >= 8 and len(topologies_a) >= 2
+        accelerate = count >= 8 and query_count >= 2
         query = None
 
         def candidates(iv):
@@ -15035,6 +14853,117 @@ class Topology():
                 if not first_checked or j != 0:
                     yield j
 
+        def matching_indices(point):
+            for j in candidates(point):
+                if Vertex.IsInternal(point, elements[j], tolerance=tolerance, silent=silent):
+                    yield j
+                    if exclusive:
+                        return
+
+        return matching_indices
+
+    @staticmethod
+    def _IndependentTargets(targets, sources):
+        """Batch only when no target aliases another target or a source."""
+        try:
+            index = Core.Geometry.IdentityIndex()
+            for target in targets:
+                if Core.IdentityToken(target) is None:
+                    return False
+                index.Add(target)
+            if index.Extent() != len(targets):
+                return False
+            return all(Core.IdentityToken(source) is not None
+                       and not index.FindIndex(source) for source in sources)
+        except Exception:
+            # Backends without an exact identity index use the original write policy.
+            return False
+
+    @staticmethod
+    def _ReplaceFromEnclosing(targets, sources, tolerance, centroid_fallback=False):
+        """Constructors replace metadata with all enclosing sources, excluding old target data."""
+        from topologicpy.Dictionary import Dictionary
+
+        matches = Topology._SpatialMatcher(sources, len(targets), tolerance)
+        for target in targets:
+            point = Topology.InternalVertex(target, tolerance=tolerance, silent=True)
+            if centroid_fallback and not Topology.IsInstance(point, "Vertex"):
+                point = Topology.Centroid(target, silent=True)
+            if not Topology.IsInstance(point, "Vertex"):
+                continue
+            dictionaries = [Topology.Dictionary(sources[j], silent=True) for j in matches(point)]
+            if dictionaries:
+                merged = Dictionary.ByMergedDictionaries(dictionaries, silent=True)
+                if merged is not None:
+                    Topology.SetDictionary(target, merged, silent=True)
+
+    @staticmethod
+    def _TransferByPoints(targets, points, sources, tolerance, silent):
+        """Merge source-first for every containing target, in selector order."""
+        from topologicpy.Dictionary import Dictionary
+
+        if not targets or not points:
+            return
+        matches = Topology._SpatialMatcher(targets, len(points), tolerance, silent)
+        batch = Topology._IndependentTargets(targets, sources)
+        pending = {}
+        for point, source in zip(points, sources):
+            incoming = Topology.Dictionary(source, silent=silent)
+            for j in matches(point):
+                current = pending[j] if j in pending else Topology.Dictionary(targets[j], silent=silent)
+                merged = Dictionary.ByMergedDictionaries(incoming, current, silent=silent)
+                if batch:
+                    pending[j] = merged
+                else:
+                    Topology.SetDictionary(targets[j], merged, silent=silent)
+        for j, merged in pending.items():
+            Topology.SetDictionary(targets[j], merged, silent=silent)
+
+    @staticmethod
+    def Inherit(targets, sources, keys: list = None, exclusive: bool = True, tolerance: float = 0.0001, silent: bool = False):
+        """
+        Transfer dictionaries from sources containing each target's internal vertex.
+
+        Sources are considered in input order. For larger searches, conservative
+        bounds reduce the number of exact containment tests. Sources without
+        usable bounds are always tested.
+
+        Parameters
+        ----------
+        targets : list of Topology
+            The list of target topologies that will inherit the dictionaries.
+        sources : list of Topology
+            The list of source topologies from which to inherit dictionary information.
+        keys : list of str, optional
+            Source keys to transfer. By default all keys are transferred.
+        exclusive : bool , optional
+            If True (default), use the first match. If False, merge all matches
+            in source order.
+        tolerance : float , optional
+            The desired tolerance. Default is 0.0001.
+        silent : bool , optional
+            If set to True, error and warning messages are suppressed. Default is False.
+        
+        Returns
+        -------
+        list
+            The original target list, updated in place. Unmatched targets are unchanged.
+
+        """
+        from topologicpy.Dictionary import Dictionary
+
+        topologies_a = [a for a in targets if Topology.IsInstance(a, "Topology")]
+        if len(topologies_a) == 0:
+            if not silent:
+                print("Topology.Inherit - Error: The list of targets does not contain any valid topologies. Returning None.")
+            return None
+        topologies_b = [b for b in sources if Topology.IsInstance(b, "Topology")]
+        if len(topologies_b) == 0:
+            if not silent:
+                print("Topology.Inherit - Error: The list of sources does not contain any valid topologies. Returning None.")
+            return None
+
+        matches = Topology._SpatialMatcher(topologies_b, len(topologies_a), tolerance, silent, exclusive)
         # Delay the identity scan until a cache or a deferred write can help.
         # An exclusive match at position zero needs neither on the direct path.
         independent = None
@@ -15042,12 +14971,10 @@ class Topology():
         for i, top_a in enumerate(topologies_a):
             iv = Topology.InternalVertex(top_a, tolerance=tolerance, silent=silent)
             found = False
-            for j in candidates(iv):
+            for j in matches(iv):
                 top_b = topologies_b[j]
-                if not Vertex.IsInternal(iv, top_b, tolerance=tolerance, silent=silent):
-                    continue
-                if independent is None and (not exclusive or (query is not None and len(topologies_a) > 1)):
-                    independent = disjoint()
+                if independent is None and (not exclusive or (j and len(topologies_a) > 1)):
+                    independent = Topology._IndependentTargets(topologies_a, topologies_b)
                 if not found:
                     d_a = Topology.Dictionary(top_a, silent=silent)
                 if j in cached:
@@ -24478,7 +24405,9 @@ class Topology():
     @staticmethod
     def TransferDictionaries(sources, sinks, tolerance=0.0001, numWorkers=None, silent: bool = False):
         """
-        Transfers the dictionaries from the list of sources to the list of sinks.
+        Replace each sink's dictionary with that of the first matching source.
+        Vertex sources must lie inside the sink. Other sources must contain
+        the sink's internal vertex. Unmatched sinks retain their dictionaries.
 
         Parameters
         ----------
@@ -24489,7 +24418,7 @@ class Topology():
         tolerance : float , optional
             The desired tolerance. Default is 0.0001.
         numWorkers : int, optional
-            Number of workers run in parallel to process. Default is None which sets the number to twice the number of CPU cores.
+            Retained for compatibility. Matching runs in process and follows source order.
         silent : bool , optional
             If set to True, error and warning messages are suppressed. Default is False.
         
@@ -24499,7 +24428,6 @@ class Topology():
             Returns a dictionary with the lists of sources and sinks. The keys are "sinks" and "sources".
 
         """
-        from topologicpy.Dictionary import Dictionary
         if not isinstance(sources, list):
             if not silent:
                 print("Topology.TransferDictionaries - Error: The input sources parameter is not a valid list. Returning None.")
@@ -24508,12 +24436,8 @@ class Topology():
             if not silent:
                 print("Topology.TransferDictionaries - Error: The input sinks parameter is not a valid list. Returning None.")
             return None
-        if numWorkers == None:
-            import multiprocessing
-            numWorkers = multiprocessing.cpu_count()*2
         sources = [x for x in sources if Topology.IsInstance(x, "Topology")]
         sinks = [x for x in sinks if Topology.IsInstance(x, "Topology")]
-        so_dicts = [Dictionary.PythonDictionary(Topology.Dictionary(s)) for s in sources]
         if len(sources) < 1:
             if not silent:
                 print("Topology.TransferDictionaries - Error: The input sources does not contain any valid topologies. Returning None.")
@@ -24523,24 +24447,37 @@ class Topology():
                 print("Topology.TransferDictionaries - Error: The input sinks does not contain any valid topologies. Returning None.")
             return None
 
-        queue = Queue()
-        sources_str = [Topology.BREPString(s) for s in sources]
-        sink_items = [SinkItem(id(s), Topology.BREPString(s)) for s in sinks]
-        mergingProcess = MergingProcess(queue, sources_str, sink_items, so_dicts)
-        mergingProcess.start()
+        # Match in both directions. Keep original indices across the two
+        # searches so interleaved vertices and regions obey the same priority.
+        vertices, regions = [], []
+        for j, source in enumerate(sources):
+            (vertices if Topology.IsInstance(source, "Vertex") else regions).append(j)
 
-        workerProcessPool = WorkerProcessPool(numWorkers, queue, sources_str, sink_items, so_dicts, tolerance=tolerance)
-        workerProcessPool.startProcesses()
-        workerProcessPool.join()
+        winners = {}
+        if vertices:
+            containing = Topology._SpatialMatcher(sinks, len(vertices), tolerance, silent)
+            for j in vertices:
+                for i in containing(sources[j]):
+                    winners.setdefault(i, j)
+                if len(winners) == len(sinks):
+                    break
+        if regions:
+            enclosing = Topology._SpatialMatcher([sources[j] for j in regions], len(sinks),
+                                                 tolerance, silent, exclusive=True)
+            for i, sink in enumerate(sinks):
+                limit = winners.get(i, len(sources))
+                if regions[0] >= limit:
+                    continue
+                point = Topology.InternalVertex(sink, tolerance=tolerance, silent=silent)
+                match = next(enclosing(point), None)
+                if match is not None and regions[match] < limit:
+                    winners[i] = regions[match]
 
-        queue.put_nowait(None)
-        sinkMap = queue.get()
-        mergingProcess.join()
-
-        for i, sink in enumerate(sink_items):
-            mapItem = sinkMap[sink.ID]
-            newDict = Dictionary.ByKeysValues(mapItem.sinkKeys, mapItem.sinkValues)
-            _ = Topology.SetDictionary(sinks[i], newDict)
+        # Snapshot before writing. A sink can also be another sink's source.
+        data = {j: Topology.Dictionary(sources[j], silent=silent) for j in set(winners.values())}
+        for i, sink in enumerate(sinks):
+            if i in winners:
+                Topology.SetDictionary(sink, data[winners[i]], silent=silent)
         return {"sources": sources, "sinks": sinks}
 
     @staticmethod
@@ -24695,21 +24632,16 @@ class Topology():
         tolerance : float , optional
             The desired tolerance. Default is 0.0001.
         numWorkers : int , optional
-            Number of workers run in parallel to process. If you set it to 1, no parallel processing will take place.
-            The default is None which causes the algorithm to use twice the number of cpu cores in the host computer.
+            Retained for compatibility. Matching runs in process.
+        silent : bool, optional
+            Suppress diagnostics. Default is False.
+
         Returns
         -------
         Topology
             The input topology with the dictionaries transferred to its subtopologies.
 
         """
-        import time
-        # timePrep = time.time()
-        from topologicpy.Vertex import Vertex
-        from topologicpy.Cluster import Cluster
-        from topologicpy.Dictionary import Dictionary
-        from topologicpy.BVH import BVH
-        
         if not Topology.IsInstance(topology, "Topology"):
             if not silent:
                 print("Topology.TransferDictionariesBySelectors - Error: The input topology parameter is not a valid topology. Returning None.")
@@ -24718,81 +24650,27 @@ class Topology():
             if not silent:
                 print("Topology.TransferDictionariesBySelectors - Error: The input selectors parameter is not a valid list. Returning None.")
             return None
-        selectors_tmp = [x for x in selectors if Topology.IsInstance(x, "Vertex")]
-        if len(selectors_tmp) < 1:
+        points = [s for s in selectors if Topology.IsInstance(s, "Vertex")]
+        if not points:
             if not silent:
-                print("Topology.TransferDictionariesBySelectors - Error: The input selectors do not contain any valid topologies. Returning None.")
+                print("Topology.TransferDictionariesBySelectors - Error: No valid selector vertices. Returning None.")
             return None
-        
-        
-        # --------------------------
-        # Collect primitives
-        # --------------------------
-        def collect_cells(topo):
-            if Topology.IsInstance(topo, "cell"):
-                return [topo]
-            else:
-                return Topology.Cells(topo, silent=True)
 
-        def collect_faces(topo):
-            if Topology.IsInstance(topo, "face"):
-                return [topo]
-            else:
-                return Topology.Faces(topo, silent=True)
-
-        def collect_edges(topo):
-            if Topology.IsInstance(topo, "edge"):
-                return [topo]
-            else:
-                return Topology.Edges(topo, silent=True)
-        def collect_vertices(topo):
-            if Topology.IsInstance(topo, "vertex"):
-                return [topo]
-            else:
-                return Topology.Vertices(topo, silent=True)
-        vertices = []
-        edges = []
-        faces = []
-        cells = []
-        if tranVertices:
-            vertices = collect_vertices(topology)
-        if tranEdges:
-            edges = collect_edges(topology)
-        if tranFaces:
-            faces = collect_faces(topology)
-        if tranCells:
-            cells = collect_cells(topology)
-        primitives = []
-        primitives.extend(cells)
-        primitives.extend(faces)
-        primitives.extend(edges)
-        primitives.extend(vertices)
-        # print("bvh preparation", f"{time.time() - timePrep:.4f}s", len(primitives))
-
-        # timeStart = time.time()
-
-        bvh = BVH.ByTopologies(primitives, tolerance=tolerance, silent=True)
-        # print("bvh created", f"{time.time() - timeStart:.4f}s", len(bvh.items))
-
-        for s in selectors:
-            try:
-                candidates = BVH.Clashes(bvh, s, tolerance=tolerance) or []
-            except Exception as e:
-                # print(f"BVH clash query failed for a selector. Trying fallback. {e}")
-                # Fallback if your BVH needs a non-degenerate query
-                candidates = primitives
-
-            if not candidates:
-                continue
-            for element in candidates:
-                status = Vertex.IsInternal(s, element, tolerance=tolerance)
-                if status:
-                    d1 = Topology.Dictionary(s)
-                    d2 = Topology.Dictionary(element)
-                    d3 = Dictionary.ByMergedDictionaries(d1, d2)
-                    element = Topology.SetDictionary(element, d3)
-        # print("bvh query done", f"{time.time() - timeStart:.4f}s")
+        targets = []
+        for enabled, kind, collect in (
+            (tranCells, "Cell", Topology.Cells),
+            (tranFaces, "Face", Topology.Faces),
+            (tranEdges, "Edge", Topology.Edges),
+            (tranVertices, "Vertex", Topology.Vertices),
+        ):
+            if enabled:
+                if Topology.IsInstance(topology, kind):
+                    targets.append(topology)
+                else:
+                    targets.extend(collect(topology, silent=True) or [])
+        Topology._TransferByPoints(targets, points, points, tolerance, silent)
         return topology
+
     @staticmethod
     def Transform(
         topology,
@@ -25509,20 +25387,6 @@ class Topology():
             return None
 
         face_triangles = [record[0] for record in triangle_records]
-        selectors = []
-
-        if transferDictionaries:
-            for triangle, source_face in triangle_records:
-                selector = Topology.Centroid(triangle, silent=True)
-                if not Topology.IsInstance(selector, "Vertex"):
-                    continue
-                selector = Topology.SetDictionary(
-                    selector,
-                    Topology.Dictionary(source_face),
-                    silent=True,
-                )
-                if Topology.IsInstance(selector, "Vertex"):
-                    selectors.append(selector)
 
         result = None
 
@@ -25582,13 +25446,17 @@ class Topology():
                 )
             return None
 
-        if transferDictionaries and selectors:
-            result = Topology.TransferDictionariesBySelectors(
-                result,
-                selectors,
-                tranFaces=True,
-                tolerance=tolerance,
-            )
+        if transferDictionaries:
+            # Keep triangle provenance even when sewing replaces the faces.
+            # No temporary dictionary writes to centroid vertices are needed.
+            points, parents = [], []
+            for triangle, parent in triangle_records:
+                point = Topology.Centroid(triangle, silent=True)
+                if Topology.IsInstance(point, "Vertex"):
+                    points.append(point)
+                    parents.append(parent)
+            Topology._TransferByPoints(Topology.Faces(result, silent=True) or [],
+                                       points, parents, tolerance, silent)
 
         return result
     

@@ -4241,3 +4241,91 @@ def test_intersect_c_shape_returns_two_face_cluster_with_expected_area():
     children = Cluster.Topologies(result)
     assert len(children) == 2
     assert all(Topology.IsInstance(child, "Face") for child in children)
+
+
+@pytest.mark.parametrize("workers", [None, 1, 4])
+@pytest.mark.parametrize("vertex_first", [False, True])
+def test_transfer_mixed_sources_preserves_priority_and_unmatched(workers, vertex_first, monkeypatch):
+    region = Face.Rectangle(width=6, length=6)
+    point = _v(0.7, 0)
+    target = Face.Rectangle(width=2, length=2)
+    other = _v(20, 0)
+    for obj, value in [(region, "region"), (point, "point"), (other, "keep")]:
+        Topology.SetDictionary(obj, {"id": value})
+    Topology.SetDictionary(target, {"stale": 1})
+    sources = [point, region] if vertex_first else [region, point]
+    monkeypatch.setattr(Topology, "BREPString", lambda *a: pytest.fail("unexpected serialisation"))
+    result = Topology.TransferDictionaries([None] + sources, [target, other, None], numWorkers=workers)
+    assert result == {"sources": sources, "sinks": [target, other]}
+    assert Dictionary.PythonDictionary(Topology.Dictionary(target)) == {"id": "point" if vertex_first else "region"}
+    assert _dict_value(Topology.Dictionary(other), "id") == "keep"
+
+
+def test_transfer_tolerance_and_source_snapshot():
+    a, b = _v(0, 0), _v(0.0005, 0)
+    Topology.SetDictionary(a, {"id": 5})
+    Topology.SetDictionary(b, {"id": 6})
+    Topology.TransferDictionaries([a], [b], tolerance=0.0001)
+    assert _dict_value(Topology.Dictionary(b), "id") == 6
+    Topology.TransferDictionaries([a], [b], tolerance=0.001)
+    assert _dict_value(Topology.Dictionary(b), "id") == 5
+    face = Face.Rectangle(width=6, length=6)
+    Topology.SetDictionary(face, {"id": 7})
+    outside_point = _v(2, 0)
+    Topology.TransferDictionaries([a, face], [face, outside_point])
+    assert _dict_value(Topology.Dictionary(face), "id") == 5
+    assert _dict_value(Topology.Dictionary(outside_point), "id") == 7
+
+
+def test_transfer_selector_order_multiple_targets_and_invalid_entries():
+    faces = [Face.Rectangle(width=w, length=w) for w in (3, 5)]
+    cluster = Cluster.ByTopologies(faces)
+    points = [_v(-1, 0), _v(1, 0)]
+    for i, point in enumerate(points):
+        Topology.SetDictionary(point, {"id": str(i)})
+    for face in faces:
+        Topology.SetDictionary(face, {"keep": 8})
+    result = Topology.TransferDictionariesBySelectors(cluster, [None, faces[0]] + points, tranFaces=True)
+    assert result is cluster
+    assert len(Topology.Faces(cluster)) == 2
+    for face in Topology.Faces(cluster):
+        assert Dictionary.PythonDictionary(Topology.Dictionary(face)) == {"keep": 8, "id": ["1", "0"]}
+    assert Topology.TransferDictionariesBySelectors(cluster, [None], silent=True) is None
+
+
+@pytest.mark.parametrize("kind", ["Vertex", "Edge", "Face", "Cell"])
+def test_transfer_to_single_primitive(kind):
+    primitive = {"Vertex": _v(0, 0), "Edge": Edge.ByVertices([_v(-1, 0), _v(1, 0)]),
+                 "Face": Face.Rectangle(), "Cell": Cell.Prism()}[kind]
+    selector = _v(0, 0)
+    Topology.SetDictionary(selector, {"label": kind})
+    flag = {"Vertex": "tranVertices", "Edge": "tranEdges", "Face": "tranFaces", "Cell": "tranCells"}[kind]
+    Topology.TransferDictionariesBySelectors(primitive, [selector], **{flag: True})
+    assert _dict_value(Topology.Dictionary(primitive), "label") == kind
+
+
+@pytest.mark.parametrize("builder", [Cell.ByFaces, CellComplex.ByFaces, Shell.ByFaces])
+def test_transfer_sewn_faces(builder, monkeypatch):
+    faces = Topology.Faces(Cell.Prism())
+    def key(face):
+        return tuple(Vertex.Coordinates(Topology.Centroid(face)))
+    expected = {key(f): i for i, f in enumerate(faces)}
+    for i, face in enumerate(faces):
+        Topology.SetDictionary(face, {"id": i})
+    monkeypatch.setattr(Vertex, "EnclosingFaces", lambda *a, **kw: pytest.fail("repeated spatial index"))
+    obj = builder(faces, transferDictionaries=True)
+    assert {key(f): _dict_value(Topology.Dictionary(f), "id") for f in Topology.Faces(obj)} == expected
+
+
+def test_transfer_wire_edges_and_triangulation(monkeypatch):
+    edges = Topology.Edges(Wire.Circle(sides=12))
+    for i, edge in enumerate(edges):
+        Topology.SetDictionary(edge, {"id": i})
+    monkeypatch.setattr(Vertex, "EnclosingEdges", lambda *a, **kw: pytest.fail("repeated spatial index"))
+    wire = Wire.ByEdges(edges, transferDictionaries=True)
+    assert sorted(_dict_value(Topology.Dictionary(e), "id") for e in Wire.Edges(wire)) == list(range(12))
+    face = Face.Rectangle()
+    Topology.SetDictionary(face, {"id": 17})
+    triangles = Topology.Faces(Topology.Triangulate(face, transferDictionaries=True))
+    assert len(triangles) == 2
+    assert all(_dict_value(Topology.Dictionary(t), "id") == 17 for t in triangles)

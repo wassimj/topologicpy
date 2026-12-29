@@ -389,10 +389,8 @@ class Cell():
         import math
 
         from topologicpy.Cluster import Cluster
-        from topologicpy.Dictionary import Dictionary
         from topologicpy.Face import Face
         from topologicpy.Topology import Topology
-        from topologicpy.Vertex import Vertex
 
         def _fail(message):
             if not silent:
@@ -517,59 +515,8 @@ class Cell():
             )
 
         if transferDictionaries:
-            try:
-                cell_faces = Topology.Faces(cell)
-                source_cluster = Cluster.ByTopologies(source_faces)
-            except Exception:
-                cell_faces = []
-                source_cluster = None
-
-            for cell_face in cell_faces:
-                try:
-                    selector = Topology.InternalVertex(
-                        cell_face,
-                        tolerance=tolerance
-                    )
-
-                    if not Topology.IsInstance(selector, "Vertex"):
-                        selector = Topology.Centroid(cell_face)
-
-                    enclosing_faces = Vertex.EnclosingFaces(
-                        selector,
-                        source_cluster,
-                        exclusive=False,
-                        tolerance=tolerance
-                    )
-                except Exception:
-                    enclosing_faces = []
-
-                if not isinstance(enclosing_faces, list) or not enclosing_faces:
-                    continue
-
-                dictionaries = [
-                    Topology.Dictionary(face)
-                    for face in enclosing_faces
-                ]
-
-                dictionaries = [
-                    dictionary for dictionary in dictionaries
-                    if dictionary is not None
-                ]
-
-                if not dictionaries:
-                    continue
-
-                merged_dictionary = Dictionary.ByMergedDictionaries(
-                    dictionaries,
-                    silent=True
-                )
-
-                if merged_dictionary is not None:
-                    Topology.SetDictionary(
-                        cell_face,
-                        merged_dictionary,
-                        silent=True
-                    )
+            Topology._ReplaceFromEnclosing(Topology.Faces(cell, silent=True) or [],
+                                           source_faces, tolerance, centroid_fallback=True)
 
         return cell
 

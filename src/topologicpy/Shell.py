@@ -268,10 +268,7 @@ class Shell():
         Shell
             The created Shell, or None if construction fails.
         """
-        from topologicpy.Vertex import Vertex
         from topologicpy.Topology import Topology
-        from topologicpy.Cluster import Cluster
-        from topologicpy.Dictionary import Dictionary
 
         if not isinstance(faces, list):
             if not silent:
@@ -306,34 +303,22 @@ class Shell():
             return None
 
         if transferDictionaries:
-            # Use internal points as selectors rather than relying on wrapper
-            # identity. This remains valid when the backend sews/rebuilds the
-            # native Faces while constructing the Shell.
-            selectors = []
+            # Source points can hit multiple sewn faces. Preserve selector order.
+            points, parents = [], []
             for face in face_list:
                 try:
-                    dictionary = Topology.Dictionary(face)
-                    selector = Topology.InternalVertex(face, tolerance=tolerance, silent=True)
-                    if Topology.IsInstance(selector, "Vertex"):
-                        selector = Topology.SetDictionary(selector, dictionary, silent=True)
-                        selectors.append(selector)
+                    point = Topology.InternalVertex(face, tolerance=tolerance, silent=True)
                 except Exception:
                     continue
-
-            if selectors:
-                try:
-                    transferred = Topology.TransferDictionariesBySelectors(
-                        topology=shell,
-                        selectors=selectors,
-                        tranFaces=True,
-                        tolerance=tolerance,
-                    )
-                    if Topology.IsInstance(transferred, "Shell"):
-                        shell = transferred
-                except Exception:
-                    # Dictionary transfer is optional and must never invalidate
-                    # otherwise successful Shell construction.
-                    pass
+                if Topology.IsInstance(point, "Vertex"):
+                    points.append(point)
+                    parents.append(face)
+            try:
+                Topology._TransferByPoints(Topology.Faces(shell, silent=True) or [],
+                                           points, parents, tolerance, silent)
+            except Exception:
+                if not silent:
+                    print("Shell.ByFaces - Warning: Could not complete dictionary transfer.")
 
         return shell
 

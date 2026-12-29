@@ -1204,7 +1204,6 @@ class Wire():
         from topologicpy.Topology import Topology
         from topologicpy.Edge import Edge
         from topologicpy.Vertex import Vertex
-        from topologicpy.Dictionary import Dictionary
 
         if not isinstance(edges, list):
             return None
@@ -1246,17 +1245,34 @@ class Wire():
         # Preserve historical dictionary transfer behavior, but match actual topology
         # before falling back to endpoint equivalence (important for arcs sharing endpoints).
         result_edges = Wire.Edges(wire, silent=True) or []
+        # Index exact identities once. Keep the first occurrence of repeated
+        # input edges and the endpoint fallback for edges rebuilt by sewing.
+        index = None
+        if len(edge_list) >= 8:
+            try:
+                index = Core.Geometry.IdentityIndex()
+                originals = {}
+                for edge in edge_list:
+                    originals.setdefault(index.Add(edge), edge)
+            except Exception:
+                index = None
         updated_edges = []
         changed = False
         for result_edge in result_edges:
             source = None
-            for candidate in edge_list:
+            if index is not None:
                 try:
-                    if Topology.IsSame(result_edge, candidate):
-                        source = candidate
-                        break
+                    source = originals.get(index.FindIndex(result_edge))
                 except Exception:
-                    pass
+                    index = None
+            if index is None:
+                for candidate in edge_list:
+                    try:
+                        if Topology.IsSame(result_edge, candidate):
+                            source = candidate
+                            break
+                    except Exception:
+                        pass
             if source is None:
                 rs = Edge.StartVertex(result_edge, silent=True)
                 re = Edge.EndVertex(result_edge, silent=True)
@@ -1285,17 +1301,7 @@ class Wire():
                 wire = rebuilt
 
         if transferDictionaries:
-            source_cluster = Cluster.ByTopologies(edge_list)
-            for wire_edge in Wire.Edges(wire, silent=True) or []:
-                internal = Topology.InternalVertex(wire_edge, tolerance=tol, silent=True)
-                if not Topology.IsInstance(internal, "Vertex") or source_cluster is None:
-                    continue
-                enclosing = Vertex.EnclosingEdges(internal, source_cluster, exclusive=False, tolerance=tol, silent=True)
-                if isinstance(enclosing, list) and enclosing:
-                    dictionaries = [Topology.Dictionary(e, silent=True) for e in enclosing]
-                    merged = Dictionary.ByMergedDictionaries(dictionaries, silent=True)
-                    if merged:
-                        Topology.SetDictionary(wire_edge, merged, silent=True)
+            Topology._ReplaceFromEnclosing(Wire.Edges(wire, silent=True) or [], edge_list, tol)
 
         if orient and Wire.IsManifold(wire, tolerance=tol, silent=True):
             desired_start = Edge.StartVertex(edge_list[0], silent=True)

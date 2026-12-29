@@ -101,9 +101,7 @@ class CellComplex():
         CellComplex
             The created CellComplex, or None on failure.
         """
-        from topologicpy.Vertex import Vertex
         from topologicpy.Topology import Topology
-        from topologicpy.Dictionary import Dictionary
 
         if not isinstance(cells, list):
             if not silent:
@@ -170,28 +168,7 @@ class CellComplex():
             return None
 
         if transferDictionaries:
-            try:
-                source_cluster = Cluster.ByTopologies(cells)
-                result_cells = CellComplex.Cells(cell_complex, silent=True)
-                if isinstance(result_cells, list):
-                    for result_cell in result_cells:
-                        selector = Topology.InternalVertex(result_cell, tolerance=tolerance)
-                        if not Topology.IsInstance(selector, "Vertex"):
-                            continue
-                        enclosing_cells = Vertex.EnclosingCells(
-                            selector,
-                            source_cluster,
-                            tolerance=tolerance,
-                        )
-                        if not isinstance(enclosing_cells, list) or len(enclosing_cells) == 0:
-                            continue
-                        dictionaries = [Topology.Dictionary(cell) for cell in enclosing_cells]
-                        dictionary = Dictionary.ByMergedDictionaries(dictionaries, silent=True)
-                        if dictionary is not None:
-                            Topology.SetDictionary(result_cell, dictionary, silent=True)
-            except Exception:
-                if not silent:
-                    print("CellComplex.ByCells - Warning: The CellComplex was created, but one or more dictionaries could not be transferred.")
+            Topology.Inherit(CellComplex.Cells(cell_complex), cells, tolerance=tolerance, silent=silent)
 
         return cell_complex
     
@@ -1016,11 +993,8 @@ class CellComplex():
         """
         import math
 
-        from topologicpy.Cluster import Cluster
-        from topologicpy.Dictionary import Dictionary
         from topologicpy.Face import Face
         from topologicpy.Topology import Topology
-        from topologicpy.Vertex import Vertex
 
         # ------------------------------------------------------------------
         # Validate.
@@ -1080,102 +1054,9 @@ class CellComplex():
 
         def _transfer_dictionaries(cell_complex):
 
-            if not transferDictionaries:
-                return cell_complex
-
-            result_faces = Topology.Faces(
-                cell_complex,
-                silent=True
-            ) or []
-
-            if len(result_faces) == 0:
-                return cell_complex
-
-            try:
-                source_cluster = Cluster.ByTopologies(
-                    source_faces,
-                    silent=True
-                )
-            except Exception:
-                source_cluster = None
-
-            if not Topology.IsInstance(
-                source_cluster,
-                "Cluster"
-            ):
-                return cell_complex
-
-            for result_face in result_faces:
-
-                internal_vertex = Topology.InternalVertex(
-                    result_face,
-                    tolerance=tolerance,
-                    silent=True
-                )
-
-                if not Topology.IsInstance(
-                    internal_vertex,
-                    "Vertex"
-                ):
-                    continue
-
-                try:
-                    enclosing_faces = Vertex.EnclosingFaces(
-                        internal_vertex,
-                        source_cluster,
-                        exclusive=False,
-                        tolerance=tolerance
-                    )
-                except Exception:
-                    enclosing_faces = []
-
-                if not isinstance(
-                    enclosing_faces,
-                    list
-                ):
-                    continue
-
-                enclosing_faces = [
-                    face for face in enclosing_faces
-                    if Topology.IsInstance(face, "Face")
-                ]
-
-                if len(enclosing_faces) == 0:
-                    continue
-
-                dictionaries = []
-
-                for face in enclosing_faces:
-                    dictionary = Topology.Dictionary(
-                        face,
-                        silent=True
-                    )
-
-                    if dictionary is not None:
-                        dictionaries.append(
-                            dictionary
-                        )
-
-                if len(dictionaries) == 0:
-                    continue
-
-                try:
-                    merged_dictionary = (
-                        Dictionary.ByMergedDictionaries(
-                            dictionaries,
-                            silent=True
-                        )
-                    )
-                except Exception:
-                    merged_dictionary = None
-
-                if merged_dictionary is not None:
-                    Topology.SetDictionary(
-                        result_face,
-                        merged_dictionary,
-                        silent=True
-                    )
-
+            if transferDictionaries:
+                Topology._ReplaceFromEnclosing(Topology.Faces(cell_complex, silent=True) or [],
+                                               source_faces, tolerance)
             return cell_complex
 
         # ------------------------------------------------------------------
