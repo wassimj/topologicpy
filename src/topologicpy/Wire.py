@@ -5352,8 +5352,8 @@ class Wire():
                 return sv, ev
 
             try:
-                sv = edge.StartVertex()
-                ev = edge.EndVertex()
+                sv = Core.InstanceCall(edge, "StartVertex")
+                ev = Core.InstanceCall(edge, "EndVertex")
             except Exception:
                 pass
 
@@ -5378,7 +5378,7 @@ class Wire():
                 pass
 
             try:
-                edges = wire.Edges()
+                edges = Core.InstanceCall(wire, "Edges")
                 if isinstance(edges, list):
                     return edges
             except Exception:
@@ -12681,12 +12681,12 @@ class Wire():
         
         def vertexDegree(v, wire):
             edges = []
-            _ = v.Edges(wire, edges)
+            _ = Core.InstanceCall(v, "Edges", wire, edges)
             return len(edges)
         
         def vertexOtherEdge(vertex, edge, wire):
             edges = []
-            _ = vertex.Edges(wire, edges)
+            _ = Core.InstanceCall(vertex, "Edges", wire, edges)
             if Topology.IsSame(edges[0], edge):
                 return edges[-1]
             else:
@@ -12714,7 +12714,7 @@ class Wire():
         global_edges = []
         for aVertex in hubs:
             hub_edges = []
-            _ = aVertex.Edges(wire, hub_edges)
+            _ = Core.InstanceCall(aVertex, "Edges", wire, hub_edges)
             wire_edges = []
             for hub_edge in hub_edges:
                 if not edgeInList(hub_edge, global_edges):
@@ -12730,7 +12730,7 @@ class Wire():
                         global_edges.append(current_edge)
                         wire_edges.append(current_edge)
                     if len(wire_edges) > 1:
-                        wires.append(Cluster.ByTopologies(wire_edges).SelfMerge())
+                        wires.append(Core.InstanceCall(Cluster.ByTopologies(wire_edges), "SelfMerge"))
                     else:
                         wires.append(wire_edges[0])
                     wire_edges = []

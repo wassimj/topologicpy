@@ -1260,9 +1260,8 @@ class Vertex():
             return None
 
         try:
-            x = vertex.X()
-            y = vertex.Y()
-            z = vertex.Z()
+            coordinates = Core.VertexCoordinateReader()
+            x, y, z = coordinates(vertex)
         except Exception:
             return None
 
@@ -1275,15 +1274,16 @@ class Vertex():
 
             # Fast coordinate path first. This is much cheaper than Vertex.Distance.
             try:
-                dx = x - v.X()
+                vx, vy, vz = coordinates(v)
+                dx = x - vx
                 if abs(dx) > tol:
                     continue
 
-                dy = y - v.Y()
+                dy = y - vy
                 if abs(dy) > tol:
                     continue
 
-                dz = z - v.Z()
+                dz = z - vz
                 if abs(dz) > tol:
                     continue
 

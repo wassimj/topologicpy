@@ -164,17 +164,38 @@ class Core:
     @staticmethod
     def InstanceCall(obj, methodName: str, *args, **kwargs):
         """
-        Calls an instance method on a backend-native object.
+        Dispatch through the active backend when it provides InstanceCall.
+
+        Backends can accept opaque handles with no Python methods. A backend
+        without a dispatcher uses ordinary instance methods. Never retry a
+        dispatch error, since the operation may already have changed state.
         """
         if obj is None:
             raise ValueError("Core.InstanceCall - Error: obj cannot be None.")
         if not isinstance(methodName, str) or len(methodName) == 0:
             raise ValueError("Core.InstanceCall - Error: methodName must be a non-empty string.")
+        dispatch = getattr(Core.Backend(), "InstanceCall", None)
+        if callable(dispatch):
+            return dispatch(obj, methodName, *args, **kwargs)
         method = getattr(obj, methodName)
         if not callable(method):
             raise TypeError(f"Core.InstanceCall - Error: {methodName} is not callable.")
         return method(*args, **kwargs)
 
+
+    @staticmethod
+    def VertexCoordinateReader():
+        """Resolve an optional fast XYZ reader for the duration of a vertex scan."""
+        reader = getattr(Core.Backend(), "VertexCoordinates", None)
+        return reader if callable(reader) else Core.VertexCoordinates
+
+    @staticmethod
+    def VertexCoordinates(vertex):
+        """Read an unrounded XYZ triple, including support for axis-only backends."""
+        try:
+            return Core.InstanceCall(vertex, "Coordinates")
+        except (AttributeError, NotImplementedError):
+            return tuple(Core.InstanceCall(vertex, axis) for axis in "XYZ")
 
     @staticmethod
     def InstanceAttribute(obj, attributeName: str):

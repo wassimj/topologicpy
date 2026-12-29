@@ -5008,8 +5008,8 @@ class Face():
                 return sv, ev
 
             try:
-                sv = edge.StartVertex()
-                ev = edge.EndVertex()
+                sv = Core.InstanceCall(edge, "StartVertex")
+                ev = Core.InstanceCall(edge, "EndVertex")
             except Exception:
                 pass
 
@@ -5034,7 +5034,7 @@ class Face():
                 pass
 
             try:
-                edges = wire.Edges()
+                edges = Core.InstanceCall(wire, "Edges")
                 if isinstance(edges, list):
                     return edges
             except Exception:
@@ -7115,24 +7115,23 @@ class Face():
         # ------------------------------------------------------------------
 
         try:
-            if hasattr(face, "InternalVertex"):
-                try:
-                    v = face.InternalVertex(tolerance)
-                except TypeError:
-                    v = face.InternalVertex()
+            try:
+                v = Core.InstanceCall(face, "InternalVertex", tolerance)
+            except TypeError:
+                v = Core.InstanceCall(face, "InternalVertex")
 
-                if v is not None:
-                    try:
-                        if Vertex.IsInternal(v, face, tolerance=tolerance):
-                            return v
-                    except TypeError:
-                        if Vertex.IsInternal(v, face):
-                            return v
-                    except Exception:
-                        # If the native method succeeded but verification failed
-                        # due to API mismatch, still return it. This preserves the
-                        # performance benefit of the native path.
+            if v is not None:
+                try:
+                    if Vertex.IsInternal(v, face, tolerance=tolerance):
                         return v
+                except TypeError:
+                    if Vertex.IsInternal(v, face):
+                        return v
+                except Exception:
+                    # If the native method succeeded but verification failed
+                    # due to API mismatch, still return it. This preserves the
+                    # performance benefit of the native path.
+                    return v
         except Exception:
             pass
 

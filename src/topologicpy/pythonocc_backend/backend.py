@@ -88,6 +88,7 @@ class PythonOCCBackend:
     Topology = Topology
     TopologyUtility = TopologyUtility
     Vertex = Vertex
+    VertexCoordinates = staticmethod(Vertex.Coordinates)
     VertexUtility = VertexUtility
     Wire = Wire
     WireUtility = WireUtility
@@ -120,15 +121,15 @@ class PythonOCCBackend:
 # Compatibility call helper
 # ---------------------------------------------------------------------------
 
-def _instance_call(obj, method_name, *args):
+def _instance_call(obj, method_name, *args, **kwargs):
     if obj is None:
         raise ValueError("Core.InstanceCall - Error: obj cannot be None.")
     if method_name is None:
         raise ValueError("Core.InstanceCall - Error: method_name cannot be None.")
-    method = getattr(obj, method_name, None)
-    if method is None or not callable(method):
-        raise AttributeError(f"Core.InstanceCall - Error: {obj.__class__.__name__}.{method_name} is not available.")
-    return method(*args)
+    method = getattr(obj, method_name)
+    if not callable(method):
+        raise TypeError(f"Core.InstanceCall - Error: {method_name} is not callable.")
+    return method(*args, **kwargs)
 
 
 PythonOCCBackend.InstanceCall = staticmethod(_instance_call)

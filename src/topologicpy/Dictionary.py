@@ -29,13 +29,8 @@ class Dictionary():
 
     @staticmethod
     def _CoreCall(obj, methodName: str, *args, **kwargs):
-        """
-        Calls a backend-native instance method through Core when available.
-        """
-        if hasattr(Core, "InstanceCall"):
-            return Core.InstanceCall(obj, methodName, *args, **kwargs)
-        method = getattr(obj, methodName)
-        return method(*args, **kwargs)
+        """Call an instance operation through the active backend."""
+        return Core.InstanceCall(obj, methodName, *args, **kwargs)
 
     @staticmethod
     def _IsTGraph(obj) -> bool:
@@ -170,10 +165,9 @@ class Dictionary():
             return dict(dictionary) if copy else dictionary
 
         try:
-            if callable(getattr(dictionary, "PythonDictionary", None)):
-                py_dict = dictionary.PythonDictionary()
-                if isinstance(py_dict, dict):
-                    return dict(py_dict) if copy else py_dict
+            py_dict = Dictionary._CoreCall(dictionary, "PythonDictionary")
+            if isinstance(py_dict, dict):
+                return dict(py_dict) if copy else py_dict
         except Exception:
             pass
 
@@ -272,9 +266,8 @@ class Dictionary():
             pass
 
         try:
-            if callable(getattr(dictionary, "PythonDictionary", None)):
-                py_dict = dictionary.PythonDictionary()
-                return isinstance(py_dict, dict)
+            py_dict = Dictionary._CoreCall(dictionary, "PythonDictionary")
+            return isinstance(py_dict, dict)
         except Exception:
             pass
 
@@ -296,23 +289,14 @@ class Dictionary():
             return None
 
         try:
-            if callable(getattr(dictionary, "PythonDictionary", None)):
-                py_dict = dictionary.PythonDictionary()
-                if isinstance(py_dict, dict):
-                    return list(py_dict.keys())
+            py_dict = Dictionary._CoreCall(dictionary, "PythonDictionary")
+            if isinstance(py_dict, dict):
+                return list(py_dict.keys())
         except Exception:
             pass
 
         try:
             keys = Dictionary._CoreCall(dictionary, "Keys")
-            if keys is None:
-                return []
-            return list(keys)
-        except Exception:
-            pass
-
-        try:
-            keys = dictionary.Keys()
             if keys is None:
                 return []
             return list(keys)
@@ -334,20 +318,14 @@ class Dictionary():
             return dictionary.get(key, None)
 
         try:
-            if callable(getattr(dictionary, "PythonDictionary", None)):
-                py_dict = dictionary.PythonDictionary()
-                if isinstance(py_dict, dict):
-                    return py_dict.get(key, None)
+            py_dict = Dictionary._CoreCall(dictionary, "PythonDictionary")
+            if isinstance(py_dict, dict):
+                return py_dict.get(key, None)
         except Exception:
             pass
 
         try:
             return Dictionary._CoreCall(dictionary, "ValueAtKey", key)
-        except Exception:
-            pass
-
-        try:
-            return dictionary.ValueAtKey(key)
         except Exception:
             return None
 

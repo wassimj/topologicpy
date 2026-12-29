@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from topologicpy.Core import Core
+
 from collections import deque, OrderedDict
 from contextlib import contextmanager
 from functools import wraps
@@ -23934,11 +23936,8 @@ class TGraph:
                 pass
 
             try:
-                return (
-                    round(float(rep.X()), 6),
-                    round(float(rep.Y()), 6),
-                    round(float(rep.Z()), 6),
-                )
+                x, y, z = Core.VertexCoordinates(rep)
+                return tuple(round(float(c), 6) for c in (x, y, z))
             except Exception:
                 pass
 
@@ -27079,11 +27078,8 @@ class TGraph:
                 pass
 
             try:
-                return (
-                    round(float(rep.X()), 6),
-                    round(float(rep.Y()), 6),
-                    round(float(rep.Z()), 6),
-                )
+                x, y, z = Core.VertexCoordinates(rep)
+                return tuple(round(float(c), 6) for c in (x, y, z))
             except Exception:
                 pass
 
@@ -35462,11 +35458,8 @@ class TGraph:
                 pass
 
             try:
-                return (
-                    round(float(rep.X()), 6),
-                    round(float(rep.Y()), 6),
-                    round(float(rep.Z()), 6),
-                )
+                x, y, z = Core.VertexCoordinates(rep)
+                return tuple(round(float(c), 6) for c in (x, y, z))
             except Exception:
                 pass
 
@@ -36558,11 +36551,8 @@ class TGraph:
                 pass
 
             try:
-                return (
-                    round(float(representation.X()), mantissa),
-                    round(float(representation.Y()), mantissa),
-                    round(float(representation.Z()), mantissa),
-                )
+                x, y, z = Core.VertexCoordinates(representation)
+                return tuple(round(float(c), mantissa) for c in (x, y, z))
             except Exception:
                 pass
 
@@ -37653,7 +37643,8 @@ class TGraph:
                 pass
 
             try:
-                return (float(v.X()), float(v.Y()), float(v.Z()))
+                x, y, z = Core.VertexCoordinates(v)
+                return (float(x), float(y), float(z))
             except Exception:
                 pass
 
