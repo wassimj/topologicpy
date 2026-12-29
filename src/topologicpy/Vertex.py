@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 from topologicpy.Core import Core
-import collections
 import os
 import warnings
 
@@ -654,27 +653,27 @@ class Vertex():
 
         if not Topology.IsInstance(vertex, "Vertex"):
             return None
-        x = Vertex.X(vertex, mantissa)
-        y = Vertex.Y(vertex, mantissa)
-        z = Vertex.Z(vertex, mantissa)
-        matrix = [[1, 0, 0, x],
-                [0, 1, 0, y],
-                [0, 0, 1, z],
-                [0, 0, 0, 1]]
-        output = []
+        try:
+            x, y, z = Core.VertexCoordinates(vertex)
+            if mantissa is not None:
+                x, y, z = round(x, mantissa), round(y, mantissa), round(z, mantissa)
+        except Exception:
+            x, y, z = Vertex.X(vertex, mantissa), Vertex.Y(vertex, mantissa), Vertex.Z(vertex, mantissa)
         outputType = outputType.lower()
+        if outputType == "xyz":
+            return [x, y, z]
         if outputType == "matrix":
-            return matrix
-        else:
-            outputType = list(outputType)
-            for axis in outputType:
-                if axis == "x":
-                    output.append(x)
-                elif axis == "y":
-                    output.append(y)
-                elif axis == "z":
-                    output.append(z)
-        return output
+            return [[1, 0, 0, x], [0, 1, 0, y], [0, 0, 1, z], [0, 0, 0, 1]]
+        values = {"x": x, "y": y, "z": z}
+        return [values[k] for k in outputType if k in values]
+
+    @staticmethod
+    def _CoordinatesList(vertices, mantissa=None):
+        """Resolve the backend reader once for a validated vertex sequence."""
+        read = Core.VertexCoordinateReader()
+        if mantissa is None:
+            return [list(read(v)) for v in vertices]
+        return [[round(x, mantissa) for x in read(v)] for v in vertices]
 
     @staticmethod
     def CounterClockwise2D(vertices: list, mantissa: int = 6):
@@ -1223,6 +1222,51 @@ class Vertex():
                 incoming_edges.append(edge)
         return incoming_edges
     
+    @staticmethod
+    def _IndexLookup(vertices, tolerance=0.0001, strict=False):
+        """Prepare repeated Index queries for an unchanged vertex collection."""
+        from topologicpy.Topology import Topology
+        from math import isfinite, nextafter, inf
+
+        def scan(v):
+            return Vertex.Index(v, vertices, strict=strict, tolerance=tolerance)
+
+        tol = abs(tolerance) if isinstance(tolerance, (int, float)) else 0.0001
+        if not isinstance(vertices, list) or len(vertices) < 16 or not isfinite(tol):
+            return scan
+        try:
+            from scipy.spatial import cKDTree
+            points = Vertex._CoordinatesList(vertices)
+            tree = cKDTree(points)
+        except (AttributeError, TypeError, ValueError, ImportError, OverflowError):
+            return scan
+
+        read = Core.VertexCoordinateReader()
+        limit = tol * tol
+        radius = nextafter(tol, inf)
+
+        def lookup(v):
+            if not Topology.IsInstance(v, "Vertex"):
+                return None
+            try:
+                x, y, z = read(v)
+                # Reapply Index's exact spherical test in original order.
+                for i in sorted(tree.query_ball_point((x, y, z), radius, p=inf)):
+                    a, b, c = points[i]
+                    dx, dy, dz = x - a, y - b, z - c
+                    if max(abs(dx), abs(dy), abs(dz)) > tol:
+                        continue
+                    if strict:
+                        if Topology.IsSame(v, vertices[i]):
+                            return i
+                    elif dx * dx + dy * dy + dz * dz <= limit:
+                        return i
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                return scan(v)
+            return None
+
+        return lookup
+
     @staticmethod
     def Index(vertex, vertices: list, strict: bool = False, tolerance: float = 0.0001) -> int:
         """
@@ -3292,126 +3336,69 @@ class Vertex():
         """
         from topologicpy.Topology import Topology
 
-        def SED(a, b):
-            """Compute the squared Euclidean distance between X and Y."""
-            p1 = (Vertex.X(a, mantissa=mantissa), Vertex.Y(a, mantissa=mantissa), Vertex.Z(a, mantissa=mantissa))
-            p2 = (Vertex.X(b, mantissa=mantissa), Vertex.Y(b, mantissa=mantissa), Vertex.Z(b, mantissa=mantissa))
-            return sum((i-j)**2 for i, j in zip(p1, p2))
-        
-        BT = collections.namedtuple("BT", ["value", "left", "right"])
-        BT.__doc__ = """
-        A Binary Tree (BT) with a node value, and left- and
-        right-subtrees.
-        """
-        def firstItem(v):
-            return Vertex.X(v, mantissa=mantissa)
-        def secondItem(v):
-            return Vertex.Y(v, mantissa=mantissa)
-        def thirdItem(v):
-            return Vertex.Z(v, mantissa=mantissa)
-
-        def itemAtIndex(v, index):
-            if index == 0:
-                return Vertex.X(v, mantissa=mantissa)
-            elif index == 1:
-                return Vertex.Y(v, mantissa=mantissa)
-            elif index == 2:
-                return Vertex.Z(v, mantissa=mantissa)
-
-        def sortList(vertices, index):
-            if index == 0:
-                vertices.sort(key=firstItem)
-            elif index == 1:
-                vertices.sort(key=secondItem)
-            elif index == 2:
-                vertices.sort(key=thirdItem)
-            return vertices
-        
-        def kdtree(topology):
-            assert Topology.IsInstance(topology, "Topology"), "Vertex.NearestVertex: The input is not a Topology."
-            vertices = Topology.Vertices(topology)
-            assert (len(vertices) > 0), "Vertex.NearestVertex: Could not find any vertices in the input Topology"
-
-            """Construct a k-d tree from an iterable of vertices.
-
-            This algorithm is taken from Wikipedia. For more details,
-
-            > https://en.wikipedia.org/wiki/K-d_tree#Construction
-
-            """
-            # k = len(points[0])
-            k = 3
-
-            def build(*, vertices, depth):
-                if len(vertices) == 0:
-                    return None
-                #points.sort(key=operator.itemgetter(depth % k))
-                vertices = sortList(vertices, (depth % k))
-
-                middle = len(vertices) // 2
-                
-                return BT(
-                    value = vertices[middle],
-                    left = build(
-                        vertices=vertices[:middle],
-                        depth=depth+1,
-                    ),
-                    right = build(
-                        vertices=vertices[middle+1:],
-                        depth=depth+1,
-                    ),
-                )
-
-            return build(vertices=list(vertices), depth=0)
-        
-        NNRecord = collections.namedtuple("NNRecord", ["vertex", "distance"])
-        NNRecord.__doc__ = """
-        Used to keep track of the current best guess during a nearest
-        neighbor search.
-        """
-
-        def find_nearest_neighbor(*, tree, vertex):
-            """Find the nearest neighbor in a k-d tree for a given vertex.
-            """
-            k = 3 # Forcing k to be 3 dimensional
-            best = None
-            def search(*, tree, depth):
-                """Recursively search through the k-d tree to find the nearest neighbor.
-                """
-                nonlocal best
-
-                if tree is None:
-                    return
-                distance = SED(tree.value, vertex)
-                if best is None or distance < best.distance:
-                    best = NNRecord(vertex=tree.value, distance=distance)
-
-                axis = depth % k
-                diff = itemAtIndex(vertex,axis) - itemAtIndex(tree.value,axis)
-                if diff <= 0:
-                    close, away = tree.left, tree.right
-                else:
-                    close, away = tree.right, tree.left
-
-                search(tree=close, depth=depth+1)
-                if diff**2 < best.distance:
-                    search(tree=away, depth=depth+1)
-
-            search(tree=tree, depth=0)
-            return best.vertex
-        
         if useKDTree:
-            tree = kdtree(topology)
-            return find_nearest_neighbor(tree=tree, vertex=vertex)
-        else:
-            vertices = Topology.Vertices(topology)
-            distances = []
-            indices = []
-            for i in range(len(vertices)):
-                distances.append(SED(vertex, vertices[i]))
-                indices.append(i)
-            sorted_indices = [x for _, x in sorted(zip(distances, indices))]
-        return vertices[sorted_indices[0]]
+            assert Topology.IsInstance(topology, "Topology"), "Vertex.NearestVertex: The input is not a Topology."
+        vertices = Topology.Vertices(topology)
+        if useKDTree:
+            assert vertices, "Vertex.NearestVertex: Could not find any vertices in the input Topology"
+        return Vertex._NearestLookup(vertices, mantissa, useKDTree, median_ties=useKDTree)(vertex)
+
+    @staticmethod
+    def _NearestLookup(vertices, mantissa=6, useKDTree=True, median_ties=False):
+        """Reuse rounded coordinates and a tree for the lifetime of one search batch."""
+        from math import nextafter, inf
+        points = Vertex._CoordinatesList(vertices, mantissa)
+        tree = None
+        if useKDTree and points:
+            from scipy.spatial import cKDTree
+            if np.isfinite(points).all():
+                tree = cKDTree(points)
+
+        def median_choice(indices, query):
+            # Preserve the old median-first search order on exact ties.
+            order = list(range(len(points)))
+            axis = 0
+            while order:
+                order.sort(key=lambda i: points[i][axis])
+                mid = len(order) // 2
+                pivot = order[mid]
+                if pivot in indices:
+                    return pivot
+                left, right = order[:mid], order[mid+1:]
+                near, far = (left, right) if query[axis] <= points[pivot][axis] else (right, left)
+                order = near if not indices.isdisjoint(near) else far
+                axis = (axis + 1) % 3
+
+        def nearest(vertex):
+            if not points:
+                return None
+            q = Vertex.Coordinates(vertex, mantissa=mantissa)
+            if q is None:
+                return None
+            candidates = range(len(points))
+            if tree is not None and np.isfinite(q).all():
+                distance, first = tree.query(q)
+                if np.isfinite(distance):
+                    # Include equidistant points before applying the tie rule.
+                    radius = nextafter(float(distance) * (1.0 + 1e-14), inf)
+                    candidates = tree.query_ball_point(q, radius, p=inf) or [int(first)]
+            x, y, z = q
+
+            def squared(i):
+                a, b, c = points[i]
+                return (x-a)**2 + (y-b)**2 + (z-c)**2
+
+            if not median_ties:
+                return vertices[min(candidates, key=lambda i: (squared(i), i))]
+            best = min(candidates, key=squared)
+            if len(candidates) > 1:
+                minimum = squared(best)
+                ties = {i for i in candidates if squared(i) == minimum}
+                if len(ties) > 1:
+                    best = median_choice(ties, q)
+            return vertices[best]
+
+        return nearest
 
     @staticmethod
     def Normal(vertices, mantissa: int = 6, tolerance: float = 0.0001, silent: bool = False):

@@ -617,14 +617,15 @@ Allowed action values are only:
                 })
 
             out_edges = []
+            lookup = Vertex._IndexLookup(vertices, tolerance)
             for e in edges:
                 src = None
                 dst = None
                 try:
                     sv = GraphRAG._start_vertex(e)
                     ev = GraphRAG._end_vertex(e)
-                    si = Vertex.Index(vertex=sv, vertices=vertices, strict=False, tolerance=tolerance)
-                    ei = Vertex.Index(vertex=ev, vertices=vertices, strict=False, tolerance=tolerance)
+                    si = lookup(sv)
+                    ei = lookup(ev)
                     if si is not None and 0 <= si < len(nodes):
                         src = nodes[si]["id"]
                     if ei is not None and 0 <= ei < len(nodes):

@@ -472,3 +472,36 @@ def test_separate_moves_coincident_vertices_apart():
     assert isinstance(separated, list)
     assert len(separated) == len(vertices)
     assert Vertex.Distance(separated[0], separated[1]) >= 0.05 - 1e-3
+
+
+@pytest.mark.parametrize("tol", [0.0, 0.125, -0.125])
+@pytest.mark.parametrize("strict", [False, True])
+def test_prepared_vertex_index_preserves_first_match_and_identity(tol, strict):
+    vertices = [Vertex.ByCoordinates(x, 0, 0) for x in (0.125, 0, 0, 0.25, *range(1, 25))]
+    queries = vertices + [Vertex.ByCoordinates(0, 0, 0), Vertex.ByCoordinates(0.5, 0, 0), None]
+    lookup = Vertex._IndexLookup(vertices, tolerance=tol, strict=strict)
+    assert [lookup(v) for v in queries] == [Vertex.Index(v, vertices, strict, tol) for v in queries]
+
+
+def test_coordinate_reader_and_axis_selection():
+    v = Vertex.ByCoordinates(1.25, -2.75, 4)
+    assert Vertex.Coordinates(v, "ZxYx?", 1) == [4, 1.2, -2.8, 1.2]
+    assert Vertex._CoordinatesList([v], 1) == [[1.2, -2.8, 4]]
+    assert [r[-1] for r in Vertex.Coordinates(v, "matrix")] == [1.25, -2.75, 4, 1]
+
+
+def test_nearest_ties_follow_original_traversal(monkeypatch):
+    points = [Vertex.ByCoordinates(x, 0, 0) for x in (-1, 1)]
+    host = Cluster.ByTopologies(points)
+    q = Vertex.ByCoordinates(0, 0, 0)
+    monkeypatch.setattr(Topology, "Vertices", lambda t: points)
+    assert Vertex.NearestVertex(q, host, useKDTree=True) is points[1]
+    assert Vertex.NearestVertex(q, host, useKDTree=False) is points[0]
+    assert Vertex._NearestLookup(points)(q) is points[0]
+
+
+def test_prepared_nearest_rounds_before_search():
+    points = [Vertex.ByCoordinates(x, 0, 0) for x in (1.004, 1.001, 2)]
+    q = Vertex.ByCoordinates(1, 0, 0)
+    assert Vertex._NearestLookup(points, mantissa=2)(q) is points[0]
+    assert Vertex._NearestLookup(points, mantissa=None)(q) is points[1]

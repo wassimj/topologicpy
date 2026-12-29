@@ -2676,30 +2676,32 @@ class CellComplex():
                 return None
             return Cluster.ByTopologies(faces)
         
-        if cell == None:
+        cell_vertices = None
+        if cell is None:
             if not isinstance(vertices, list):
                 cell = Cell.Prism(uSides=2, vSides=2, wSides=2)
-                vertices = Topology.Vertices(cell)
-                vertices.append(Vertex.Origin())
+                cell_vertices = Topology.Vertices(cell)
+                vertices = cell_vertices + [Vertex.Origin()]
             else:
                 vertices = [v for v in vertices if Topology.IsInstance(v, "Vertex")]
-                if len(vertices) < 1:
+                if not vertices:
                     print("CellComplex.Voronoi - Error: The input vertices parameter does not contain any valid vertices. Returning None.")
                     return None
                 cell = Topology.BoundingBox(Cluster.ByTopologies(vertices))
-        if not isinstance(vertices, list):
-            if not Topology.IsInstance(cell, "Cell"):
-                cell = Cell.Prism()
-                vertices = Topology.Vertices(cell)
-            else:
-                vertices = Topology.Vertices(cell)
+        if not isinstance(vertices, list) and not Topology.IsInstance(cell, "Cell"):
+            cell = Cell.Prism()
+        if cell_vertices is None:
+            cell_vertices = Topology.Vertices(cell)
+        if isinstance(vertices, list):
+            vertices += cell_vertices
         else:
-            vertices += Topology.Vertices(cell)
-        vertices = [v for v in vertices if (Vertex.IsInternal(v, cell) or not Vertex.Index(v, Topology.Vertices(cell), tolerance=tolerance) == None)]
+            vertices = cell_vertices
+        lookup = Vertex._IndexLookup(cell_vertices, tolerance)
+        vertices = [v for v in vertices if Vertex.IsInternal(v, cell) or lookup(v) is not None]
         if len(vertices) < 1:
             print("CellComplex.Voronoi - Error: The input vertices parameter does not contain any vertices that are inside the input cell parameter. Returning None.")
             return None
-        voronoi_points = np.array([Vertex.Coordinates(v) for v in vertices])
+        voronoi_points = np.array(Vertex._CoordinatesList(vertices))
         cluster = fracture_with_voronoi(voronoi_points)
         if cluster == None:
             print("CellComplex.Voronoi - Error: the operation failed. Returning None.")

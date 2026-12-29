@@ -32,6 +32,29 @@ class Dictionary():
         """Call an instance operation through the active backend."""
         return Core.InstanceCall(obj, methodName, *args, **kwargs)
 
+    _UNSUPPORTED_READ = object()
+
+    @staticmethod
+    def _DirectRead(dictionary, operation, *args):
+        """Keep older backends on the full-conversion path."""
+        if dictionary is not None and not isinstance(dictionary, dict):
+            try:
+                if isinstance(dictionary, Dictionary._CoreClass("Dictionary")):
+                    return Dictionary._CoreCall(dictionary, operation, *args)
+            except (AttributeError, NotImplementedError, TypeError):
+                pass
+        return Dictionary._UNSUPPORTED_READ
+
+    @staticmethod
+    def _ReadMapping(dictionary):
+        """Borrow a mapping only for the duration of a read."""
+        if isinstance(dictionary, dict):
+            if "index" in dictionary and (Dictionary._IsTGraphVertexRecord(dictionary)
+                                          or Dictionary._IsTGraphEdgeRecord(dictionary)):
+                return dictionary["dictionary"]
+            return dictionary
+        return Dictionary._ToPythonDictionary(dictionary, copy=False)
+
     @staticmethod
     def _IsTGraph(obj) -> bool:
         """
@@ -278,6 +301,9 @@ class Dictionary():
         """
         Returns dictionary keys without printing diagnostics.
         """
+        result = Dictionary._DirectRead(dictionary, "Keys")
+        if result is not Dictionary._UNSUPPORTED_READ:
+            return result
         if Dictionary._IsTGraphDictionaryContainer(dictionary):
             d = Dictionary._TGraphDictionary(dictionary)
             return list(d.keys()) if isinstance(d, dict) else []
@@ -1561,7 +1587,10 @@ class Dictionary():
                 print("Dictionary.ValueAtKey - Error: The input key parameter is not a valid str. Returning defaultValue.")
             return defaultValue
 
-        py = Dictionary._ToPythonDictionary(dictionary, copy=True)
+        result = Dictionary._DirectRead(dictionary, "_ReadKey", key, defaultValue)
+        if result is not Dictionary._UNSUPPORTED_READ:
+            return result
+        py = Dictionary._ReadMapping(dictionary)
         if py is None:
             if not silent:
                 print("Dictionary.ValueAtKey - Error: The input dictionary parameter is not a valid topologic, python, backend, TGraph, TGraph vertex, or TGraph edge dictionary. Returning defaultValue.")
@@ -1576,7 +1605,10 @@ class Dictionary():
         """
         Returns the list of values in the input dictionary-like object.
         """
-        py = Dictionary._ToPythonDictionary(dictionary, copy=True)
+        result = Dictionary._DirectRead(dictionary, "Values")
+        if result is not Dictionary._UNSUPPORTED_READ:
+            return result
+        py = Dictionary._ReadMapping(dictionary)
         if py is None:
             if not silent:
                 print("Dictionary.Values - Error: The input dictionary parameter is not a valid topologic, python, backend, TGraph, TGraph vertex, or TGraph edge dictionary. Returning None.")
@@ -1588,11 +1620,6 @@ class Dictionary():
         """
         Returns the list of values of the input list of keys in the input dictionary.
         """
-        py = Dictionary._ToPythonDictionary(dictionary, copy=True)
-        if py is None:
-            if not silent:
-                print("Dictionary.ValuesAtKeys - Error: The input dictionary parameter is not a valid topologic, python, backend, TGraph, TGraph vertex, or TGraph edge dictionary. Returning None.")
-            return None
         if not isinstance(keys, list):
             if not silent:
                 print("Dictionary.ValuesAtKeys - Error: The input keys parameter is not a valid list. Returning None.")
@@ -1600,6 +1627,14 @@ class Dictionary():
         if not all(isinstance(k, str) for k in keys):
             if not silent:
                 print("Dictionary.ValuesAtKeys - Error: The input keys parameter contains invalid values. Returning None.")
+            return None
+        result = Dictionary._DirectRead(dictionary, "_ReadKeys", keys, defaultValue)
+        if result is not Dictionary._UNSUPPORTED_READ:
+            return result
+        py = Dictionary._ReadMapping(dictionary)
+        if py is None:
+            if not silent:
+                print("Dictionary.ValuesAtKeys - Error: The input dictionary parameter is not a valid topologic, python, backend, TGraph, TGraph vertex, or TGraph edge dictionary. Returning None.")
             return None
         return [py[k] if k in py else defaultValue for k in keys]
 

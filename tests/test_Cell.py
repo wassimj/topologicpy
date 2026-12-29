@@ -412,3 +412,11 @@ def test_small_prism_used_by_containment_can_be_constructed(coordinates):
         height=2*tolerance, tolerance=tolerance, silent=True,
     )
     _assert_cell(cell)
+
+
+def test_inflate_reuses_vertex_lookup_across_all_faces():
+    cell = Cell.Prism(width=1, length=1, height=1)
+    limits = Cell.Prism(width=2, length=2, height=2)
+    result = Cell.Inflate(cell, Topology.Faces(limits), maxDistance=0.8, silent=True)
+    assert Topology.IsInstance(result, "Cell")
+    assert Cell.Volume(result) == pytest.approx(8.0, abs=1e-5)

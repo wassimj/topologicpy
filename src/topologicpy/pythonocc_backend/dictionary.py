@@ -96,6 +96,14 @@ class Dictionary:
                 pass
         return []
 
+    def _ReadKey(self, key, default):
+        """Decode just this entry, distinguishing stored None from missing."""
+        return _unwrap_attribute(self._data[key]) if key in self._data else default
+
+    def _ReadKeys(self, keys, default):
+        selected = {k: self._ReadKey(k, default) for k in dict.fromkeys(keys)}
+        return [selected[k] for k in keys]
+
     def ValueAtKey(self_or_dictionary=None, key=None):
         dictionary = self_or_dictionary
         if dictionary is None or key is None:

@@ -2448,6 +2448,7 @@ class Cell():
             yOffset = max(baseRadius, topRadius)
             zOffset = 0
 
+        origin_x, origin_y, origin_z = Vertex.Coordinates(origin, mantissa=mantissa)
         baseZ = Vertex.Z(origin) + zOffset
         topZ = Vertex.Z(origin) + zOffset + height
         baseV = []
@@ -2455,13 +2456,13 @@ class Cell():
         for i in range(uSides):
             angle = math.radians(360/uSides)*i
             if baseRadius > 0:
-                baseX = math.cos(angle)*baseRadius + Vertex.X(origin, mantissa=mantissa) + xOffset
-                baseY = math.sin(angle)*baseRadius + Vertex.Y(origin, mantissa=mantissa) + yOffset
-                baseZ = Vertex.Z(origin, mantissa=mantissa) + zOffset
+                baseX = math.cos(angle)*baseRadius + origin_x + xOffset
+                baseY = math.sin(angle)*baseRadius + origin_y + yOffset
+                baseZ = origin_z + zOffset
                 baseV.append(Vertex.ByCoordinates(baseX,baseY,baseZ))
             if topRadius > 0:
-                topX = math.cos(angle)*topRadius + Vertex.X(origin, mantissa=mantissa) + xOffset
-                topY = math.sin(angle)*topRadius + Vertex.Y(origin, mantissa=mantissa) + yOffset
+                topX = math.cos(angle)*topRadius + origin_x + xOffset
+                topY = math.sin(angle)*topRadius + origin_y + yOffset
                 topV.append(Vertex.ByCoordinates(topX,topY,topZ))
         if baseRadius > 0:
             baseWire = Wire.ByVertices(baseV, tolerance=tolerance)
@@ -2471,8 +2472,8 @@ class Cell():
             topWire = Wire.ByVertices(topV, tolerance=tolerance)
         else:
             topWire = None
-        baseVertex = Vertex.ByCoordinates(Vertex.X(origin, mantissa=mantissa)+xOffset, Vertex.Y(origin, mantissa=mantissa)+yOffset, Vertex.Z(origin, mantissa=mantissa)+zOffset)
-        topVertex = Vertex.ByCoordinates(Vertex.X(origin, mantissa=mantissa)+xOffset, Vertex.Y(origin, mantissa=mantissa)+yOffset, Vertex.Z(origin, mantissa=mantissa)+zOffset+height)
+        baseVertex = Vertex.ByCoordinates(origin_x+xOffset, origin_y+yOffset, origin_z+zOffset)
+        topVertex = Vertex.ByCoordinates(origin_x+xOffset, origin_y+yOffset, origin_z+zOffset+height)
         cone = createCone(baseWire, topWire, baseVertex, topVertex, tolerance=tolerance)
         if cone == None:
             print("Cell.Cone - Error: Could not create a cone. Returning None.")
@@ -2480,11 +2481,11 @@ class Cell():
         
         if vSides > 1:
             cutting_planes = []
-            baseX = Vertex.X(origin, mantissa=mantissa) + xOffset
-            baseY = Vertex.Y(origin, mantissa=mantissa) + yOffset
+            baseX = origin_x + xOffset
+            baseY = origin_y + yOffset
             size = max(baseRadius, topRadius)*3
             for i in range(1, vSides):
-                baseZ = Vertex.Z(origin, mantissa=mantissa) + zOffset + float(height)/float(vSides)*i
+                baseZ = origin_z + zOffset + float(height)/float(vSides)*i
                 tool_origin = Vertex.ByCoordinates(baseX, baseY, baseZ)
                 cutting_planes.append(Face.ByWire(Wire.Rectangle(origin=tool_origin, width=size, length=size), tolerance=tolerance))
             cutting_planes_cluster = Cluster.ByTopologies(cutting_planes)
@@ -4741,6 +4742,7 @@ class Cell():
         cell_planes = []
         face_boundaries = []
         vertex_faces = [[] for _ in cell_vertices]
+        find_cell_vertex = Vertex._IndexLookup(cell_vertices, tolerance)
 
         for face_index, cell_face in enumerate(cell_faces):
             try:
@@ -4840,16 +4842,8 @@ class Cell():
                         return None
 
                     try:
-                        start_index = Vertex.Index(
-                            start_vertex,
-                            cell_vertices,
-                            tolerance=tolerance,
-                        )
-                        end_index = Vertex.Index(
-                            end_vertex,
-                            cell_vertices,
-                            tolerance=tolerance,
-                        )
+                        start_index = find_cell_vertex(start_vertex)
+                        end_index = find_cell_vertex(end_vertex)
                     except Exception:
                         return None
 

@@ -319,7 +319,9 @@ class Wire():
             fac = 1
         bisectors = True
         origin = Topology.Centroid(wire)
-        temp_vertices = [Topology.Vertices(wire)[0], Topology.Vertices(wire)[1], Topology.Centroid(wire)]
+        wire_vertices = Topology.Vertices(wire)
+        temp_vertices = [wire_vertices[0], wire_vertices[1], origin]
+        is_closed = Wire.IsClosed(wire)
         temp_face = Face.ByWire(Wire.ByVertices(temp_vertices, close=True, tolerance=tolerance), silent=silent, tolerance=tolerance)
         normal = Face.Normal(temp_face)
         flat_wire = Topology.Flatten(wire, direction=normal, origin=origin)
@@ -341,7 +343,7 @@ class Wire():
             o_edge_a = offset_edges[i]
             v_a = Edge.StartVertex(edges[i])
             if i == 0:
-                if Wire.IsClosed(wire) == False:
+                if is_closed == False:
                     v1 = Edge.StartVertex(offset_edges[0])
                     if transferDictionaries == True:
                         v1 = Topology.SetDictionary(v1, Topology.Dictionary(v_a), silent=True)
@@ -381,9 +383,9 @@ class Wire():
                             final_vertices.append(v1_1)
                             final_vertices.append(v1_2)
                             if transferDictionaries == True:
-                                v1_1 = Topology.SetDictionary(v1_1, Topology.Dictionary(v_a), silent=True)
-                                v1_2 = Topology.SetDictionary(v1_2, Topology.Dictionary(v_a), silent=True)
-                                edge_dictionaries.append(Topology.Dictionary(v_a))
+                                v1_1 = Topology.SetDictionary(v1_1, d, silent=True)
+                                v1_2 = Topology.SetDictionary(v1_2, d, silent=True)
+                                edge_dictionaries.append(d)
                                 edge_dictionaries.append(Topology.Dictionary(edges[i]))
             else:
                 prev_edge = offset_edges[i-1]
@@ -392,7 +394,6 @@ class Wire():
                     if bisectors == True:
                         bisectors_list.append(Edge.ByVertices(v_a, v1))
                     if transferDictionaries == True:
-                        d_temp = Topology.Dictionary(v_a)
                         v1 = Topology.SetDictionary(v1, Topology.Dictionary(v_a), silent=True)
                         edge_dictionaries.append(Topology.Dictionary(edges[i]))
                     final_vertices.append(v1)
@@ -414,16 +415,16 @@ class Wire():
                                                                      direction = Edge.Direction(o_edge_a),
                                                                      distance = d_stepOffsetB)
                         if transferDictionaries == True:
-                            v1_1 = Topology.SetDictionary(v1_1, Topology.Dictionary(v_a), silent=True)
-                            v1_2 = Topology.SetDictionary(v1_2, Topology.Dictionary(v_a), silent=True)
-                            edge_dictionaries.append(Topology.Dictionary(v_a))
+                            v1_1 = Topology.SetDictionary(v1_1, d, silent=True)
+                            v1_2 = Topology.SetDictionary(v1_2, d, silent=True)
+                            edge_dictionaries.append(d)
                             edge_dictionaries.append(Topology.Dictionary(edges[i]))
                         bisectors_list.append(Edge.ByVertices(v_a, v1_1))
                         bisectors_list.append(Edge.ByVertices(v_a, v1_2))
                         final_vertices.append(v1_1)
                         final_vertices.append(v1_2)
         v_a = Edge.EndVertex(edges[-1])
-        if Wire.IsClosed(wire) == False:
+        if is_closed == False:
             v1 = Edge.EndVertex(offset_edges[-1])
             final_vertices.append(v1)
             if transferDictionaries == True:
@@ -3061,7 +3062,9 @@ class Wire():
         else:
             fac = 1
         origin = Topology.Centroid(wire)
-        temp_vertices = [Topology.Vertices(wire)[0], Topology.Vertices(wire)[1], Topology.Centroid(wire)]
+        wire_vertices = Topology.Vertices(wire)
+        temp_vertices = [wire_vertices[0], wire_vertices[1], origin]
+        is_closed = Wire.IsClosed(wire)
         temp_face = Face.ByWire(Wire.ByVertices(temp_vertices, close=True, tolerance=tolerance, silent=True), silent=True, tolerance=tolerance)
         if not temp_face:
             if not silent:
@@ -3087,7 +3090,7 @@ class Wire():
             o_edge_a = offset_edges[i]
             v_a = Edge.StartVertex(edges[i])
             if i == 0:
-                if Wire.IsClosed(wire) == False:
+                if is_closed == False:
                     v1 = Edge.StartVertex(offset_edges[0])
                     if transferDictionaries == True:
                         v1 = Topology.SetDictionary(v1, Topology.Dictionary(v_a), silent=True)
@@ -3127,9 +3130,9 @@ class Wire():
                             final_vertices.append(v1_1)
                             final_vertices.append(v1_2)
                             if transferDictionaries == True:
-                                v1_1 = Topology.SetDictionary(v1_1, Topology.Dictionary(v_a), silent=True)
-                                v1_2 = Topology.SetDictionary(v1_2, Topology.Dictionary(v_a), silent=True)
-                                edge_dictionaries.append(Topology.Dictionary(v_a))
+                                v1_1 = Topology.SetDictionary(v1_1, d, silent=True)
+                                v1_2 = Topology.SetDictionary(v1_2, d, silent=True)
+                                edge_dictionaries.append(d)
                                 edge_dictionaries.append(Topology.Dictionary(edges[i]))
             else:
                 prev_edge = offset_edges[i-1]
@@ -3138,7 +3141,6 @@ class Wire():
                     if bisectors == True:
                         bisectors_list.append(Edge.ByVertices(v_a, v1, tolerance=tolerance))
                     if transferDictionaries == True:
-                        d_temp = Topology.Dictionary(v_a)
                         v1 = Topology.SetDictionary(v1, Topology.Dictionary(v_a), silent=True)
                         edge_dictionaries.append(Topology.Dictionary(edges[i]))
                     final_vertices.append(v1)
@@ -3160,9 +3162,9 @@ class Wire():
                                                                     direction = Edge.Direction(o_edge_a),
                                                                     distance = d_stepOffsetB)
                         if transferDictionaries == True:
-                            v1_1 = Topology.SetDictionary(v1_1, Topology.Dictionary(v_a), silent=True)
-                            v1_2 = Topology.SetDictionary(v1_2, Topology.Dictionary(v_a), silent=True)
-                            edge_dictionaries.append(Topology.Dictionary(v_a))
+                            v1_1 = Topology.SetDictionary(v1_1, d, silent=True)
+                            v1_2 = Topology.SetDictionary(v1_2, d, silent=True)
+                            edge_dictionaries.append(d)
                             edge_dictionaries.append(Topology.Dictionary(edges[i]))
                         b_e = Edge.ByVertices(v_a, v1_1, silent=True, tolerance=tolerance)
                         if b_e:
@@ -3173,7 +3175,7 @@ class Wire():
                         final_vertices.append(v1_1)
                         final_vertices.append(v1_2)
         v_a = Edge.EndVertex(edges[-1])
-        if Wire.IsClosed(wire) == False:
+        if is_closed == False:
             v1 = Edge.EndVertex(offset_edges[-1])
             final_vertices.append(v1)
             if transferDictionaries == True:

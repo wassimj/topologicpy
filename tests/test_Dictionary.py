@@ -367,3 +367,29 @@ def test_adjacency_dictionary_rejects_invalid_inputs():
     assert Dictionary.AdjacencyDictionary({"not": "a topology"}, silent=True) is None
     assert Dictionary.AdjacencyDictionary(None, labelKey=5, silent=True) is None
     assert Dictionary.AdjacencyDictionary(None, subTopologyType=5, silent=True) is None
+
+
+@pytest.mark.parametrize("kind", ["python", "backend", "vertex", "edge"])
+def test_selected_reads_keep_defaults_repeats_and_none(kind):
+    data = {"n": None, "items": [0, "test"], "empty": "", "boolean": False}
+    obj = {"python": data, "backend": Dictionary.ByPythonDictionary(data),
+           "vertex": {"index": 1, "dictionary": data},
+           "edge": {"index": 1, "src": 2, "dst": 4, "dictionary": data}}[kind]
+    missing = object()
+    assert Dictionary.ValueAtKey(obj, "n", missing) is None
+    assert Dictionary.ValueAtKey(obj, "missing", missing) is missing
+    keys = ["items", "n", "empty", "missing", "boolean", "items"]
+    assert Dictionary.ValuesAtKeys(obj, keys, missing) == [data["items"], None, "", missing, False, data["items"]]
+    assert Dictionary.ValuesAtKeys(obj, []) == []
+    assert Dictionary.Keys(obj) == list(data)
+    assert Dictionary.Values(obj) == list(data.values())
+
+
+@pytest.mark.pythonocc_only
+def test_selective_read_avoids_full_conversion(monkeypatch):
+    d = Dictionary.ByPythonDictionary({"one": 1, "other": 2})
+    def fail(*args):
+        pytest.fail("unnecessary full conversion")
+    monkeypatch.setattr(Dictionary, "_ToPythonDictionary", fail)
+    assert Dictionary.ValueAtKey(d, "one") == 1
+    assert Dictionary.ValuesAtKeys(d, ["other", "absent"]) == [2, None]

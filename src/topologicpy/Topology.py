@@ -19332,17 +19332,10 @@ class Topology():
 
         replacement_indices = {}
         missing_count = 0
-
-        for source_vertex, replacement_vertex in zip(
-            verticesA,
-            verticesB
-        ):
-
-            index = Vertex.Index(
-                source_vertex,
-                vertices,
-                tolerance=tolerance,
-            )
+        lookup = Vertex._IndexLookup(vertices, tolerance) if len(verticesA) > 1 else None
+        for source_vertex, replacement_vertex in zip(verticesA, verticesB):
+            index = (lookup(source_vertex) if lookup is not None
+                     else Vertex.Index(source_vertex, vertices, tolerance=tolerance))
 
             if index is None:
                 missing_count += 1

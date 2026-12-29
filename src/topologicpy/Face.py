@@ -9993,9 +9993,14 @@ class Face():
             return None
 
         if len(theVertices) > 0:
+            # Reuse the fixed medial axis and retain first-in-list tie breaking.
+            try:
+                nearest = Vertex._NearestLookup(Topology.Vertices(tempWire))
+            except Exception:
+                nearest = None
             for v in theVertices:
                 try:
-                    nv = Vertex.NearestVertex(v, tempWire, useKDTree=False)
+                    nv = nearest(v) if nearest else Vertex.NearestVertex(v, tempWire, useKDTree=False)
                 except:
                     nv = None
 

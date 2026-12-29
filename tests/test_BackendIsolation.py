@@ -265,4 +265,9 @@ def test_pythonocc_instance_operations_pass_through_core(monkeypatch):
     assert (face, "InternalVertex") in events
     events.clear()
     assert Dictionary.Keys(data) == ["key"]
-    assert (data, "PythonDictionary") in events
+    assert (data, "Keys") in events
+    assert Dictionary.ValueAtKey(data, "key") == 42
+    assert (data, "_ReadKey") in events
+    assert Dictionary.ValuesAtKeys(data, ["key"]) == [42]
+    assert (data, "_ReadKeys") in events
+    assert (data, "PythonDictionary") not in events
